@@ -37,7 +37,11 @@ fn git_program() -> OsString {
     }
 
     #[cfg(target_os = "macos")]
-    for candidate in ["/usr/bin/git", "/opt/homebrew/bin/git", "/usr/local/bin/git"] {
+    for candidate in [
+        "/usr/bin/git",
+        "/opt/homebrew/bin/git",
+        "/usr/local/bin/git",
+    ] {
         if Path::new(candidate).is_file() {
             return OsString::from(candidate);
         }
