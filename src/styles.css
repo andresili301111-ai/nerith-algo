@@ -301,3 +301,5 @@ button.quick-start-card:hover{border-color:#555;background:#141414}
 .ide-search-options button{height:29px;padding:0 10px;border:1px solid #444;border-radius:4px;background:#222;color:#ddd;font-size:9px}
 @media(max-width:900px){.ide-workbench{grid-template-columns:220px minmax(0,1fr);height:70vh;min-height:580px}.ide-notice{flex-wrap:wrap}.ide-root-label{display:none}}
 @media(max-width:650px){.ide-workbench{grid-template-columns:minmax(0,1fr);height:75vh;min-height:600px}.ide-sidebar{display:none}.ide-workbench:has(.ide-main){grid-template-columns:minmax(0,1fr)}.ide-editor-host{min-height:280px}.ide-statusbar{gap:7px;font-size:7px}.ide-bottom-panel{height:155px}.ide-notice strong{font-size:8px}.ide-notice{gap:6px}.ide-root-label{display:none}}
+
+.ide-workbench.explorer-hidden{grid-template-columns:minmax(0,1fr)}

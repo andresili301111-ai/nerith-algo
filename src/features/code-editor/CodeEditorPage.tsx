@@ -272,7 +272,7 @@ export default function CodeEditorPage() {
       </div>
     </div>
     <div className="ide-notice"><span className={native ? "ide-runtime-dot native" : "ide-runtime-dot"} /><strong>{native ? "NATIVE DESKTOP WORKSPACE" : "BROWSER PREVIEW · LOCAL DRAFT · NOT EXECUTED"}</strong><span className="ide-root-label">{root || (native ? "No folder opened" : "Browser storage")}</span><span>{dirty ? dirty + " unsaved" : "All saved"}</span></div>
-    <div className="ide-workbench">
+    <div className={"ide-workbench" + (showExplorer ? "" : " explorer-hidden")}>
       {showExplorer && <aside className="ide-sidebar">
         <div className="ide-activity-bar">
           <button className="active" title="Explorer"><FolderOpen size={17} /></button>
