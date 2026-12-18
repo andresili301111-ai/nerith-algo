@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { runSmaCrossoverBacktest, type Candle } from "../src/features/backtesting/engine";
+import { parseCandleRows, runSmaCrossoverBacktest, type Candle } from "../src/features/backtesting/engine";
 
 function makeCandles(): Candle[] {
   const closes = Array.from({ length: 100 }, (_, i) =>
@@ -66,4 +66,32 @@ test("backtest rejects malformed and out-of-order candles", () => {
   const outOfOrder = makeCandles();
   [outOfOrder[10], outOfOrder[11]] = [outOfOrder[11], outOfOrder[10]];
   expect(() => runSmaCrossoverBacktest(outOfOrder, baseOptions)).toThrow(/strictly increasing/);
+});
+
+
+test("CSV parser recognizes YYYYMMDD, Unix seconds and Unix milliseconds", () => {
+  const rows = [
+    { time: "20240101", open: "10", high: "11", low: "9", close: "10", volume: "100" },
+    { time: "1704153600", open: "10", high: "11", low: "9", close: "10", volume: "100" },
+    { time: "1704240000000", open: "10", high: "11", low: "9", close: "10", volume: "100" },
+  ];
+  const parsed = parseCandleRows(rows);
+  expect(parsed[0].time).toBe(Date.UTC(2024, 0, 1));
+  expect(parsed[1].time).toBe(1704153600 * 1000);
+  expect(parsed[2].time).toBe(1704240000000);
+});
+
+test("CSV parser rejects unsorted, duplicate and invalid-volume rows", () => {
+  const row = (time: string, volume = "100") => ({
+    time, open: "10", high: "11", low: "9", close: "10", volume,
+  });
+  expect(() => parseCandleRows([row("2024-01-02"), row("2024-01-01"), row("2024-01-03")])).toThrow(/increasing time order/);
+  expect(() => parseCandleRows([row("2024-01-01"), row("2024-01-01"), row("2024-01-03")])).toThrow(/duplicate/);
+  expect(() => parseCandleRows([row("2024-01-01"), row("2024-01-02", "-1"), row("2024-01-03")])).toThrow(/volume/);
+});
+
+test("backtest rejects invalid volume in direct candle input", () => {
+  const candles = makeCandles();
+  candles[5] = { ...candles[5], volume: Number.NaN };
+  expect(() => runSmaCrossoverBacktest(candles, baseOptions)).toThrow(/volume/);
 });
