@@ -16,9 +16,9 @@ concurrency:
 
 jobs:
   build-and-test:
-    name: Build, browser tests and bundle budget
+    name: Doctor validation suite
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -26,16 +26,13 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
       - name: Install dependencies
-        run: npm install
-      - name: TypeScript and production build
-        run: npm run build
-      - name: Check compressed bundle size
-        run: npm run check:bundle
+        run: npm ci
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
-      - name: Run browser smoke tests
-        run: npm run test:e2e
+      - name: Run full doctor validation
+        run: npm run doctor
       - name: Upload production build
         uses: actions/upload-artifact@v4
         with:
@@ -51,15 +48,14 @@ jobs:
           path: test-results/
           if-no-files-found: ignore
           retention-days: 7
-
       - name: Write workflow summary
         if: always()
         run: |
           {
-            echo "## NERITH ALGO validation"
+            echo "## NERITH ALGO doctor validation"
             echo ""
             echo "- Commit: $GITHUB_SHA"
             echo "- Trigger: $GITHUB_EVENT_NAME"
-            echo "- Review build, browser-test, and bundle-budget results in the job steps above."
+            echo "- The doctor command runs build, bundle budget, browser regression tests, and npm audit."
             echo "- Downloadable build and test evidence are attached as workflow artifacts when produced."
           } >> "$GITHUB_STEP_SUMMARY"
