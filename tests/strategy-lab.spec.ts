@@ -10,7 +10,7 @@ test("visual strategy builder adds and persists nodes", async ({ page }) => {
   await page.getByRole("button", { name: "Builder" }).click();
   await expect(page.getByRole("heading", { name: /Strategy Builder/ })).toBeVisible();
   await page.getByRole("button", { name: "RSI indicator" }).click();
-  await expect(page.getByText("RSI indicator")).toBeVisible();
+  await expect(page.locator(".builder-canvas").getByText("RSI indicator")).toBeVisible();
   await page.getByRole("button", { name: "Save flow" }).click();
   await expect(page.getByRole("button", { name: "Saved locally" })).toBeVisible();
 });
