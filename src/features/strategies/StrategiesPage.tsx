@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowLeft, ArrowUpRight, Copy, Pencil, Plus, Search, SlidersHorizontal, Trash2, X, Zap } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Copy, Pencil, Plus, Search, SlidersHorizontal, Trash2, X, Zap } from "lucide-react";
 
 type StrategyStatus = "Draft" | "Ready";
 type Strategy = {
