@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import * as monaco from "monaco-editor";
+import * as monaco from "monaco-editor/esm/vs/editor/editor.api";
 import EditorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";
-import JsonWorker from "monaco-editor/esm/vs/language/json/json.worker?worker";
-import CssWorker from "monaco-editor/esm/vs/language/css/css.worker?worker";
-import HtmlWorker from "monaco-editor/esm/vs/language/html/html.worker?worker";
-import TsWorker from "monaco-editor/esm/vs/language/typescript/ts.worker?worker";
+import "monaco-editor/esm/vs/basic-languages/python/python.contribution";
+import "monaco-editor/esm/vs/basic-languages/javascript/javascript.contribution";
+import "monaco-editor/esm/vs/basic-languages/typescript/typescript.contribution";
+import "monaco-editor/esm/vs/basic-languages/json/json.contribution";
 import { Code2, Download, FileCode2, FilePlus2, FolderOpen, Trash2, Upload } from "lucide-react";
 
 type SourceFile = { id: string; name: string; content: string; };
@@ -40,21 +40,10 @@ def calculate_signal(fast_sma: float, slow_sma: float) -> str:
 `,
 };
 
-type MonacoEnvironment = { getWorker: (_workerId: string, label: string) => Worker };
+type MonacoEnvironment = { getWorker: (_workerId: string, _label: string) => Worker };
 (self as typeof self & { MonacoEnvironment?: MonacoEnvironment }).MonacoEnvironment = {
-  getWorker(_workerId, label) {
-    switch (label) {
-      case "json": return new JsonWorker();
-      case "css":
-      case "scss":
-      case "less": return new CssWorker();
-      case "html":
-      case "handlebars":
-      case "razor": return new HtmlWorker();
-      case "typescript":
-      case "javascript": return new TsWorker();
-      default: return new EditorWorker();
-    }
+  getWorker() {
+    return new EditorWorker();
   },
 };
 
