@@ -38,7 +38,7 @@ export default function CodeEditorPage() {
   const [docs, setDocs] = useState<Doc[]>([]);
   const [tree, setTree] = useState<Entry[]>([]);
   const [root, setRoot] = useState("");
-  const [active, setActive] = useState("");
+  const [active, setActive] = useState(() => native ? "" : local[0]?.path ?? "");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [showExplorer, setShowExplorer] = useState(true);
   const [showPanel, setShowPanel] = useState(true);
