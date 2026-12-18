@@ -1,45 +1,70 @@
 # NERITH ALGO
 
-**A desktop-first platform for creating, importing, running, protecting, and managing trading bots.**
+**A desktop-first platform for creating, importing, testing, running, protecting, and managing trading systems.**
 
-> Project status: early development. Planned features are not considered implemented until they are present, tested, and documented in this repository.
+> Status: foundation scaffold. The current dashboard is a UI prototype with clearly labelled sample data. No exchange is connected and no real orders can be placed.
 
-## Development workflow
+## Stack
 
-The repository is the source of truth. Development is planned around GitHub Codespaces, with the option to attach the VS Code desktop app to the same Codespace.
+- Tauri 2 + Rust — native desktop shell and future local execution services.
+- React 19 + TypeScript + Vite — desktop UI and development preview.
+- Recharts — portfolio and performance visualisations.
+- Lucide React — interface icons.
+- Zustand — planned application state layer; add stores as real modules are implemented.
 
-1. Open this repository on GitHub.
-2. Select Code → Codespaces → Create codespace on main.
-3. Wait for the development container to finish building.
-4. Use the Codespaces terminal to install dependencies and run the project once its application scaffold is added.
-5. Open the forwarded preview port to inspect the running application.
+## Run in GitHub Codespaces
 
-The development container currently provides Node.js 22 and common VS Code formatting/linting extensions. The actual application stack and run commands will be added with the first application scaffold.
+```bash
+npm install
+npm run dev
+```
+
+Open forwarded port **5173** to preview the interface.
+
+Check the frontend production build:
+
+```bash
+npm run build
+```
+
+The Tauri shell is scaffolded in `src-tauri/`. Native packaging is intentionally disabled in the initial Codespaces setup; desktop packaging and platform-specific dependencies will be configured and tested separately for macOS, Windows, and Linux.
 
 ## Product principles
 
-- Desktop-first, with a clear and restrained interface.
-- Dark visual system using black and grey tones.
+- Desktop-first, dark black/grey visual system, restrained density.
 - Keep the interface understandable; avoid unnecessary complexity.
+- Separate UI, domain logic, exchange adapters, and execution runtime.
 - Treat exchange credentials and user secrets as sensitive data.
-- Never commit API keys, passwords, private keys, or .env files.
-- Do not claim exchange compatibility until an integration has been implemented and tested.
+- Never commit API keys, passwords, private keys, or `.env` files.
+- Use minimum exchange API permissions; withdrawal permissions must never be enabled.
+- Never claim exchange compatibility until an integration has been implemented and tested.
+- Clearly distinguish sample data, paper trading, and live trading.
 
-## Repository structure
+## Initial structure
 
-The structure will be introduced incrementally as the architecture is confirmed. Avoid adding placeholder modules that do not serve an implemented feature.
+```
+src/
+  App.tsx          # application shell, navigation, first dashboard
+  main.tsx         # React entry point
+  styles.css       # dark design system
+src-tauri/
+  src/
+    lib.rs         # Tauri application entry point
+    main.rs        # desktop binary entry point
+  capabilities/    # Tauri permission boundaries
+  tauri.conf.json  # desktop window and build configuration
+ATTRIBUTION.md     # open-source references and acknowledgements
+```
 
-## Security
+## Next engineering stages
 
-- Store local secrets in ignored .env files or an appropriate OS-backed secret store.
-- Use exchange API keys with the minimum permissions required; withdrawal permissions should not be enabled.
-- Never paste real credentials into source code, issues, commits, or chat messages.
+1. Validate the scaffold and create a repeatable build.
+2. Extract feature modules and typed domain models.
+3. Add local persistence and secure credential storage.
+4. Implement strategy import, validation, and versioning.
+5. Add a sandboxed paper-trading runtime and deterministic backtesting.
+6. Implement exchange adapters one by one, with explicit permission and safety checks.
 
-## Current setup
+## Open-source acknowledgements
 
-- [x] Private GitHub repository
-- [x] Codespaces development container
-- [x] Baseline .gitignore
-- [ ] Confirm application architecture and desktop framework
-- [ ] Add the first runnable application scaffold
-- [ ] Add automated checks and build workflow
+See [ATTRIBUTION.md](./ATTRIBUTION.md) for projects and licenses reviewed during the initial design. Third-party dependencies retain their respective licenses.
