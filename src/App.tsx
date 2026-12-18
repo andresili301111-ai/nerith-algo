@@ -150,7 +150,7 @@ function Allocation({ name, symbol, amount, percent, tone }: { name: string; sym
 
 function ModulePage({ page, onBack, onNotice }: { page: Page; onBack: () => void; onNotice: (message: string) => void }) {
   const descriptions: Record<Page, string> = {
-    Overview: "", Strategies: "Build, organize and validate your trading logic.", Builder: "Connect strategy blocks into reusable trading logic.",
+    Overview: "", Strategies: "Build, organize and validate your trading logic.", Builder: "Connect strategy blocks into reusable trading logic.", "Code Editor": "Write and organize local strategy source files.",
     Bots: "Manage strategy instances and their execution state.",
     Markets: "Explore market data and keep important instruments close.",
     Backtesting: "Evaluate a strategy against historical market data.",

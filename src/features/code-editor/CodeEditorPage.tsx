@@ -213,6 +213,7 @@ export default function CodeEditorPage() {
       const content = await file.text();
       const existing = files.find((item) => item.name.toLowerCase() === name.toLowerCase());
       const imported = { id: existing?.id ?? crypto.randomUUID(), name, content };
+      if (existing) modelsRef.current.get(existing.id)?.setValue(content);
       setFiles((current) => existing
         ? current.map((item) => item.id === existing.id ? imported : item)
         : [...current, imported]);
