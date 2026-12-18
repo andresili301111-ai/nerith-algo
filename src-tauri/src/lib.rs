@@ -1,6 +1,6 @@
+mod git;
 mod teardown;
 mod terminal;
-mod git;
 mod workspace;
 
 use tauri::Manager;
