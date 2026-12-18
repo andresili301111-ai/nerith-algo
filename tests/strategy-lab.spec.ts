@@ -1,0 +1,36 @@
+import { expect, test } from "@playwright/test";
+
+test.beforeEach(async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+});
+
+test("visual strategy builder adds and persists nodes", async ({ page }) => {
+  await page.getByRole("button", { name: "Builder" }).click();
+  await expect(page.getByRole("heading", { name: /Strategy Builder/ })).toBeVisible();
+  await page.getByRole("button", { name: "RSI indicator" }).click();
+  await expect(page.getByText("RSI indicator")).toBeVisible();
+  await page.getByRole("button", { name: "Save flow" }).click();
+  await expect(page.getByRole("button", { name: "Saved locally" })).toBeVisible();
+});
+
+test("CSV candles can be imported and simulated locally", async ({ page }) => {
+  await page.getByRole("button", { name: "Backtesting" }).click();
+  const closes = [10,10,10,10,10,11,12,13,14,15,14,13,12,11,10,9,8,7,6,5];
+  const lines = ["time,open,high,low,close,volume", ...closes.map((close, i) => {
+    const time = new Date(Date.UTC(2024, 0, 1, i)).toISOString();
+    return [time, close, close + 1, close - 1, close, 1000].join(",");
+  })];
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "sample-candles.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(lines.join("\n")),
+  });
+  await expect(page.getByText(/20 candles loaded/)).toBeVisible();
+  await page.getByLabel("Fast SMA").fill("3");
+  await page.getByLabel("Slow SMA").fill("5");
+  await page.getByRole("button", { name: /Run backtest/ }).click();
+  await expect(page.getByText("FINAL EQUITY")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Strategy performance" })).toBeVisible();
+});
