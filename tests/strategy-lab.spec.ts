@@ -37,8 +37,8 @@ test("CSV candles can be imported and simulated locally", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Waiting for a backtest" })).toBeVisible();
 });
 
-
 test("strategy templates expose type-specific valid parameters", async ({ page }) => {
+  await page.getByRole("button", { name: "Strategies" }).click();
   await page.getByRole("button", { name: "New strategy" }).click();
   await page.getByRole("button", { name: /Bollinger Mean Reversion/ }).click();
   await expect(page.getByText("Band period")).toBeVisible();
@@ -49,8 +49,8 @@ test("strategy templates expose type-specific valid parameters", async ({ page }
   await expect(page.getByText("Strategy saved locally on this device.")).toBeVisible();
 });
 
-
 test("moving-average strategy cannot be marked Ready with reversed periods", async ({ page }) => {
+  await page.getByRole("button", { name: "Strategies" }).click();
   await page.getByRole("button", { name: "New strategy" }).click();
   await page.getByRole("button", { name: /Blank strategy/ }).click();
   await page.getByLabel("Fast SMA period").fill("50");
