@@ -1,0 +1,30 @@
+{
+  "name": "NERITH ALGO",
+  "image": "mcr.microsoft.com/devcontainers/typescript-node:1-22-bookworm",
+  "forwardPorts": [
+    5173,
+    1420
+  ],
+  "portsAttributes": {
+    "1420": {
+      "label": "Desktop development server",
+      "onAutoForward": "notify"
+    },
+    "5173": {
+      "label": "Application preview",
+      "onAutoForward": "notify"
+    }
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "esbenp.prettier-vscode",
+        "dbaeumer.vscode-eslint"
+      ],
+      "settings": {
+        "editor.formatOnSave": true,
+        "files.eol": "\n"
+      }
+    }
+  }
+}
