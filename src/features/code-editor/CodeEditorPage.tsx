@@ -209,8 +209,7 @@ def build_signal():
     const query = searchQuery.trim().toLowerCase();
     if (!query) { setSearchResults([]); return; }
     const results: { fileId: string; fileName: string; line: number; text: string }[] = [];
-    filesRef.current.forEach(file => file.content.split("\
-").forEach((line, index) => { if (line.toLowerCase().includes(query)) results.push({ fileId: file.id, fileName: file.name, line: index + 1, text: line.trim().slice(0, 160) }); }));
+    filesRef.current.forEach(file => file.content.split("\\n").forEach((line, index) => { if (line.toLowerCase().includes(query)) results.push({ fileId: file.id, fileName: file.name, line: index + 1, text: line.trim().slice(0, 160) }); }));
     setSearchResults(results.slice(0, 200));
   }
 
