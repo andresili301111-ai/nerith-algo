@@ -1,5 +1,7 @@
 import { useMemo, useState } from "react";
 import StrategiesPage from "./features/strategies/StrategiesPage";
+import StrategyBuilder from "./features/strategies/StrategyBuilder";
+import BacktestingPage from "./features/backtesting/BacktestingPage";
 import {
   Activity, ArrowUpRight, Bell, Bot, ChevronDown,
   CircleHelp, Cpu, Database, LayoutDashboard, LineChart,
@@ -10,11 +12,12 @@ import {
   Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 
-type Page = "Overview" | "Strategies" | "Bots" | "Markets" | "Backtesting" | "Integrations" | "Settings";
+type Page = "Overview" | "Strategies" | "Builder" | "Backtesting" | "Bots" | "Markets" | "Backtesting" | "Integrations" | "Settings";
 
 const navigation: { label: Page; icon: typeof LayoutDashboard; section: string }[] = [
   { label: "Overview", icon: LayoutDashboard, section: "WORKSPACE" },
   { label: "Strategies", icon: LineChart, section: "WORKSPACE" },
+  { label: "Builder", icon: SlidersHorizontal, section: "WORKSPACE" },
   { label: "Bots", icon: Bot, section: "WORKSPACE" },
   { label: "Markets", icon: Activity, section: "WORKSPACE" },
   { label: "Backtesting", icon: SlidersHorizontal, section: "WORKSPACE" },
@@ -92,7 +95,7 @@ function App() {
         </header>
 
         <div className="page-content">
-          {page === "Strategies" ? <StrategiesPage /> : page === "Overview" ? <>
+          {page === "Strategies" ? <StrategiesPage /> : page === "Builder" ? <StrategyBuilder /> : page === "Backtesting" ? <BacktestingPage /> : page === "Overview" ? <>
             <div className="page-heading"><div><div className="eyebrow"><span className="live-dot" /> SYSTEM OVERVIEW</div><h1>Good evening<span className="heading-period">.</span></h1><p className="page-description">Your trading workspace at a glance.</p></div><button className="primary-button" onClick={() => choosePage("Strategies")}><Plus size={16} /> New strategy</button></div>
 
             <div className="notice-strip"><Sparkles size={15} /><span>This is a demo workspace. Figures below are sample data, not live balances or trading results.</span><button onClick={() => setNotice("Live exchange data is not connected yet.")}>Learn more <ArrowUpRight size={13} /></button></div>
@@ -127,7 +130,7 @@ function App() {
             </section>
             <div className="bottom-grid"><div className="panel mini-panel"><div className="mini-icon"><ShieldCheck size={17} /></div><div><strong>Security first</strong><p>API credentials will be encrypted and stored locally. Never enable withdrawal permissions.</p></div><button onClick={() => choosePage("Settings")}><ArrowUpRight size={15} /></button></div><div className="panel mini-panel"><div className="mini-icon"><Cpu size={17} /></div><div><strong>Execution engine</strong><p>Connect a local runtime before enabling paper or live execution.</p></div><button onClick={() => choosePage("Integrations")}><ArrowUpRight size={15} /></button></div></div>
           </> : <ModulePage page={page} onBack={() => choosePage("Overview")} onNotice={setNotice} />}
-          <footer className="page-footer"><span>NERITH ALGO <span className="footer-separator">/</span> EARLY ACCESS BUILD 0.1.0</span><span>Designed for clarity. Built for control.</span></footer>
+          <footer className="page-footer"><span>NERITH ALGO <span className="footer-separator">/</span> EARLY ACCESS BUILD 0.2.0</span><span>Designed for clarity. Built for control.</span></footer>
         </div>
       </main>
       {notice && <div className="toast" role="status">{notice}<button onClick={() => setNotice("")} aria-label="Dismiss"><X size={14} /></button></div>}
@@ -145,16 +148,16 @@ function Allocation({ name, symbol, amount, percent, tone }: { name: string; sym
 
 function ModulePage({ page, onBack, onNotice }: { page: Page; onBack: () => void; onNotice: (message: string) => void }) {
   const descriptions: Record<Page, string> = {
-    Overview: "", Strategies: "Build, organize and validate your trading logic.",
+    Overview: "", Strategies: "Build, organize and validate your trading logic.", Builder: "Connect strategy blocks into reusable trading logic.",
     Bots: "Manage strategy instances and their execution state.",
     Markets: "Explore market data and keep important instruments close.",
     Backtesting: "Evaluate a strategy against historical market data.",
     Integrations: "Manage exchange connections and local execution services.",
     Settings: "Control your workspace, security and application preferences.",
   };
-  const icons: Record<Page, typeof Bot> = { Overview: LayoutDashboard, Strategies: LineChart, Bots: Bot, Markets: Activity, Backtesting: SlidersHorizontal, Integrations: Database, Settings: Settings2 };
+  const icons: Record<Page, typeof Bot> = { Overview: LayoutDashboard, Strategies: LineChart, Builder: SlidersHorizontal, Bots: Bot, Markets: Activity, Backtesting: SlidersHorizontal, Integrations: Database, Settings: Settings2 };
   const Icon = icons[page];
-  const actions: Record<Page, string> = { Overview: "Overview", Strategies: "Create strategy", Bots: "Add bot", Markets: "Add to watchlist", Backtesting: "New backtest", Integrations: "Add integration", Settings: "Save preferences" };
+  const actions: Record<Page, string> = { Overview: "Overview", Strategies: "Create strategy", Builder: "Open builder", Bots: "Add bot", Markets: "Add to watchlist", Backtesting: "New backtest", Integrations: "Add integration", Settings: "Save preferences" };
   return <div className="module-page"><div className="page-heading"><div><div className="eyebrow">NERITH WORKSPACE / {page.toUpperCase()}</div><h1>{page}<span className="heading-period">.</span></h1><p className="page-description">{descriptions[page]}</p></div><button className="primary-button" onClick={() => onNotice(page === "Integrations" ? "No exchange or execution engine is connected yet." : `${page} workflow is part of the next implementation stage.`)}><Plus size={16} /> {actions[page]}</button></div><div className="panel module-empty"><div className="module-empty-icon"><Icon size={24} /></div><div className="eyebrow">FOUNDATION MODULE</div><h2>{page} workspace is ready for implementation</h2><p>The navigation, application shell and module boundary are in place. The next step is to connect this area to tested domain logic — no fake exchange connection or simulated live execution.</p><button className="secondary-button" onClick={onBack}>Return to overview</button></div></div>;
 }
 

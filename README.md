@@ -91,3 +91,11 @@ ATTRIBUTION.md     # open-source references and acknowledgements
 ## Open-source acknowledgements
 
 See [ATTRIBUTION.md](./ATTRIBUTION.md) for projects and licenses reviewed during the initial design. Third-party dependencies retain their respective licenses.
+
+
+## Strategy Lab 0.2
+
+- **Visual Builder:** React Flow (MIT) provides the node canvas; flow definitions are saved locally. Strategy compilation and execution are not yet enabled.
+- **Backtesting:** import OHLC CSV data and run a local SMA crossover simulation with next-candle-open fills, configurable fees and slippage, equity curve, drawdown, win rate, and trade export.
+- **Data format:** required columns are time/date (or timestamp), open, high, low, close; volume is optional.
+- **Limitations:** long-only SMA crossover, no funding, taxes, partial fills, market impact, or exchange-specific execution model. This is research simulation, not live trading.
