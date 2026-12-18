@@ -6,7 +6,7 @@ import "monaco-editor/esm/vs/basic-languages/javascript/javascript.contribution"
 import "monaco-editor/esm/vs/basic-languages/typescript/typescript.contribution";
 import "monaco-editor/esm/vs/language/json/monaco.contribution";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { AlertCircle, Bug, Command, FileCode2, FilePlus2, FolderOpen, FolderPlus, GitBranch, PanelBottom, RefreshCw, Search, Save, Terminal, Upload, Download, X } from "lucide-react";
+import { AlertCircle, Bug, Code2, Command, FileCode2, FilePlus2, FolderOpen, FolderPlus, GitBranch, PanelBottom, RefreshCw, Search, Save, Terminal, Upload, Download, X } from "lucide-react";
 
 type Entry = { path: string; name: string; kind: "file" | "directory"; size: number };
 type Doc = { path: string; name: string; content: string; dirty: boolean };
@@ -128,6 +128,7 @@ export default function CodeEditorPage() {
     try {
       const path = await invoke<string | null>("open_workspace");
       if (!path) return;
+      models.current.forEach((model) => model.dispose()); models.current.clear();
       setRoot(path); setDocs([]); setActive(""); setExpanded(new Set());
       setTree(await invoke<Entry[]>("list_workspace_files"));
       setStatus("Workspace opened"); setError("");
@@ -150,8 +151,9 @@ export default function CodeEditorPage() {
     const doc = opened.find((file) => file.path === path);
     if (!doc) return;
     try {
-      if (native) await invoke("write_workspace_file", { path, content: doc.content });
-      const update = (items: Doc[]) => items.map((file) => file.path === path ? { ...file, dirty: false } : file);
+      const content = models.current.get(path)?.getValue() ?? doc.content;
+      if (native) await invoke("write_workspace_file", { path, content });
+      const update = (items: Doc[]) => items.map((file) => file.path === path ? { ...file, content, dirty: false } : file);
       if (native) setDocs(update); else setLocal(update);
       setStatus("Saved " + doc.name); setError("");
       setLogs((items) => [...items, "Saved " + path].slice(-100));
@@ -159,7 +161,11 @@ export default function CodeEditorPage() {
   }, [active, opened, native]);
 
   const createFile = useCallback(async () => {
-    const path = window.prompt("New file path relative to the workspace", "strategy.py");
+    const existing = new Set((native ? tree : local).map((file) => file.path.toLowerCase()));
+    let suggested = "strategy.py";
+    let suffix = 2;
+    while (existing.has(suggested.toLowerCase())) suggested = "strategy_" + suffix++ + ".py";
+    const path = window.prompt("New file path relative to the workspace", suggested);
     if (!path?.trim()) return;
     try {
       if (native) { await invoke("create_workspace_file", { path: path.trim() }); await refresh(); }
@@ -167,7 +173,7 @@ export default function CodeEditorPage() {
       if (native) setDocs((items) => [...items, doc]); else setLocal((items) => [...items, doc]);
       setActive(doc.path); setStatus("Created " + doc.path); setError("");
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-  }, [native, refresh]);
+  }, [native, refresh, tree, local]);
 
   const createFolder = useCallback(async () => {
     if (!native) { setStatus("Folder management requires the desktop application."); return; }
@@ -196,10 +202,11 @@ export default function CodeEditorPage() {
     try {
       await invoke("delete_workspace_entry", { path: current.path });
       models.current.get(current.path)?.dispose(); models.current.delete(current.path);
-      setDocs((items) => items.filter((file) => file.path !== current.path));
-      setActive(""); await refresh(); setStatus("File deleted"); setError("");
+      const remaining = docs.filter((file) => file.path !== current.path);
+      setDocs(remaining);
+      setActive(remaining[remaining.length - 1]?.path ?? ""); await refresh(); setStatus("File deleted"); setError("");
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-  }, [native, current, refresh]);
+  }, [native, current, refresh, docs]);
 
   const search = useCallback(async () => {
     if (!query.trim()) return;
@@ -251,6 +258,7 @@ export default function CodeEditorPage() {
       else if (mod && event.key.toLowerCase() === "p") { event.preventDefault(); setQuickOpen(true); }
       else if (mod && event.shiftKey && event.key.toLowerCase() === "f") { event.preventDefault(); setSearchOpen(true); }
       else if (mod && event.key.toLowerCase() === "b") { event.preventDefault(); setShowExplorer((v) => !v); }
+      else if (event.ctrlKey && event.code === "Backquote") { event.preventDefault(); setShowPanel((v) => !v); }
       else if (event.key === "Escape") { setPalette(false); setQuickOpen(false); setSearchOpen(false); }
       else if (event.key === "F2") { event.preventDefault(); void renameFile(); }
     };

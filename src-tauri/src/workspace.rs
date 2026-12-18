@@ -50,9 +50,9 @@ fn relative_path(input: &str) -> Result<PathBuf, String> {
     }
     let path = Path::new(input);
     if path.is_absolute()
-        || path.components().any(|component| {
-            !matches!(component, Component::Normal(_))
-        })
+        || path
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)))
     {
         return Err("Path must stay inside the selected workspace.".into());
     }
@@ -157,10 +157,7 @@ pub fn list_workspace_files(
         .max_depth(12)
         .follow_links(false)
         .into_iter()
-        .filter_entry(|entry| {
-            !entry.file_type().is_dir()
-                || !ignored_directory(&entry.file_name().to_string_lossy())
-        })
+        .filter_entry(|entry| !entry.file_type().is_dir() || !ignored_directory(&entry.file_name().to_string_lossy()))
         .filter_map(Result::ok)
     {
         if entries.len() >= MAX_TREE_ENTRIES {
@@ -210,7 +207,8 @@ pub fn read_workspace_file(
     if metadata.len() > MAX_FILE_BYTES {
         return Err("Files larger than 2 MB are not opened in the editor.".into());
     }
-    fs::read_to_string(file).map_err(|_| "The file is not valid UTF-8 text or cannot be read.".into())
+    fs::read_to_string(file)
+        .map_err(|_| "The file is not valid UTF-8 text or cannot be read.".into())
 }
 
 #[tauri::command]
@@ -234,10 +232,7 @@ pub fn write_workspace_file(
         .duration_since(UNIX_EPOCH)
         .map_err(|_| "System clock is unavailable.".to_string())?
         .as_nanos();
-    let temp = target.with_file_name(format!(
-        ".nerith-write-{}-{nonce}.tmp",
-        std::process::id()
-    ));
+    let temp = target.with_file_name(format!(".nerith-write-{}-{nonce}.tmp", std::process::id()));
     let result = (|| -> Result<(), String> {
         let mut file = OpenOptions::new()
             .write(true)
@@ -258,10 +253,7 @@ pub fn write_workspace_file(
 }
 
 #[tauri::command]
-pub fn create_workspace_file(
-    path: String,
-    state: State<'_, WorkspaceState>,
-) -> Result<(), String> {
+pub fn create_workspace_file(path: String, state: State<'_, WorkspaceState>) -> Result<(), String> {
     let root = workspace_root(&state)?;
     let target = new_file_path(&root, &path)?;
     OpenOptions::new()
@@ -309,8 +301,7 @@ pub fn delete_workspace_entry(
         return Err("The workspace root cannot be deleted.".into());
     }
     if target.is_dir() {
-        fs::remove_dir_all(target)
-            .map_err(|_| "Could not delete the workspace folder.".to_string())
+        fs::remove_dir_all(target).map_err(|_| "Could not delete the workspace folder.".to_string())
     } else {
         fs::remove_file(target).map_err(|_| "Could not delete the workspace file.".to_string())
     }
@@ -339,10 +330,7 @@ pub fn search_workspace(
         .max_depth(12)
         .follow_links(false)
         .into_iter()
-        .filter_entry(|entry| {
-            !entry.file_type().is_dir()
-                || !ignored_directory(&entry.file_name().to_string_lossy())
-        })
+        .filter_entry(|entry| !entry.file_type().is_dir() || !ignored_directory(&entry.file_name().to_string_lossy()))
         .filter_map(Result::ok)
     {
         if !entry.file_type().is_file() || scanned >= 5_000 || results.len() >= MAX_SEARCH_RESULTS {
