@@ -22,9 +22,9 @@ type MonacoEnvironment = { getWorker: (_id: string, _label: string) => Worker };
 (self as typeof self & { MonacoEnvironment?: MonacoEnvironment }).MonacoEnvironment = { getWorker: (_id, label) => label === "typescript" || label === "javascript" ? new TypeScriptWorker() : new EditorWorker() };
 
 monaco.languages.typescript.typescriptDefaults.setDiagnosticsOptions({ noSemanticValidation: false, noSyntaxValidation: false });
-monaco.languages.typescript.typescriptDefaults.setCompilerOptions({ target: monaco.languages.typescript.ScriptTarget.ES2022, module: monaco.languages.typescript.ModuleKind.ESNext, moduleResolution: monaco.languages.typescript.ModuleResolutionKind.NodeJs, allowNonTsExtensions: true, strict: true, jsx: monaco.languages.typescript.JsxEmit.ReactJSX });
+monaco.languages.typescript.typescriptDefaults.setCompilerOptions({ target: monaco.languages.typescript.ScriptTarget.ES2020, module: monaco.languages.typescript.ModuleKind.ESNext, moduleResolution: monaco.languages.typescript.ModuleResolutionKind.NodeJs, allowNonTsExtensions: true, strict: true, jsx: monaco.languages.typescript.JsxEmit.ReactJSX });
 monaco.languages.typescript.javascriptDefaults.setDiagnosticsOptions({ noSemanticValidation: false, noSyntaxValidation: false });
-monaco.languages.typescript.javascriptDefaults.setCompilerOptions({ target: monaco.languages.typescript.ScriptTarget.ES2022, allowNonTsExtensions: true, checkJs: true });
+monaco.languages.typescript.javascriptDefaults.setCompilerOptions({ target: monaco.languages.typescript.ScriptTarget.ES2020, allowNonTsExtensions: true, checkJs: true });
 
 function loadLocal(): Doc[] {
   try {
