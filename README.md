@@ -24,13 +24,15 @@ Open forwarded port **5173** to preview the interface.
 
 ## Local validation
 
+Install dependencies and the Chromium browser once, then run the full project check:
+
 ```bash
-npm run build
+npm install
 npx playwright install chromium
-npm run test:e2e
-npm run check:bundle
-npm audit --audit-level=high
+npm run doctor
 ```
+
+`doctor` runs the TypeScript + production build, compressed bundle budget, Playwright browser regression suite, and npm high/critical vulnerability audit. It prints a pass/fail report and exits with a non-zero code if any check fails. The audit needs network access. The command reports problems; it does not automatically rewrite code or apply risky fixes.
 
 ## Automated engineering
 
