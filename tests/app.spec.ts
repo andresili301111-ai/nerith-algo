@@ -65,3 +65,15 @@ test("browser preview never pretends to provide a native terminal", async ({ pag
   await page.getByRole("button", { name: "TERMINAL", exact: true }).click();
   await expect(page.getByText("Native terminal is available in the installed desktop application, not in the browser preview.")).toBeVisible();
 });
+
+test("Code Editor reports TypeScript diagnostics in the Problems panel", async ({ page }) => {
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Strategies", exact: true }).click();
+  await page.getByRole("tab", { name: "Code editor" }).click();
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "diagnostic-check.ts",
+    mimeType: "text/plain",
+    buffer: Buffer.from('const amount: number = "not a number";\n'),
+  });
+  await page.getByRole("button", { name: "PROBLEMS" }).click();
+  await expect(page.getByText(/Type 'string' is not assignable to type 'number'/)).toBeVisible({ timeout: 10000 });
+});
