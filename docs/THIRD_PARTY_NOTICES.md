@@ -4,6 +4,8 @@
 
 NERITH's native PTY terminal backend and teardown tracking are adapted from [Lyceum](https://github.com/jake-w-liu/Lyceum), copyright (c) 2026 Jake W. Liu, under the MIT License. The session manager, bounded input/output queues, output batching, acknowledgement-based backpressure and terminal lifecycle tests originate from Lyceum. NERITH-specific workspace trust, workspace-scoped working-directory validation and session limits are added on top.
 
+The read-only Git status parser in `src-tauri/src/git.rs` was also adapted from Lyceum's MIT-licensed `src-tauri/src/git.rs`. NERITH's version is intentionally narrower: it reports branch and working-tree status only, scopes paths to the selected workspace (including when the workspace is a subdirectory of a repository), and does not stage, commit, push or pull.
+
 MIT License
 
 Copyright (c) 2026 Jake W. Liu
