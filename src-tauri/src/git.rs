@@ -1,5 +1,7 @@
 use serde::Serialize;
 use std::{
+    env,
+    ffi::OsString,
     path::Path,
     process::{Command, Stdio},
 };
@@ -23,8 +25,36 @@ pub struct GitStatus {
     pub changes: Vec<GitChange>,
 }
 
+fn git_program() -> OsString {
+    let executable = format!("git{}", env::consts::EXE_SUFFIX);
+    if let Some(path) = env::var_os("PATH") {
+        for directory in env::split_paths(&path) {
+            let candidate = directory.join(&executable);
+            if candidate.is_file() {
+                return candidate.into_os_string();
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    for candidate in ["/usr/bin/git", "/opt/homebrew/bin/git", "/usr/local/bin/git"] {
+        if Path::new(candidate).is_file() {
+            return OsString::from(candidate);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    for candidate in ["/usr/bin/git", "/usr/local/bin/git"] {
+        if Path::new(candidate).is_file() {
+            return OsString::from(candidate);
+        }
+    }
+
+    OsString::from(executable)
+}
+
 fn git_output(root: &Path, args: &[&str]) -> Result<Option<String>, String> {
-    let output = Command::new("git")
+    let output = Command::new(git_program())
         .args(args)
         .current_dir(root)
         .env("GIT_OPTIONAL_LOCKS", "0")
