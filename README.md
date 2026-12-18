@@ -11,6 +11,7 @@
 - Recharts — portfolio and performance visualisations.
 - Lucide React — interface icons.
 - Zustand — planned application state layer; add stores as real modules are implemented.
+- Playwright — browser-level regression tests.
 
 ## Run in GitHub Codespaces
 
@@ -21,11 +22,32 @@ npm run dev
 
 Open forwarded port **5173** to preview the interface.
 
-Check the frontend production build:
+## Local validation
 
 ```bash
 npm run build
+npx playwright install chromium
+npm run test:e2e
+npm run check:bundle
+npm audit --audit-level=high
 ```
+
+## Automated engineering
+
+GitHub Actions runs the production build, Chromium smoke tests and compressed
+asset-size budget on pull requests and pushes to `main`. Test evidence and the
+production build are retained as workflow artifacts.
+
+Additional automation includes:
+- Cloudflare Pages preview deployments for pull requests and production deploys from `main`.
+- Gitleaks secret scanning and npm vulnerability audits.
+- Dependabot updates for npm packages and GitHub Actions.
+- Automatically maintained draft release notes.
+- A pull request checklist for tests, security, and product-safety disclosures.
+
+See [DEPLOYMENT.md](./DEPLOYMENT.md) for Cloudflare setup and workflow details.
+
+## Desktop build
 
 The Tauri shell is scaffolded in `src-tauri/`. Native packaging is intentionally disabled in the initial Codespaces setup; desktop packaging and platform-specific dependencies will be configured and tested separately for macOS, Windows, and Linux.
 
@@ -53,17 +75,18 @@ src-tauri/
     main.rs        # desktop binary entry point
   capabilities/    # Tauri permission boundaries
   tauri.conf.json  # desktop window and build configuration
+tests/             # Playwright browser smoke tests
+scripts/           # build and bundle validation scripts
 ATTRIBUTION.md     # open-source references and acknowledgements
 ```
 
 ## Next engineering stages
 
-1. Validate the scaffold and create a repeatable build.
-2. Extract feature modules and typed domain models.
-3. Add local persistence and secure credential storage.
-4. Implement strategy import, validation, and versioning.
-5. Add a sandboxed paper-trading runtime and deterministic backtesting.
-6. Implement exchange adapters one by one, with explicit permission and safety checks.
+1. Extract feature modules and typed domain models.
+2. Add local persistence and secure credential storage.
+3. Implement strategy import, validation, and versioning.
+4. Add a sandboxed paper-trading runtime and deterministic backtesting.
+5. Implement exchange adapters one by one, with explicit permission and safety checks.
 
 ## Open-source acknowledgements
 
