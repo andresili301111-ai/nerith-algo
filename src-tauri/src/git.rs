@@ -23,17 +23,9 @@ pub struct GitStatus {
     pub changes: Vec<GitChange>,
 }
 
-fn run_git(root: &Path) -> Result<String, String> {
+fn git_output(root: &Path, args: &[&str]) -> Result<Option<String>, String> {
     let output = Command::new("git")
-        .args([
-            "-c",
-            "core.fsmonitor=false",
-            "status",
-            "--porcelain=v1",
-            "-z",
-            "--branch",
-            "--untracked-files=normal",
-        ])
+        .args(args)
         .current_dir(root)
         .env("GIT_OPTIONAL_LOCKS", "0")
         .stdin(Stdio::null())
@@ -42,10 +34,34 @@ fn run_git(root: &Path) -> Result<String, String> {
         .map_err(|_| "Git is not installed or could not be started.".to_string())?;
 
     if !output.status.success() {
-        return Ok(String::new());
+        return Ok(None);
     }
 
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    Ok(Some(String::from_utf8_lossy(&output.stdout).into_owned()))
+}
+
+fn run_git(root: &Path) -> Result<(String, String), String> {
+    let Some(prefix) = git_output(root, &["rev-parse", "--show-prefix"])? else {
+        return Ok((String::new(), String::new()));
+    };
+    let prefix = prefix.trim_end_matches(['\r', '\n']).to_string();
+
+    let Some(status) = git_output(
+        root,
+        &[
+            "-c",
+            "core.fsmonitor=false",
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--branch",
+            "--untracked-files=normal",
+        ],
+    )? else {
+        return Ok((String::new(), prefix));
+    };
+
+    Ok((status, prefix))
 }
 
 fn classify(index: char, worktree: char) -> (&'static str, bool) {
@@ -72,7 +88,7 @@ fn classify(index: char, worktree: char) -> (&'static str, bool) {
     ("modified", index != ' ')
 }
 
-fn parse_status(output: &str) -> GitStatus {
+fn parse_status(output: &str, prefix: &str) -> GitStatus {
     let mut tokens = output.split('\0');
     let header = tokens.next().unwrap_or_default();
 
@@ -99,7 +115,17 @@ fn parse_status(output: &str) -> GitStatus {
         let bytes = record.as_bytes();
         let index = bytes[0] as char;
         let worktree = bytes[1] as char;
-        let path = record[3..].to_string();
+        let raw_path = &record[3..];
+        let relative_path = if prefix.is_empty() {
+            raw_path
+        } else if let Some(path) = raw_path.strip_prefix(prefix) {
+            path
+        } else {
+            // Git reports paths relative to the repository root. Ignore entries
+            // outside the selected workspace when the user opened a subfolder.
+            continue;
+        };
+        let path = relative_path.trim_end_matches('/').to_string();
 
         if path.is_empty() {
             continue;
@@ -139,8 +165,8 @@ pub fn git_status(workspace: State<'_, WorkspaceState>) -> Result<GitStatus, Str
         .clone()
         .ok_or_else(|| "Open a workspace folder first.".to_string())?;
 
-    let output = run_git(&root)?;
-    Ok(parse_status(&output))
+    let (output, prefix) = run_git(&root)?;
+    Ok(parse_status(&output, &prefix))
 }
 
 #[cfg(test)]
@@ -151,6 +177,7 @@ mod tests {
     fn parses_branch_and_common_worktree_states() {
         let parsed = parse_status(
             "## main...origin/main\0 M src/main.rs\0A  staged.ts\0?? new.py\0 D old.txt\0",
+            "",
         );
 
         assert!(parsed.is_repo);
@@ -187,7 +214,10 @@ mod tests {
 
     #[test]
     fn consumes_rename_source_record() {
-        let parsed = parse_status("## feature/demo\0R  new-name.ts\0old-name.ts\0 M keep.ts\0");
+        let parsed = parse_status(
+            "## feature/demo\0R  new-name.ts\0old-name.ts\0 M keep.ts\0",
+            "",
+        );
 
         assert_eq!(parsed.changes.len(), 2);
         assert_eq!(parsed.changes[0].path, "keep.ts");
@@ -196,8 +226,21 @@ mod tests {
     }
 
     #[test]
+    fn strips_repository_prefix_for_workspace_subdirectories() {
+        let parsed = parse_status(
+            "## main\0 M project/src/main.rs\0?? project/new-dir/\0",
+            "project/",
+        );
+
+        assert_eq!(parsed.changes.len(), 2);
+        assert_eq!(parsed.changes[0].path, "new-dir");
+        assert_eq!(parsed.changes[0].status, "untracked");
+        assert_eq!(parsed.changes[1].path, "src/main.rs");
+    }
+
+    #[test]
     fn non_repository_output_is_empty() {
-        let parsed = parse_status("");
+        let parsed = parse_status("", "");
 
         assert!(!parsed.is_repo);
         assert!(parsed.changes.is_empty());
