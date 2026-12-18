@@ -137,3 +137,71 @@ test("equity curve marks open positions net of estimated exit fees and slippage"
   const expectedNetLiquidation = cashAfterEntry + trade.quantity * candles[6].close * (1 - options.slippagePct / 100) * (1 - options.feePct / 100);
   expect(result.equity[6].equity).toBeCloseTo(expectedNetLiquidation, 8);
 });
+
+
+test("backtest returns unchanged capital and zero metrics when no crossover occurs", () => {
+  const candles = Array.from({ length: 12 }, (_, i) => ({
+    time: Date.UTC(2024, 0, 1, i),
+    open: 100,
+    high: 101,
+    low: 99,
+    close: 100,
+    volume: 500,
+  }));
+  const result = runSmaCrossoverBacktest(candles, {
+    startingCapital: 2_500, fastPeriod: 2, slowPeriod: 4, feePct: 0.2, slippagePct: 0.1,
+  });
+
+  expect(result.trades).toHaveLength(0);
+  expect(result.finalCapital).toBe(2_500);
+  expect(result.netPnl).toBe(0);
+  expect(result.netReturnPct).toBe(0);
+  expect(result.winRatePct).toBe(0);
+  expect(result.maxDrawdownPct).toBe(0);
+  expect(result.equity).toHaveLength(candles.length);
+});
+
+test("backtest closes an open position on the final candle and reconciles all PnL", () => {
+  const closes = [10, 9, 8, 7, 9, 11, 12];
+  const candles = closes.map((close, i) => ({
+    time: Date.UTC(2024, 0, 1, i),
+    open: close,
+    high: close + 1,
+    low: close - 1,
+    close,
+    volume: 100,
+  }));
+  const result = runSmaCrossoverBacktest(candles, {
+    startingCapital: 1_000, fastPeriod: 2, slowPeriod: 3, feePct: 0.25, slippagePct: 0.1,
+  });
+
+  expect(result.trades).toHaveLength(1);
+  expect(result.trades[0].entryTime).toBe(candles[6].time);
+  expect(result.trades[0].exitTime).toBe(candles[6].time);
+  expect(result.trades[0].exitPrice).toBeCloseTo(candles[6].close * 0.999, 8);
+  expect(result.finalCapital).toBeCloseTo(1_000 + result.trades[0].pnl, 8);
+  expect(result.equity.at(-1)?.equity).toBeCloseTo(result.finalCapital, 8);
+});
+
+test("backtest rejects invalid capital, periods and insufficient candle history", () => {
+  const candles = makeCandles();
+  expect(() => runSmaCrossoverBacktest(candles, { ...baseOptions, startingCapital: 0 })).toThrow(/greater than zero/);
+  expect(() => runSmaCrossoverBacktest(candles, { ...baseOptions, startingCapital: Number.POSITIVE_INFINITY })).toThrow(/greater than zero/);
+  expect(() => runSmaCrossoverBacktest(candles, { ...baseOptions, fastPeriod: 5, slowPeriod: 5 })).toThrow(/Slow period/);
+  expect(() => runSmaCrossoverBacktest(candles, { ...baseOptions, fastPeriod: 1.5 })).toThrow(/Slow period/);
+  expect(() => runSmaCrossoverBacktest(candles.slice(0, 6), { ...baseOptions, slowPeriod: 5 })).toThrow(/At least 7 candles/);
+});
+
+test("CSV parser rejects impossible calendar dates and missing required columns", () => {
+  const validRow = { time: "2024-01-01", open: "10", high: "11", low: "9", close: "10", volume: "100" };
+  expect(() => parseCandleRows([
+    { ...validRow, time: "20240230" },
+    { ...validRow, time: "2024-03-01" },
+    { ...validRow, time: "2024-03-02" },
+  ])).toThrow(/Invalid OHLC row/);
+  expect(() => parseCandleRows([
+    { date: "2024-01-01", open: "10", high: "11", low: "9" },
+    { date: "2024-01-02", open: "10", high: "11", low: "9" },
+    { date: "2024-01-03", open: "10", high: "11", low: "9" },
+  ])).toThrow(/CSV needs/);
+});
