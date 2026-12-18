@@ -1,5 +1,5 @@
 import { ema, rsi, sma } from "./indicators";
-import type { Candle, StrategyDefinition, StrategyRule, StrategySignal } from "./types";
+import type { Candle, Side, StrategyDefinition, StrategyRule, StrategySignal } from "./types";
 import { validateCandles } from "./market-data";
 type RuleEvaluator=(index:number)=>boolean;
 function compileRule(rule:StrategyRule,candles:Candle[]):RuleEvaluator{
@@ -27,6 +27,7 @@ function compileRule(rule:StrategyRule,candles:Candle[]):RuleEvaluator{
   }
  }
 }
+function ruleSide(rule:StrategyRule):Side{return rule.side??(rule.kind==="sma_cross"&&rule.direction==="below"?"sell":"buy");}
 export function validateStrategy(strategy:StrategyDefinition):void{
  if(!strategy.id.trim()||!strategy.name.trim()||!strategy.market.trim())throw new Error("Strategy id, name and market are required.");
  if(!strategy.rules.length)throw new Error("Strategy must contain at least one rule.");
@@ -39,12 +40,14 @@ export function validateStrategy(strategy:StrategyDefinition):void{
 }
 export function evaluateStrategy(strategy:StrategyDefinition,candles:Candle[]):StrategySignal[]{
  validateStrategy(strategy);if(!strategy.enabled)return [];
- const data=validateCandles(candles),evaluators=strategy.rules.map(rule=>compileRule(rule,data)),signals:StrategySignal[]=[];
+ const data=validateCandles(candles),groups=new Map<Side,StrategyRule[]>();
+ for(const rule of strategy.rules){const side=ruleSide(rule);groups.set(side,[...(groups.get(side)??[]),rule]);}
+ const compiled=[...groups].map(([side,rules])=>({side,rules,evaluators:rules.map(rule=>compileRule(rule,data))}));
+ const signals:StrategySignal[]=[];
  for(let i=1;i<data.length;i++){
-  if(evaluators.every(evaluate=>evaluate(i))){
-   const side=strategy.rules.some(r=>r.kind==="sma_cross"&&r.direction==="below")?"sell":"buy";
-   signals.push({time:data[i].time,market:strategy.market,side,strength:1,reason:strategy.rules.map(r=>r.kind).join(" + ")});
+  for(const group of compiled)if(group.evaluators.every(evaluate=>evaluate(i))){
+   signals.push({time:data[i].time,market:strategy.market,side:group.side,strength:1,reason:group.rules.map(r=>r.kind).join(" + ")});
   }
  }
- return signals;
+ return signals.sort((a,b)=>a.time-b.time||(a.side==="sell"?-1:1));
 }
