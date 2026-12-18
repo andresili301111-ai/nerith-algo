@@ -333,3 +333,24 @@ button.quick-start-card:hover{border-color:#555;background:#141414}
 .problem-error,.problem-warning{font:8px 'DM Mono',monospace;letter-spacing:.5px}
 .problem-error{color:#d88f8f}.problem-warning{color:#d6b477}
 @media(max-width:600px){.ide-problem-row{grid-template-columns:50px minmax(80px,1fr);gap:8px}.ide-problem-row>span:last-child{grid-column:1/-1;white-space:normal}}
+
+
+/* Read-only native Git source control */
+.ide-source-control{display:flex;flex-direction:column;min-height:0}
+.ide-source-head{height:36px;display:flex;align-items:center;justify-content:space-between;padding:0 12px;border-bottom:1px solid #252525;color:#aaa;font:9px 'DM Mono',monospace}
+.ide-source-head>span{display:flex;align-items:center;gap:7px}
+.ide-source-head button{display:flex;align-items:center;gap:6px;border:0;background:transparent;color:#888;font-size:9px}
+.ide-source-head button:hover{color:#eee}
+.ide-source-head button:disabled{opacity:.5}
+.ide-git-change{width:100%;display:flex;align-items:center;gap:10px;padding:8px 12px;border:0;border-bottom:1px solid #222;background:transparent;text-align:left;color:#aaa;font-size:10px}
+.ide-git-change:hover{background:#1b1b1b;color:#eee}
+.ide-git-change>span:nth-child(2){flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ide-git-change small{font:8px 'DM Mono',monospace;color:#888}
+.ide-git-status-letter,.ide-git-badge{font:10px 'DM Mono',monospace;font-style:normal;font-weight:600}
+.git-modified .ide-git-status-letter,.ide-git-badge{color:#d8b27b}
+.git-added .ide-git-status-letter{color:#9bc59c}
+.git-deleted .ide-git-status-letter,.git-conflict .ide-git-status-letter{color:#d88f8f}
+.git-renamed .ide-git-status-letter{color:#9ab7d4}
+.ide-tree-row.git-modified>span:nth-child(2){color:#d8b27b}
+.ide-tree-row.git-added>span:nth-child(2),.ide-tree-row.git-untracked>span:nth-child(2){color:#9bc59c}
+.ide-tree-row.git-deleted>span:nth-child(2),.ide-tree-row.git-conflict>span:nth-child(2){color:#d88f8f}
