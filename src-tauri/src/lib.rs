@@ -1,5 +1,6 @@
 mod teardown;
 mod terminal;
+mod git;
 mod workspace;
 
 use tauri::Manager;
@@ -30,7 +31,8 @@ pub fn run() {
             terminal::terminal_write,
             terminal::terminal_ack_output,
             terminal::terminal_resize,
-            terminal::terminal_close
+            terminal::terminal_close,
+            git::git_status
         ])
         .build(tauri::generate_context!())
         .expect("error while building NERITH ALGO");
