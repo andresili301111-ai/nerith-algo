@@ -14,6 +14,8 @@ import { AlertCircle, Bug, Code2, Command, FileCode2, FilePlus2, FolderOpen, Fol
 type Entry = { path: string; name: string; kind: "file" | "directory"; size: number };
 type Doc = { path: string; name: string; content: string; dirty: boolean };
 type Match = { path: string; lineNumber: number; line: string };
+type GitChange = { path: string; status: string; staged: boolean };
+type GitStatus = { isRepo: boolean; branch: string | null; changes: GitChange[] };
 type IdeProblem = { path: string; marker: monaco.editor.IMarker };
 const KEY = "nerith.ide.documents.v3";
 const LEGACY_KEY = "nerith.code-editor.files.v1";
@@ -66,6 +68,8 @@ export default function CodeEditorPage() {
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [matches, setMatches] = useState<Match[]>([]);
   const [problems, setProblems] = useState<IdeProblem[]>([]);
+  const [git, setGit] = useState<GitStatus>({ isRepo: false, branch: null, changes: [] });
+  const [gitLoading, setGitLoading] = useState(false);
   const [status, setStatus] = useState("Ready");
   const [error, setError] = useState("");
   const [logs, setLogs] = useState<string[]>(["NERITH IDE ready"]);
@@ -77,6 +81,17 @@ export default function CodeEditorPage() {
   const opened = native ? docs : local;
   const current = opened.find((file) => file.path === active) ?? null;
   const dirty = opened.filter((file) => file.dirty).length;
+  const gitByPath = useMemo(() => new Map(git.changes.map((change) => [change.path.replace(/\\\\/g, "/"), change])), [git]);
+
+  const refreshGitStatus = useCallback(async () => {
+    if (!native) { setGit({ isRepo: false, branch: null, changes: [] }); return; }
+    setGitLoading(true);
+    try { setGit(await invoke<GitStatus>("git_status")); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+    finally { setGitLoading(false); }
+  }, [native]);
+
+  useEffect(() => { if (native && root) void refreshGitStatus(); else setGit({ isRepo: false, branch: null, changes: [] }); }, [native, root, refreshGitStatus]);
 
   const refresh = useCallback(async () => {
     if (!native) return;
@@ -317,7 +332,7 @@ export default function CodeEditorPage() {
         <div className="ide-activity-bar">
           <button className="active" title="Explorer"><FolderOpen size={17} /></button>
           <button title="Search" onClick={() => setSearchOpen(true)}><Search size={17} /></button>
-          <button title="Source control" onClick={() => setStatus("Git integration is a later IDE milestone.")}><GitBranch size={17} /></button>
+          <button title="Source control" onClick={() => { setPanelTab("SOURCE CONTROL"); setShowPanel(true); void refreshGitStatus(); }}><GitBranch size={17} /></button>
           <button title="Run and debug" onClick={() => setStatus("Debugger integration is a later IDE milestone.")}><Bug size={17} /></button>
         </div>
         <div className="ide-explorer">
@@ -325,10 +340,10 @@ export default function CodeEditorPage() {
           <div className="ide-tree-root">{root ? root.split("/").pop() : "NERITH WORKSPACE"}</div>
           {native && !root && <div className="ide-empty-explorer"><FolderOpen size={21} /><span>Open a folder to work with project files.</span><button onClick={openFolder}>Open Folder</button></div>}
           {!native && <div className="ide-local-hint">Browser drafts are local. Native project folders are available in the desktop app.</div>}
-          <div className="ide-tree">{visible.map((entry) => <button key={entry.path} className={"ide-tree-row " + entry.kind + (entry.path === active ? " active" : "")} style={{ paddingLeft: 9 + (entry.path.split("/").length - 1) * 13 }} onClick={() => {
+          <div className="ide-tree">{visible.map((entry) => { const change = gitByPath.get(entry.path.replace(/\\\\/g, "/")); return <button key={entry.path} className={"ide-tree-row " + entry.kind + (entry.path === active ? " active" : "") + (change ? " git-" + change.status : "")} style={{ paddingLeft: 9 + (entry.path.split("/").length - 1) * 13 }} onClick={() => {
             if (entry.kind === "directory") setExpanded((items) => { const next = new Set(items); if (next.has(entry.path)) next.delete(entry.path); else next.add(entry.path); return next; });
             else void openFile(entry.path);
-          }}>{entry.kind === "directory" ? <span>{expanded.has(entry.path) ? "⌄" : "›"}</span> : <FileCode2 size={13} />}<span>{entry.name}</span></button>)}</div>
+          }}>{entry.kind === "directory" ? <span>{expanded.has(entry.path) ? "⌄" : "›"}</span> : <FileCode2 size={13} />}<span>{entry.name}</span>{change && <i className="ide-git-badge" title={change.status}>{change.status === "modified" ? "M" : change.status === "added" ? "A" : change.status === "deleted" ? "D" : change.status === "renamed" ? "R" : change.status === "conflict" ? "!" : "U"}</i>}</button>; })}</div>
           <div className="ide-sidebar-footer">{tree.length} items · {opened.length} open tabs</div>
         </div>
       </aside>}
@@ -342,11 +357,12 @@ export default function CodeEditorPage() {
           if (active === file.path) setActive(next[next.length - 1]?.path ?? "");
         }}><X size={12} /></span></button>)}</div><div className="ide-tab-tools"><button title="Command palette" onClick={() => setPalette(true)}><Command size={15} /></button><button title="Toggle panel" onClick={() => setShowPanel((v) => !v)}><PanelBottom size={15} /></button></div></div>
         <div className="ide-editor-host" ref={host} style={{ display: current ? "block" : "none" }} aria-label="Source code editor" />{!current && <div className="ide-welcome"><div className="ide-welcome-mark">N</div><h2>NERITH <span>DEVELOPMENT ENVIRONMENT</span></h2><p>Open a project folder or create a source file to begin.</p><div className="ide-welcome-actions"><button onClick={openFolder}><FolderOpen size={15} /> Open Folder</button><button onClick={() => void createFile()}><FilePlus2 size={15} /> New File</button></div><div className="ide-shortcuts"><span>⌘ P Quick Open</span><span>⇧ ⌘ P Command Palette</span><span>⌘ S Save</span></div></div>}
-        <section className={"ide-bottom-panel" + (showPanel ? "" : " is-hidden")}><div className="ide-panel-tabs">{["PROBLEMS", "OUTPUT", "TERMINAL", "SEARCH"].map((tab) => <button key={tab} className={panelTab === tab ? "active" : ""} onClick={() => { setPanelTab(tab); if (tab === "TERMINAL") setTerminalInitialized(true); }}>{tab}{tab === "PROBLEMS" && <small>{problems.length}</small>}</button>)}<span /><button title="Close panel" onClick={() => setShowPanel(false)}><X size={13} /></button></div><div className={"ide-panel-content" + (panelTab === "TERMINAL" ? " terminal-active" : "")}>
+        <section className={"ide-bottom-panel" + (showPanel ? "" : " is-hidden")}><div className="ide-panel-tabs">{["PROBLEMS", "OUTPUT", "TERMINAL", "SEARCH", "SOURCE CONTROL"].map((tab) => <button key={tab} className={panelTab === tab ? "active" : ""} onClick={() => { setPanelTab(tab); if (tab === "TERMINAL") setTerminalInitialized(true); }}>{tab}{tab === "PROBLEMS" && <small>{problems.length}</small>}</button>)}<span /><button title="Close panel" onClick={() => setShowPanel(false)}><X size={13} /></button></div><div className={"ide-panel-content" + (panelTab === "TERMINAL" ? " terminal-active" : "")}>
           {panelTab === "PROBLEMS" && (problems.length ? problems.map((problem, index) => <button key={problem.path + ":" + problem.marker.startLineNumber + ":" + index} className="ide-problem-row" onClick={() => { void openFile(problem.path).then(() => { window.setTimeout(() => { editor.current?.revealLineInCenter(problem.marker.startLineNumber); editor.current?.setPosition({ lineNumber: problem.marker.startLineNumber, column: problem.marker.startColumn }); editor.current?.focus(); }, 40); }); }}><span className={problem.marker.severity === monaco.MarkerSeverity.Error ? "problem-error" : "problem-warning"}>{problem.marker.severity === monaco.MarkerSeverity.Error ? "ERROR" : "WARNING"}</span><b>{problem.path}:{problem.marker.startLineNumber}</b><span>{problem.marker.message}</span></button>) : <div className="ide-panel-empty"><AlertCircle size={15} /> No diagnostics in open files. JavaScript and TypeScript syntax/type diagnostics are active; other languages need a configured language server.</div>)}
           {panelTab === "OUTPUT" && logs.slice(-8).map((line, index) => <div key={index} className="ide-output-line">{line}</div>)}
           <div className="ide-terminal-container" style={{ display: panelTab === "TERMINAL" ? "block" : "none" }}>{terminalInitialized && <Suspense fallback={<div className="ide-panel-empty">Loading terminal…</div>}><TerminalPanel native={native} root={root} visible={showPanel && panelTab === "TERMINAL"} /></Suspense>}</div>
           {panelTab === "SEARCH" && (matches.length ? matches.map((match, index) => <button key={index} className="ide-match" onClick={() => void openFile(match.path)}><b>{match.path}:{match.lineNumber}</b><span>{match.line.trim()}</span></button>) : <div className="ide-panel-empty"><Search size={15} /> Run a workspace search to see matches.</div>)}
+          {panelTab === "SOURCE CONTROL" && <div className="ide-source-control"><div className="ide-source-head"><span><GitBranch size={13}/>{git.branch ?? (git.isRepo ? "detached HEAD" : "No repository")}</span><button onClick={() => void refreshGitStatus()} disabled={gitLoading}><RefreshCw size={13}/>{gitLoading ? "Refreshing…" : "Refresh"}</button></div>{!native ? <div className="ide-panel-empty">Git status is available in the native desktop workspace.</div> : !git.isRepo ? <div className="ide-panel-empty">This workspace is not inside a Git repository.</div> : git.changes.length ? git.changes.map(change => <button key={change.path} className={"ide-git-change git-" + change.status} onClick={() => void openFile(change.path)}><span className="ide-git-status-letter">{change.status === "modified" ? "M" : change.status === "added" ? "A" : change.status === "deleted" ? "D" : change.status === "renamed" ? "R" : change.status === "conflict" ? "!" : "U"}</span><span>{change.path}</span>{change.staged && <small>STAGED</small>}</button>) : <div className="ide-panel-empty">Working tree clean.</div>}</div>}
         </div></section>
         <div className="ide-statusbar"><span><GitBranch size={12} /> {root ? "workspace" : "no folder"}</span><span>{current ? language(current.name).toUpperCase() : "NO FILE"}</span><span>UTF-8</span><span>SPACES: 4</span><span className="ide-status-spacer" /><span>{status}</span><span>{current ? current.content.split(String.fromCharCode(10)).length + " lines" : "NERITH ALGO"}</span></div>
       </main>
