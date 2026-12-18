@@ -20,6 +20,7 @@ export function runSmaCrossoverBacktest(candles:Candle[],o:{startingCapital:numb
   const c=candles[i];
   if(!c||!Number.isFinite(c.time)||!Number.isFinite(new Date(c.time).getTime()))throw new Error(`Invalid candle timestamp at index ${i}.`);
   if(![c.open,c.high,c.low,c.close].every(v=>Number.isFinite(v)&&v>0)||c.high<Math.max(c.open,c.close)||c.low>Math.min(c.open,c.close)||c.high<c.low)throw new Error(`Invalid OHLC values at candle index ${i}.`);
+  if(!Number.isFinite(c.volume)||c.volume<0)throw new Error(`Invalid volume at candle index ${i}.`);
   if(i>0&&c.time<=candles[i-1].time)throw new Error("Candles must be ordered by strictly increasing timestamps.");
  }
 
@@ -60,7 +61,6 @@ export function runSmaCrossoverBacktest(candles:Candle[],o:{startingCapital:numb
   equity.push({time:new Date(candles[i].time).toISOString(),equity:markedEquity});
  }
 
- // Close any remaining long position at the final candle close, including exit costs.
  if(qty>0){
   const last=candles[candles.length-1],fill=last.close*(1-slippagePct/100);
   const gross=qty*fill,exitFee=gross*feePct/100,proceeds=gross-exitFee,pnl=proceeds-cost;
@@ -76,17 +76,37 @@ export function runSmaCrossoverBacktest(candles:Candle[],o:{startingCapital:numb
  return {startingCapital,finalCapital:cash,netPnl:cash-startingCapital,netReturnPct:(cash/startingCapital-1)*100,maxDrawdownPct:maxDD,winRatePct:trades.length?wins/trades.length*100:0,trades,equity};
 }
 
+function parseTimestamp(rawValue:unknown):number{
+ const raw=String(rawValue??"").trim();
+ if(!raw) return Number.NaN;
+ if(/^\d{8}$/.test(raw)){
+  const year=Number(raw.slice(0,4)),month=Number(raw.slice(4,6)),day=Number(raw.slice(6,8));
+  const timestamp=Date.UTC(year,month-1,day),date=new Date(timestamp);
+  return date.getUTCFullYear()===year&&date.getUTCMonth()===month-1&&date.getUTCDate()===day?timestamp:Number.NaN;
+ }
+ if(/^\d+(?:\.\d+)?$/.test(raw)){
+  const numeric=Number(raw);
+  if(!Number.isFinite(numeric)||numeric<=0)return Number.NaN;
+  if(numeric>=1e12)return numeric;
+  if(numeric>=1e9)return numeric*1000;
+  return Number.NaN;
+ }
+ return Date.parse(raw);
+}
+
 export function parseCandleRows(rows:Record<string,string>[]):Candle[]{
  const keys=Object.keys(rows[0]??{}),find=(...names:string[])=>keys.find(k=>names.includes(k.toLowerCase().replace(/[ _-]/g,"")));
  const tk=find("time","date","datetime","timestamp","closetime","opentime"),ok=find("open"),hk=find("high"),lk=find("low"),ck=find("close"),vk=find("volume");
  if(!tk||!ok||!hk||!lk||!ck)throw new Error("CSV needs time/date, open, high, low and close columns.");
+ if(!rows.length)throw new Error("CSV must contain at least three valid candles.");
  const data=rows.map((r,i)=>{
-  const raw=String(r[tk]??"").trim(),n=Number(raw),time=raw&&Number.isFinite(n)&&n>0?n*(n<1e11?1000:1):Date.parse(raw);
+  const time=parseTimestamp(r[tk]);
   const c={time,open:Number(r[ok]),high:Number(r[hk]),low:Number(r[lk]),close:Number(r[ck]),volume:vk?Number(r[vk]||0):0};
   if(!Number.isFinite(c.time)||!Number.isFinite(new Date(c.time).getTime())||![c.open,c.high,c.low,c.close].every(v=>Number.isFinite(v)&&v>0)||c.high<Math.max(c.open,c.close)||c.low>Math.min(c.open,c.close)||c.high<c.low)throw new Error(`Invalid OHLC row at CSV data line ${i+2}.`);
+  if(!Number.isFinite(c.volume)||c.volume<0)throw new Error(`Invalid volume at CSV data line ${i+2}.`);
+  if(i>0&&c.time<=data[i-1].time)throw new Error(c.time===data[i-1].time?"CSV contains duplicate candle timestamps.":"CSV candles must be in strictly increasing time order.");
   return c;
- }).sort((a,b)=>a.time-b.time);
+ });
  if(data.length<3)throw new Error("CSV must contain at least three valid candles.");
- for(let i=1;i<data.length;i++)if(data[i].time===data[i-1].time)throw new Error("CSV contains duplicate candle timestamps.");
  return data;
 }
