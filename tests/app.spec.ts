@@ -6,19 +6,23 @@ test.beforeEach(async ({ page }) => {
   await page.reload();
 });
 
-test("compact dashboard explains the local demo and offers clear next steps", async ({ page }) => {
+test("restored dashboard explains the local demo and exposes all workspace sections", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Overview." })).toBeVisible();
   await expect(page.getByText("LOCAL DEMO", { exact: true })).toBeVisible();
   await expect(page.getByText(/No exchange accounts, live balances or orders are connected/)).toBeVisible();
-  await expect(page.getByRole("navigation", { name: "Main navigation" }).getByRole("button")).toHaveCount(5);
-  await expect(page.getByRole("button", { name: /Create a strategy/ })).toBeVisible();
-  await expect(page.getByRole("button", { name: /Test a strategy/ })).toBeVisible();
+
+  const navigation = page.getByRole("navigation", { name: "Main navigation" });
+  await expect(navigation.getByRole("button")).toHaveCount(8);
+  for (const section of ["Overview", "Strategies", "Builder", "Bots", "Markets", "Backtesting", "Integrations", "Settings"]) {
+    await expect(navigation.getByRole("button", { name: section, exact: true })).toBeVisible();
+  }
+  await expect(page.getByRole("button", { name: /Manage strategies/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Backtesting/ }).first()).toBeVisible();
 });
 
-test("user can create and persist a strategy locally from the compact workspace", async ({ page }) => {
-  await page.getByRole("button", { name: "Create strategy" }).click();
-  await page.getByRole("tab", { name: "My strategies" }).click();
-  await expect(page.getByRole("heading", { name: "Strategies." })).toBeVisible();
+test("user can create and persist a strategy locally from Strategies", async ({ page }) => {
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Strategies", exact: true }).click();
+  await expect(page.getByRole("tabpanel").getByRole("heading", { name: "Strategies." })).toBeVisible();
   await page.getByRole("button", { name: "New strategy" }).click();
   await page.getByRole("button", { name: /Blank strategy/ }).click();
   await page.getByPlaceholder("e.g. BTC trend following").fill("Playwright test strategy");
@@ -27,13 +31,12 @@ test("user can create and persist a strategy locally from the compact workspace"
   await expect(page.getByRole("heading", { name: "Playwright test strategy" })).toBeVisible();
   await expect(page.getByText("Strategy saved locally on this device.")).toBeVisible();
   await page.reload();
-  await page.getByRole("button", { name: "Create strategy" }).click();
-  await page.getByRole("tab", { name: "My strategies" }).click();
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Strategies", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Playwright test strategy" })).toBeVisible();
 });
 
-test("Code Editor is nested under Create strategy and can create a local source file", async ({ page }) => {
-  await page.getByRole("button", { name: "Create strategy" }).click();
+test("Code Editor is nested under Strategies and can create a local source file", async ({ page }) => {
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Strategies", exact: true }).click();
   await page.getByRole("tab", { name: "Code editor" }).click();
   await expect(page.getByRole("heading", { name: /Code Editor/ })).toBeVisible();
   await expect(page.getByText("LOCAL DRAFT · NOT EXECUTED")).toBeVisible();
