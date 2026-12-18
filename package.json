@@ -9,7 +9,8 @@
     "preview": "vite preview --host 0.0.0.0",
     "test:e2e": "playwright test",
     "check:bundle": "node scripts/check-bundle-size.mjs",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "doctor": "node scripts/doctor.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.8.0",
