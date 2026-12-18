@@ -81,7 +81,7 @@ export default function CodeEditorPage() {
   const opened = native ? docs : local;
   const current = opened.find((file) => file.path === active) ?? null;
   const dirty = opened.filter((file) => file.dirty).length;
-  const gitByPath = useMemo(() => new Map(git.changes.map((change) => [change.path.replace(/\\\\/g, "/"), change])), [git]);
+  const gitByPath = useMemo(() => new Map(git.changes.map((change) => [change.path.replace(/\\/g, "/"), change])), [git]);
 
   const refreshGitStatus = useCallback(async () => {
     if (!native) { setGit({ isRepo: false, branch: null, changes: [] }); return; }
@@ -340,7 +340,7 @@ export default function CodeEditorPage() {
           <div className="ide-tree-root">{root ? root.split("/").pop() : "NERITH WORKSPACE"}</div>
           {native && !root && <div className="ide-empty-explorer"><FolderOpen size={21} /><span>Open a folder to work with project files.</span><button onClick={openFolder}>Open Folder</button></div>}
           {!native && <div className="ide-local-hint">Browser drafts are local. Native project folders are available in the desktop app.</div>}
-          <div className="ide-tree">{visible.map((entry) => { const change = gitByPath.get(entry.path.replace(/\\\\/g, "/")); return <button key={entry.path} className={"ide-tree-row " + entry.kind + (entry.path === active ? " active" : "") + (change ? " git-" + change.status : "")} style={{ paddingLeft: 9 + (entry.path.split("/").length - 1) * 13 }} onClick={() => {
+          <div className="ide-tree">{visible.map((entry) => { const change = gitByPath.get(entry.path.replace(/\\/g, "/")); return <button key={entry.path} className={"ide-tree-row " + entry.kind + (entry.path === active ? " active" : "") + (change ? " git-" + change.status : "")} style={{ paddingLeft: 9 + (entry.path.split("/").length - 1) * 13 }} onClick={() => {
             if (entry.kind === "directory") setExpanded((items) => { const next = new Set(items); if (next.has(entry.path)) next.delete(entry.path); else next.add(entry.path); return next; });
             else void openFile(entry.path);
           }}>{entry.kind === "directory" ? <span>{expanded.has(entry.path) ? "⌄" : "›"}</span> : <FileCode2 size={13} />}<span>{entry.name}</span>{change && <i className="ide-git-badge" title={change.status}>{change.status === "modified" ? "M" : change.status === "added" ? "A" : change.status === "deleted" ? "D" : change.status === "renamed" ? "R" : change.status === "conflict" ? "!" : "U"}</i>}</button>; })}</div>
