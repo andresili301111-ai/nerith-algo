@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import StrategiesPage from "./features/strategies/StrategiesPage";
 import {
   Activity, ArrowUpRight, Bell, Bot, ChevronDown,
   CircleHelp, Cpu, Database, LayoutDashboard, LineChart,
@@ -91,7 +92,7 @@ function App() {
         </header>
 
         <div className="page-content">
-          {page === "Overview" ? <>
+          {page === "Strategies" ? <StrategiesPage /> : page === "Overview" ? <>
             <div className="page-heading"><div><div className="eyebrow"><span className="live-dot" /> SYSTEM OVERVIEW</div><h1>Good evening<span className="heading-period">.</span></h1><p className="page-description">Your trading workspace at a glance.</p></div><button className="primary-button" onClick={() => choosePage("Strategies")}><Plus size={16} /> New strategy</button></div>
 
             <div className="notice-strip"><Sparkles size={15} /><span>This is a demo workspace. Figures below are sample data, not live balances or trading results.</span><button onClick={() => setNotice("Live exchange data is not connected yet.")}>Learn more <ArrowUpRight size={13} /></button></div>
