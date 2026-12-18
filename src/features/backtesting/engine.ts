@@ -55,7 +55,7 @@ export function runSmaCrossoverBacktest(candles:Candle[],o:{startingCapital:numb
    }
   }
 
-  const markedEquity=cash+qty*candles[i].close;
+  const liquidationPrice=candles[i].close*(1-slippagePct/100);\n  const markedEquity=cash+qty*liquidationPrice*(1-feePct/100);
   peak=Math.max(peak,markedEquity);
   if(peak>0)maxDD=Math.max(maxDD,(peak-markedEquity)/peak*100);
   equity.push({time:new Date(candles[i].time).toISOString(),equity:markedEquity});
