@@ -44,7 +44,7 @@ fn run_git(root: &Path) -> Result<(String, String), String> {
     let Some(prefix) = git_output(root, &["rev-parse", "--show-prefix"])? else {
         return Ok((String::new(), String::new()));
     };
-    let prefix = prefix.trim_end_matches(['\r', '\n']).to_string();
+    let prefix = prefix.trim_end_matches(|character| character == '\r' || character == '\n').to_string();
 
     let Some(status) = git_output(
         root,
