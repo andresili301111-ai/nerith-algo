@@ -55,5 +55,5 @@ test("Code Editor exposes command palette and workspace-wide search", async ({ p
   await page.getByRole("button", { name: "Search workspace" }).click();
   await page.getByPlaceholder("Search in all workspace files…").fill("calculate_signal");
   await page.keyboard.press("Enter");
-  await expect(page.getByText("momentum_strategy.py:22", { exact: true })).toBeVisible();
+  await expect(page.getByText("momentum_strategy.py:19", { exact: true })).toBeVisible();
 });
