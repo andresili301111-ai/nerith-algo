@@ -8,7 +8,7 @@ test.beforeEach(async ({ page }) => {
 
 test("compact dashboard explains the local demo and offers clear next steps", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Overview." })).toBeVisible();
-  await expect(page.getByText("LOCAL DEMO")).toBeVisible();
+  await expect(page.getByText("LOCAL DEMO", { exact: true })).toBeVisible();
   await expect(page.getByText(/No exchange accounts, live balances or orders are connected/)).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Main navigation" }).getByRole("button")).toHaveCount(5);
   await expect(page.getByRole("button", { name: /Create a strategy/ })).toBeVisible();
@@ -37,7 +37,7 @@ test("Code Editor is nested under Create strategy and can create a local source 
   await page.getByRole("tab", { name: "Code editor" }).click();
   await expect(page.getByRole("heading", { name: /Code Editor/ })).toBeVisible();
   await expect(page.getByText("LOCAL DRAFT · NOT EXECUTED")).toBeVisible();
-  await expect(page.getByRole("tab", { name: "momentum_strategy.py" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "momentum_strategy.py", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "New file" }).click();
-  await expect(page.getByRole("tab", { name: "strategy.py" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "strategy.py", exact: true })).toBeVisible();
 });
