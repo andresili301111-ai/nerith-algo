@@ -26,5 +26,6 @@
         "files.eol": "\n"
       }
     }
-  }
+  },
+  "postStartCommand": "bash -lc 'nohup bash .devcontainer/auto-sync.sh >/tmp/nerith-auto-sync.log 2>&1 &'"
 }
