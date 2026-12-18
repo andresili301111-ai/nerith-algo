@@ -36,7 +36,7 @@ test("CSV candles can be imported and simulated locally", async ({ page }) => {
   await page.getByLabel("Quote currency").fill("EUR");
   await expect(page.getByRole("heading", { name: "Waiting for a backtest" })).toBeVisible();
   await page.getByRole("button", { name: /Run backtest/ }).click();
-  await expect(page.locator(".backtest-metrics").getByText(/€/)).toBeVisible();
+  await expect(page.locator(".backtest-metrics").getByText(/€/).first()).toBeVisible();
   await page.getByLabel("Quote currency").fill("USDT");
   await expect(page.getByRole("heading", { name: "Waiting for a backtest" })).toBeVisible();
   await page.getByRole("button", { name: /Run backtest/ }).click();
@@ -53,7 +53,7 @@ test("strategy templates expose type-specific valid parameters", async ({ page }
   await page.getByRole("button", { name: "New strategy" }).click();
   await page.getByRole("button", { name: /Bollinger Mean Reversion/ }).click();
   await expect(page.getByText("Band period")).toBeVisible();
-  await expect(page.getByText("Standard deviations")).toBeVisible();
+  await expect(page.getByText("Standard deviations", { exact: true })).toBeVisible();
   await expect(page.getByText("Fast SMA period")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Save strategy" })).toBeEnabled();
   await page.getByRole("button", { name: "Save strategy" }).click();
