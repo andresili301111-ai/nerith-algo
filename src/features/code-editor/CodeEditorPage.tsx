@@ -4,7 +4,30 @@ import EditorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";
 import "monaco-editor/esm/vs/basic-languages/python/python.contribution";
 import "monaco-editor/esm/vs/basic-languages/javascript/javascript.contribution";
 import "monaco-editor/esm/vs/basic-languages/typescript/typescript.contribution";
-import "monaco-editor/esm/vs/language/json/monaco.contribution";
+monaco.languages.register({
+  id: "json",
+  extensions: [".json"],
+  aliases: ["JSON", "json"],
+  mimetypes: ["application/json"],
+});
+monaco.languages.setMonarchTokensProvider("json", {
+  brackets: [
+    { open: "{", close: "}", token: "delimiter.curly" },
+    { open: "[", close: "]", token: "delimiter.square" },
+  ],
+  tokenizer: {
+    root: [
+      [/"([^"\\\\]|\\\\.)*"(?=\\s*:)/, "key"],
+      [/"([^"\\\\]|\\\\.)*"/, "string"],
+      [/-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?/, "number"],
+      [/\\b(?:true|false|null)\\b/, "keyword"],
+      [/[{}[\\]]/, "@brackets"],
+      [/[,:]/, "delimiter"],
+      [/\\s+/, "white"],
+    ],
+  },
+});
+
 import { Code2, Download, FileCode2, FilePlus2, FolderOpen, Trash2, Upload } from "lucide-react";
 
 type SourceFile = { id: string; name: string; content: string; };
