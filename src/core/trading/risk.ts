@@ -1,7 +1,8 @@
 import type { PaperOrder, PortfolioSnapshot, RiskLimits } from "./types";
 export const DEFAULT_RISK_LIMITS:RiskLimits={maxOrderNotional:5_000,maxPositionNotional:10_000,maxPortfolioDrawdownPct:20,maxOpenOrders:20,allowShort:false};
 export function validateRiskLimits(limits:RiskLimits):RiskLimits{
- for(const [key,value] of Object.entries(limits)){if(key==="allowShort")continue;if(!Number.isFinite(value)||value<=0)throw new Error(`Risk limit ${key} must be greater than zero.`);}
+ const numericKeys=["maxOrderNotional","maxPositionNotional","maxPortfolioDrawdownPct","maxOpenOrders"] as const;
+ for(const key of numericKeys){const value=limits[key];if(!Number.isFinite(value)||value<=0)throw new Error(`Risk limit ${key} must be greater than zero.`);}
  if(limits.maxPortfolioDrawdownPct>100)throw new Error("Maximum drawdown cannot exceed 100%.");
  if(!Number.isInteger(limits.maxOpenOrders))throw new Error("Maximum open orders must be an integer.");
  return {...limits};
