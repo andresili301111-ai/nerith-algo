@@ -44,3 +44,16 @@ test("Code Editor is nested under Strategies and can create a local source file"
   await page.getByRole("button", { name: "New file" }).click();
   await expect(page.getByRole("tab", { name: "strategy.py", exact: true })).toBeVisible();
 });
+
+test("Code Editor exposes command palette and workspace-wide search", async ({ page }) => {
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Strategies", exact: true }).click();
+  await page.getByRole("tab", { name: "Code editor" }).click();
+  await page.getByRole("button", { name: "Commands" }).click();
+  await expect(page.getByRole("dialog", { name: "Command palette" })).toBeVisible();
+  await expect(page.getByRole("dialog").getByText("New file", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Search workspace" }).click();
+  await page.getByPlaceholder("Search in all workspace files…").fill("calculate_signal");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("momentum_strategy.py:22", { exact: true })).toBeVisible();
+});
