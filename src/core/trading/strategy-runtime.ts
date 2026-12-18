@@ -1,28 +1,27 @@
-import { bollinger, ema, rsi, sma } from "./indicators";
-import type { Candle, Side, StrategyDefinition, StrategyRule, StrategySignal } from "./types";
+import { ema, rsi, sma } from "./indicators";
+import type { Candle, StrategyDefinition, StrategyRule, StrategySignal } from "./types";
 import { validateCandles } from "./market-data";
-function evaluateRule(rule:StrategyRule,candles:Candle[],index:number):boolean{
+type RuleEvaluator=(index:number)=>boolean;
+function compileRule(rule:StrategyRule,candles:Candle[]):RuleEvaluator{
  const closes=candles.map(c=>c.close);
- if(rule.kind==="sma_cross"){
-  if(index<rule.slow)return false;
-  const fast=sma(closes,rule.fast),slow=sma(closes,rule.slow),a=fast[index-1],b=slow[index-1],c=fast[index],d=slow[index];
-  if(a===null||b===null||c===null||d===null)return false;
-  return rule.direction==="above"?(a<=b&&c>d):(a>=b&&c<d);
+ switch(rule.kind){
+  case "sma_cross":{
+   const fast=sma(closes,rule.fast),slow=sma(closes,rule.slow);
+   return index=>{if(index<1)return false;const a=fast[index-1],b=slow[index-1],c=fast[index],d=slow[index];if(a===null||b===null||c===null||d===null)return false;return rule.direction==="above"?(a<=b&&c>d):(a>=b&&c<d);};
+  }
+  case "rsi_threshold":{
+   const values=rsi(closes,rule.period);
+   return index=>{const value=values[index];if(value===null)return false;return rule.operator==="lt"?value<rule.value:value>rule.value;};
+  }
+  case "price_vs_ema":{
+   const values=ema(closes,rule.period);
+   return index=>{const value=values[index];if(value===null)return false;return rule.direction==="above"?candles[index].close>value:candles[index].close<value;};
+  }
+  case "volume_spike":{
+   const prefix=[0];for(const candle of candles)prefix.push(prefix[prefix.length-1]+candle.volume);
+   return index=>{if(index<rule.lookback)return false;const average=(prefix[index]-prefix[index-rule.lookback])/rule.lookback;return average>0&&candles[index].volume>=average*rule.multiplier;};
+  }
  }
- if(rule.kind==="rsi_threshold"){
-  const values=rsi(closes,rule.period),value=values[index];if(value===null)return false;
-  return rule.operator==="lt"?value<rule.value:value>rule.value;
- }
- if(rule.kind==="price_vs_ema"){
-  const values=ema(closes,rule.period),value=values[index];if(value===null)return false;
-  return rule.direction==="above"?candles[index].close>value:candles[index].close<value;
- }
- if(rule.kind==="volume_spike"){
-  if(index<rule.lookback)return false;
-  const average=candles.slice(index-rule.lookback,index).reduce((sum,c)=>sum+c.volume,0)/rule.lookback;
-  return average>0&&candles[index].volume>=average*rule.multiplier;
- }
- return false;
 }
 export function validateStrategy(strategy:StrategyDefinition):void{
  if(!strategy.id.trim()||!strategy.name.trim()||!strategy.market.trim())throw new Error("Strategy id, name and market are required.");
@@ -36,17 +35,12 @@ export function validateStrategy(strategy:StrategyDefinition):void{
 }
 export function evaluateStrategy(strategy:StrategyDefinition,candles:Candle[]):StrategySignal[]{
  validateStrategy(strategy);if(!strategy.enabled)return [];
- const data=validateCandles(candles),signals:StrategySignal[]=[];
+ const data=validateCandles(candles),evaluators=strategy.rules.map(rule=>compileRule(rule,data)),signals:StrategySignal[]=[];
  for(let i=1;i<data.length;i++){
-  const results=strategy.rules.map(rule=>evaluateRule(rule,data,i));
-  if(results.every(Boolean)){
-   const side:Side=strategy.rules.some(r=>r.kind==="sma_cross"&&r.direction==="below")?"sell":"buy";
+  if(evaluators.every(evaluate=>evaluate(i))){
+   const side=strategy.rules.some(r=>r.kind==="sma_cross"&&r.direction==="below")?"sell":"buy";
    signals.push({time:data[i].time,market:strategy.market,side,strength:1,reason:strategy.rules.map(r=>r.kind).join(" + ")});
   }
  }
  return signals;
-}
-export function createBollingerRule(period:number,deviations:number,direction:"above"|"below"):boolean{
- if(!Number.isInteger(period)||period<2||!Number.isFinite(deviations)||deviations<=0)throw new Error("Invalid Bollinger rule settings.");
- return bollinger([1,2,3,4,5].slice(-period),period,deviations)[direction==="above"?"upper":"lower"].at(-1)!==null;
 }
