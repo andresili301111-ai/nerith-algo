@@ -17,18 +17,16 @@ monaco.languages.setMonarchTokensProvider("json", {
   ],
   tokenizer: {
     root: [
-      [/"([^"\\\\]|\\\\.)*"(?=\\s*:)/, "key"],
-      [/"([^"\\\\]|\\\\.)*"/, "string"],
-      [/-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?/, "number"],
-      [/\\b(?:true|false|null)\\b/, "keyword"],
-      [/[{}[\\]]/, "@brackets"],
+      [/"([^"\\]|\\.)*"(?=\s*:)/, "key"],
+      [/"([^"\\]|\\.)*"/, "string"],
+      [/-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/, "number"],
+      [/\b(?:true|false|null)\b/, "keyword"],
+      [/[{}\[\]]/, "@brackets"],
       [/[,:]/, "delimiter"],
-      [/\\s+/, "white"],
+      [/\s+/, "white"],
     ],
   },
 });
-
-import { Code2, Download, FileCode2, FilePlus2, FolderOpen, Trash2, Upload } from "lucide-react";
 
 type SourceFile = { id: string; name: string; content: string; };
 const STORAGE_KEY = "nerith.code-editor.files.v1";
