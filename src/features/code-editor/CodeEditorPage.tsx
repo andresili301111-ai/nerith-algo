@@ -240,7 +240,7 @@ export default function CodeEditorPage() {
         <span className="code-notice-storage">Saved in this browser</span>
       </div>
 
-      <div className="code-workbench">
+      <div className={`code-workbench ${explorerOpen ? "" : "explorer-collapsed"}`}>
         {explorerOpen && <aside className="code-explorer">
           <div className="code-explorer-title"><span>EXPLORER</span><div className="code-explorer-tools"><button aria-label="Search workspace" title="Search workspace" onClick={() => setSearchOpen(value => !value)}><Search size={14} /></button><button aria-label="Hide explorer" title="Hide explorer" onClick={() => setExplorerOpen(false)}><PanelLeftClose size={14} /></button></div></div>
           <div className="code-explorer-root">NERITH WORKSPACE</div>
