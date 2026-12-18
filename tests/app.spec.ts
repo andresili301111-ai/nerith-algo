@@ -82,6 +82,6 @@ test("Code Editor exposes a read-only Source Control panel in browser preview", 
   await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Strategies", exact: true }).click();
   await page.getByRole("tab", { name: "Code editor" }).click();
   await page.getByTitle("Source control").click();
-  await expect(page.getByRole("button", { name: "SOURCE CONTROL" })).toHaveClass(/active/);
+  await expect(page.getByRole("button", { name: "SOURCE CONTROL", exact: true })).toHaveClass(/active/);
   await expect(page.getByText("Git status is available in the native desktop workspace.")).toBeVisible();
 });
