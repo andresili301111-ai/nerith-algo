@@ -51,3 +51,15 @@ jobs:
           path: test-results/
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: Write workflow summary
+        if: always()
+        run: |
+          {
+            echo "## NERITH ALGO validation"
+            echo ""
+            echo "- Commit: $GITHUB_SHA"
+            echo "- Trigger: $GITHUB_EVENT_NAME"
+            echo "- Review build, browser-test, and bundle-budget results in the job steps above."
+            echo "- Downloadable build and test evidence are attached as workflow artifacts when produced."
+          } >> "$GITHUB_STEP_SUMMARY"
