@@ -1,9 +1,9 @@
 import { useMemo, useState } from "react";
 import {
-  Activity, ArrowDownRight, ArrowUpRight, Bell, Bot, ChevronDown,
-  CircleHelp, Command, Cpu, Database, LayoutDashboard, LineChart,
+  Activity, ArrowUpRight, Bell, Bot, ChevronDown,
+  CircleHelp, Cpu, Database, LayoutDashboard, LineChart,
   Menu, Plus, Search, Settings2, ShieldCheck, SlidersHorizontal,
-  Sparkles, WalletCards, X, Zap,
+  Sparkles, X, Zap,
 } from "lucide-react";
 import {
   Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis,
