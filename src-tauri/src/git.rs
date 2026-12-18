@@ -22,7 +22,7 @@ pub struct GitStatus {
 
 fn run_git(root: &Path) -> Result<String, String> {
     let output = Command::new("git")
-        .args(["-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--branch", "--untracked-files=all"])
+        .args(["-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--branch", "--untracked-files=normal"])
         .current_dir(root)
         .env("GIT_OPTIONAL_LOCKS", "0")
         .stdin(Stdio::null())
@@ -71,7 +71,7 @@ fn parse_status(output: &str) -> GitStatus {
     GitStatus { is_repo: true, branch, changes }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn git_status(workspace: State<'_, WorkspaceState>) -> Result<GitStatus, String> {
     let root = workspace.0.lock()
         .map_err(|_| "Workspace state is unavailable.".to_string())?
