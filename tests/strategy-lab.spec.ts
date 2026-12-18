@@ -40,7 +40,7 @@ test("CSV candles can be imported and simulated locally", async ({ page }) => {
   await page.getByLabel("Quote currency").fill("USDT");
   await expect(page.getByRole("heading", { name: "Waiting for a backtest" })).toBeVisible();
   await page.getByRole("button", { name: /Run backtest/ }).click();
-  await expect(page.locator(".backtest-metrics").getByText(/USDT/)).toBeVisible();
+  await expect(page.locator(".backtest-metrics").getByText(/USDT/).first()).toBeVisible();
   await page.getByLabel("Quote currency").fill("US");
   await page.getByRole("button", { name: /Run backtest/ }).click();
   await expect(page.getByRole("alert")).toContainText("3–5 letter currency or token code");
