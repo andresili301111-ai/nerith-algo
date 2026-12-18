@@ -2,7 +2,8 @@
 
 NERITH ALGO's web interface is a static Vite application. The workflow in
 `.github/workflows/deploy.yml` builds `dist/` and publishes it to Cloudflare
-Pages whenever a commit reaches `main`.
+Pages. Pull requests receive isolated preview deployments; commits to `main`
+publish the production branch.
 
 ## One-time Cloudflare setup
 
@@ -15,14 +16,29 @@ Pages whenever a commit reaches `main`.
    - `CLOUDFLARE_API_TOKEN`: the API token value.
    - `CLOUDFLARE_ACCOUNT_ID`: the Cloudflare account ID.
 
-Do not put either value in source code, commits, or chat messages.
+Do not put either value in source code, commits, or chat messages. Without
+both secrets, builds still run but Cloudflare publishing is skipped.
 
-## Deploy
+## Workflows
 
-After the setup above and after changes are merged into `main`, the
-**Deploy NERITH ALGO** GitHub Actions workflow builds and deploys the site.
-It can also be started manually from the Actions tab with **Run workflow**.
+- `NERITH ALGO CI`: TypeScript/production build, Chromium browser tests,
+  compressed asset budget, and build/test artifacts.
+- `Deploy NERITH ALGO`: Cloudflare Pages preview deployment for pull requests
+  and production deployment for pushes to `main`.
+- `Security checks`: Gitleaks repository-history scan and npm vulnerability audit.
+- `Draft release notes`: maintains a draft release from merged pull requests.
+- Dependabot: weekly npm and GitHub Actions update pull requests.
 
-The Pages site is the web preview of NERITH ALGO. It is not the native
-Tauri desktop installer, and the current application still uses demo data;
-it does not connect to exchanges or execute trades.
+The Pages workflow logs the generated preview or production URL. A preview is
+published on a PR branch such as `pr-12`; it does not replace production.
+
+## Rollback and product limits
+
+Cloudflare Pages retains prior deployments in its dashboard, where a previous
+deployment can be promoted if a release needs to be rolled back. This repository
+does not perform an automatic rollback: doing so safely requires a production
+health-check endpoint and a verified rollback API flow.
+
+The Pages site is the web version of NERITH ALGO, not the native Tauri desktop
+installer. The current application still uses demo data; it does not connect
+to exchanges or execute trades.
