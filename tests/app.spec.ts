@@ -41,6 +41,47 @@ test("Code Editor is nested under Strategies and can create a local source file"
   await expect(page.getByRole("heading", { name: /Code Editor/ })).toBeVisible();
   await expect(page.getByText("LOCAL DRAFT · NOT EXECUTED")).toBeVisible();
   await expect(page.getByRole("tab", { name: "momentum_strategy.py", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "New file" }).click();
+  page.once("dialog", (dialog) => dialog.accept("strategy.py"));
+  await page.getByTitle("New file").click();
   await expect(page.getByRole("tab", { name: "strategy.py", exact: true })).toBeVisible();
+});
+
+
+test("Code Editor migrates previously saved local source files", async ({ page }) => {
+  await page.evaluate(() => {
+    localStorage.setItem("nerith.code-editor.files.v1", JSON.stringify([
+      { id: "legacy-file-1", name: "saved_strategy.py", content: "# saved strategy from the previous editor" }
+    ]));
+  });
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Strategies", exact: true }).click();
+  await page.getByRole("tab", { name: "Code editor" }).click();
+  await expect(page.getByRole("tab", { name: "saved_strategy.py", exact: true })).toBeVisible();
+});
+
+
+test("browser preview never pretends to provide a native terminal", async ({ page }) => {
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Strategies", exact: true }).click();
+  await page.getByRole("tab", { name: "Code editor" }).click();
+  await page.getByRole("button", { name: "TERMINAL", exact: true }).click();
+  await expect(page.getByText("Native terminal is available in the installed desktop application, not in the browser preview.")).toBeVisible();
+});
+
+test("Code Editor reports TypeScript diagnostics in the Problems panel", async ({ page }) => {
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Strategies", exact: true }).click();
+  await page.getByRole("tab", { name: "Code editor" }).click();
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "diagnostic-check.ts",
+    mimeType: "text/plain",
+    buffer: Buffer.from('const amount: number = "not a number";\n'),
+  });
+  await page.getByRole("button", { name: "PROBLEMS" }).click();
+  await expect(page.getByText(/Type 'string' is not assignable to type 'number'/)).toBeVisible({ timeout: 10000 });
+});
+
+test("Code Editor exposes a read-only Source Control panel in browser preview", async ({ page }) => {
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Strategies", exact: true }).click();
+  await page.getByRole("tab", { name: "Code editor" }).click();
+  await page.getByTitle("Source control").click();
+  await expect(page.getByRole("button", { name: "SOURCE CONTROL", exact: true })).toHaveClass(/active/);
+  await expect(page.getByText("Git status is available in the native desktop workspace.")).toBeVisible();
 });
