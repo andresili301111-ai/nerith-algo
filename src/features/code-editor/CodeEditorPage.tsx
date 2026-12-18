@@ -68,7 +68,7 @@ function readFiles(): SourceFile[] {
       !!item && typeof item === "object" &&
       typeof item.id === "string" && typeof item.name === "string" &&
       typeof item.content === "string" &&
-      /^[\w.-]{1,64}\.(py|js|ts|json|txt)$/.test(item.name)
+      /^[\w.-]{1,64}\.(py|js|ts|json|txt)$/i.test(item.name)
     );
     return valid.length ? valid : [starterFile];
   } catch {
