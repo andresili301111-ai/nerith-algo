@@ -7,7 +7,8 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("visual strategy builder adds and persists nodes", async ({ page }) => {
-  await page.getByRole("button", { name: "Builder" }).click();
+  await page.getByRole("button", { name: "Create strategy" }).click();
+  await page.getByRole("tab", { name: "Visual builder" }).click();
   await expect(page.getByRole("heading", { name: /Strategy Builder/ })).toBeVisible();
   await page.getByRole("button", { name: "RSI indicator" }).click();
   await expect(page.locator(".builder-canvas").getByText("RSI indicator")).toBeVisible();
@@ -49,7 +50,8 @@ test("CSV candles can be imported and simulated locally", async ({ page }) => {
 });
 
 test("strategy templates expose type-specific valid parameters", async ({ page }) => {
-  await page.getByRole("button", { name: "Strategies" }).click();
+  await page.getByRole("button", { name: "Create strategy" }).click();
+  await page.getByRole("tab", { name: "My strategies" }).click();
   await page.getByRole("button", { name: "New strategy" }).click();
   await page.getByRole("button", { name: /Bollinger Mean Reversion/ }).click();
   await expect(page.getByText("Band period")).toBeVisible();
@@ -61,7 +63,8 @@ test("strategy templates expose type-specific valid parameters", async ({ page }
 });
 
 test("moving-average strategy cannot be marked Ready with reversed periods", async ({ page }) => {
-  await page.getByRole("button", { name: "Strategies" }).click();
+  await page.getByRole("button", { name: "Create strategy" }).click();
+  await page.getByRole("tab", { name: "My strategies" }).click();
   await page.getByRole("button", { name: "New strategy" }).click();
   await page.getByRole("button", { name: /Blank strategy/ }).click();
   await page.getByLabel("Fast SMA period").fill("50");
