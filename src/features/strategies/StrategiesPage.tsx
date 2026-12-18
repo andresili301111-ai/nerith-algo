@@ -13,29 +13,66 @@ type Strategy = {
   fastPeriod: number;
   slowPeriod: number;
   rsiPeriod: number;
+  bollingerStdDev: number;
   createdAt: string;
   updatedAt: string;
 };
 
 const STORAGE_KEY = "nerith.strategies.v1";
-const templates = [
-  { name: "Moving Average Crossover", kind: "MA Crossover", description: "Trend-following template using two moving averages.", fastPeriod: 20, slowPeriod: 50, rsiPeriod: 14 },
-  { name: "RSI Reversal", kind: "RSI", description: "Mean-reversion template based on RSI thresholds.", fastPeriod: 14, slowPeriod: 30, rsiPeriod: 14 },
-  { name: "Bollinger Mean Reversion", kind: "Bollinger Bands", description: "Mean-reversion template around volatility bands.", fastPeriod: 20, slowPeriod: 2, rsiPeriod: 14 },
+type StrategyTemplate = { name:string; kind:string; description:string; fastPeriod:number; slowPeriod:number; rsiPeriod:number; bollingerStdDev:number };
+const templates: StrategyTemplate[] = [
+  { name: "Moving Average Crossover", kind: "MA Crossover", description: "Trend-following template using two moving averages.", fastPeriod: 20, slowPeriod: 50, rsiPeriod: 14, bollingerStdDev: 2 },
+  { name: "RSI Reversal", kind: "RSI", description: "Mean-reversion template based on RSI thresholds.", fastPeriod: 14, slowPeriod: 50, rsiPeriod: 14, bollingerStdDev: 2 },
+  { name: "Bollinger Mean Reversion", kind: "Bollinger Bands", description: "Mean-reversion template using a 20-period band and 2 standard deviations.", fastPeriod: 20, slowPeriod: 50, rsiPeriod: 14, bollingerStdDev: 2 },
 ];
 
 const emptyStrategy = (): Strategy => ({
   id: crypto.randomUUID(), name: "Untitled strategy", description: "", market: "BTCUSDT",
   timeframe: "1H", kind: "MA Crossover", status: "Draft", fastPeriod: 20, slowPeriod: 50,
-  rsiPeriod: 14, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+  rsiPeriod: 14, bollingerStdDev: 2, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
 });
+
+function isStrategyConfigValid(strategy: Pick<Strategy, "kind" | "fastPeriod" | "slowPeriod" | "rsiPeriod" | "bollingerStdDev" | "name" | "market">): boolean {
+  if (!strategy.name.trim() || !strategy.market.trim()) return false;
+  if (strategy.kind === "MA Crossover") {
+    return Number.isInteger(strategy.fastPeriod) && Number.isInteger(strategy.slowPeriod)
+      && strategy.fastPeriod >= 1 && strategy.fastPeriod <= 500
+      && strategy.slowPeriod > strategy.fastPeriod && strategy.slowPeriod <= 500;
+  }
+  if (strategy.kind === "RSI") return Number.isInteger(strategy.rsiPeriod) && strategy.rsiPeriod >= 1 && strategy.rsiPeriod <= 100;
+  if (strategy.kind === "Bollinger Bands") {
+    return Number.isInteger(strategy.fastPeriod) && strategy.fastPeriod >= 1 && strategy.fastPeriod <= 500
+      && Number.isFinite(strategy.bollingerStdDev) && strategy.bollingerStdDev > 0 && strategy.bollingerStdDev <= 10;
+  }
+  return false;
+}
 
 function readStrategies(): Strategy[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed as Strategy[] : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((value): Strategy[] => {
+      if (!value || typeof value !== "object") return [];
+      const item = value as Record<string, unknown>;
+      const candidate = {
+        id: item.id, name: item.name, description: item.description, market: item.market,
+        timeframe: item.timeframe, kind: item.kind, status: item.status,
+        fastPeriod: item.fastPeriod, slowPeriod: item.slowPeriod, rsiPeriod: item.rsiPeriod,
+        bollingerStdDev: item.bollingerStdDev ?? 2, createdAt: item.createdAt, updatedAt: item.updatedAt,
+      };
+      if (typeof candidate.id !== "string" || typeof candidate.name !== "string"
+        || typeof candidate.description !== "string" || typeof candidate.market !== "string"
+        || typeof candidate.timeframe !== "string"
+        || !["MA Crossover", "RSI", "Bollinger Bands"].includes(String(candidate.kind))
+        || !["Draft", "Ready"].includes(String(candidate.status))
+        || ![candidate.fastPeriod, candidate.slowPeriod, candidate.rsiPeriod, candidate.bollingerStdDev].every(v => typeof v === "number" && Number.isFinite(v))
+        || typeof candidate.createdAt !== "string" || typeof candidate.updatedAt !== "string") return [];
+      const strategy = candidate as Strategy;
+      if (strategy.status === "Ready" && !isStrategyConfigValid(strategy)) strategy.status = "Draft";
+      return [strategy];
+    });
   } catch {
     return [];
   }
@@ -50,7 +87,7 @@ export default function StrategiesPage() {
   const [showTemplates, setShowTemplates] = useState(false);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(items)); } catch { setNotice("Could not save strategies: browser storage is unavailable or full."); }
   }, [items]);
 
   const filtered = useMemo(() => items.filter((item) => {
@@ -59,7 +96,7 @@ export default function StrategiesPage() {
   }), [items, query, filter]);
 
   const save = (strategy: Strategy) => {
-    if (!strategy.name.trim()) { setNotice("Enter a strategy name before saving."); return; }
+    if (!isStrategyConfigValid(strategy)) { setNotice("Check the strategy name, market and indicator parameters before saving."); return; }
     const now = new Date().toISOString();
     setItems((current) => {
       const exists = current.some((item) => item.id === strategy.id);
@@ -75,7 +112,7 @@ export default function StrategiesPage() {
   const createFromTemplate = (template: typeof templates[number]) => {
     const base = emptyStrategy();
     setEditing({ ...base, name: template.name, description: template.description, kind: template.kind,
-      fastPeriod: template.fastPeriod, slowPeriod: template.slowPeriod, rsiPeriod: template.rsiPeriod });
+      fastPeriod: template.fastPeriod, slowPeriod: template.slowPeriod, rsiPeriod: template.rsiPeriod, bollingerStdDev: template.bollingerStdDev });
     setShowTemplates(false);
   };
 
@@ -154,7 +191,7 @@ export default function StrategiesPage() {
 function StrategyEditor({ strategy, onSave, onCancel }: { strategy: Strategy; onSave: (strategy: Strategy) => void; onCancel: () => void }) {
   const [draft, setDraft] = useState(strategy);
   const update = <K extends keyof Strategy>(key: K, value: Strategy[K]) => setDraft((current) => ({ ...current, [key]: value }));
-  const valid = draft.name.trim().length > 0 && draft.market.trim().length > 0 && draft.fastPeriod > 0 && draft.slowPeriod > 0 && draft.rsiPeriod > 0;
+  const valid = isStrategyConfigValid(draft);
   return <div className="strategy-editor">
     <div className="page-heading"><div><button className="back-link" onClick={onCancel}><ArrowLeft size={14} /> Back to strategies</button><div className="eyebrow">STRATEGY CONFIGURATION</div><h1>{strategy.name === "Untitled strategy" ? "New strategy" : strategy.name}<span className="heading-period">.</span></h1><p className="page-description">Define the market, timeframe and indicator parameters.</p></div><div className="editor-actions"><button className="secondary-button" onClick={onCancel}>Cancel</button><button className="primary-button" disabled={!valid} onClick={() => onSave({ ...draft, status: "Ready" })}>Save strategy</button></div></div>
     <div className="strategy-editor-grid">
@@ -166,9 +203,11 @@ function StrategyEditor({ strategy, onSave, onCancel }: { strategy: Strategy; on
       </section>
       <section className="panel editor-panel"><div className="panel-kicker">INDICATOR PARAMETERS</div><h2>Configuration</h2>
         <p className="editor-hint">These values define the strategy configuration. They are saved locally and are not executed yet.</p>
-        <div className="editor-field-grid"><label className="editor-field"><span>Fast period</span><input type="number" min="1" max="500" value={draft.fastPeriod} onChange={(event) => update("fastPeriod", Math.max(1, Number(event.target.value)))} /></label><label className="editor-field"><span>Slow period</span><input type="number" min="1" max="500" value={draft.slowPeriod} onChange={(event) => update("slowPeriod", Math.max(1, Number(event.target.value)))} /></label></div>
-        <label className="editor-field"><span>RSI period</span><input type="number" min="1" max="100" value={draft.rsiPeriod} onChange={(event) => update("rsiPeriod", Math.max(1, Number(event.target.value)))} /></label>
-        {draft.fastPeriod >= draft.slowPeriod && <div className="editor-warning">Fast period should normally be lower than slow period for a moving-average crossover.</div>}
+        {draft.kind === "MA Crossover" && <div className="editor-field-grid"><label className="editor-field"><span>Fast SMA period</span><input type="number" min="1" max="500" value={draft.fastPeriod} onChange={(event) => update("fastPeriod", Math.max(1, Number(event.target.value)))} /></label><label className="editor-field"><span>Slow SMA period</span><input type="number" min="2" max="500" value={draft.slowPeriod} onChange={(event) => update("slowPeriod", Math.max(1, Number(event.target.value)))} /></label></div>}
+        {draft.kind === "RSI" && <label className="editor-field"><span>RSI period</span><input type="number" min="1" max="100" value={draft.rsiPeriod} onChange={(event) => update("rsiPeriod", Math.max(1, Number(event.target.value)))} /></label>}
+        {draft.kind === "Bollinger Bands" && <div className="editor-field-grid"><label className="editor-field"><span>Band period</span><input type="number" min="1" max="500" value={draft.fastPeriod} onChange={(event) => update("fastPeriod", Math.max(1, Number(event.target.value)))} /></label><label className="editor-field"><span>Standard deviations</span><input type="number" min="0.1" max="10" step="0.1" value={draft.bollingerStdDev} onChange={(event) => update("bollingerStdDev", Number(event.target.value))} /></label></div>}
+        {draft.kind === "MA Crossover" && draft.fastPeriod >= draft.slowPeriod && <div className="editor-warning">Slow SMA must be greater than Fast SMA.</div>}
+        {!valid && <div className="editor-warning">Enter valid values for the selected strategy type before saving.</div>}
         <div className="editor-state"><span className="status-dot" /> Saved configuration will be marked Ready. Backtesting is not enabled yet.</div>
       </section>
     </div>
