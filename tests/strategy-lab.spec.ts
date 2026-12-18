@@ -48,3 +48,13 @@ test("strategy templates expose type-specific valid parameters", async ({ page }
   await page.getByRole("button", { name: "Save strategy" }).click();
   await expect(page.getByText("Strategy saved locally on this device.")).toBeVisible();
 });
+
+
+test("moving-average strategy cannot be marked Ready with reversed periods", async ({ page }) => {
+  await page.getByRole("button", { name: "New strategy" }).click();
+  await page.getByRole("button", { name: /Blank strategy/ }).click();
+  await page.getByLabel("Fast SMA period").fill("50");
+  await page.getByLabel("Slow SMA period").fill("20");
+  await expect(page.getByRole("button", { name: "Save strategy" })).toBeDisabled();
+  await expect(page.getByText("Slow SMA must be greater than Fast SMA.")).toBeVisible();
+});
