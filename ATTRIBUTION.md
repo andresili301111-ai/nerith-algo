@@ -18,3 +18,4 @@ Reference projects and documentation reviewed during setup:
 Third-party dependencies retain their respective licenses. This file is an acknowledgement, not a substitute for preserving license and copyright notices when third-party source code is incorporated in the future.
 
 No live exchange integration, real account balance, order execution, or trading result is implemented in this foundation. Dashboard figures are clearly marked as sample data.
+- CodeMirror React wrapper (`@uiw/react-codemirror`), CodeMirror Python language package (`@codemirror/lang-python`), and One Dark theme (`@codemirror/theme-one-dark`): MIT. Integrated as a local-only Python source editor; no execution runtime is included.
