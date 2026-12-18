@@ -10,10 +10,10 @@ The implementation plan was benchmarked against permissively licensed projects:
 
 - [Lyceum](https://github.com/jake-w-liu/Lyceum) — MIT. Closest architectural match: Tauri 2, React, Monaco, PTY terminal, run profiles, generic LSP client, command/keybinding registries and native settings.
 - [DCode](https://github.com/pythias/dcode) — MIT. Useful reference for a focused Tauri + React + Monaco + portable-PTY desktop integration.
-- [DSCode](https://github.com/dmwarenet/dscode) — MIT. Reference for modular LSP, DAP, terminal and extension-host boundaries. Its Svelte frontend and broader runtime are not drop-in compatible with NERITH.
+- [DSCode](https://github.com/dmwarenet/dscode) — architectural reference for modular LSP, DAP, terminal and extension-host boundaries. Its Svelte frontend and broader runtime are not drop-in compatible with NERITH; no source from it is imported.
 - [Monaco Editor](https://github.com/microsoft/monaco-editor) — MIT. Existing editor engine; Monaco is the VS Code editor component, not the complete VS Code workbench.
 
-No third-party application source is copied in this initial native workspace layer. Its API boundaries and safety approach are implemented for NERITH's existing codebase. Any later source reuse must retain the upstream license and notices.
+The native PTY session manager and teardown tracking are adapted from Lyceum under its MIT license; the exact notice is preserved in `docs/THIRD_PARTY_NOTICES.md`. NERITH-specific workspace trust, workspace-root confinement and session limits are added on top. The workspace filesystem layer and React workbench are NERITH implementations rather than a wholesale application-shell replacement.
 
 ## Native workspace boundary
 
@@ -28,21 +28,24 @@ Current native workspace commands:
 - rename and delete workspace entries
 - bounded literal text search
 
+Terminal commands are separate from file operations: create a PTY session, send bounded input, acknowledge parsed output, resize and close a session. Terminal sessions require an explicit trust action and are capped per window.
+
 Limits are intentionally conservative: 2 MiB per editor file, 1 MiB per searched file, 5,000 scanned files and 2,000 search matches.
 
 ## Execution and trust boundary
 
-A future integrated terminal and debugger will run local processes with the operating-system privileges of the signed-in user. They are not a security sandbox. Before enabling arbitrary process execution, NERITH must add explicit user confirmation, workspace-scoped working directories, environment-variable controls, process lifecycle management, clear trust warnings and platform-specific testing. Never expose a local PTY through the web preview or a network endpoint.
+The integrated PTY terminal runs a local shell with the operating-system privileges of the signed-in user. It is not a security sandbox. Starting it requires explicit workspace trust; the backend confines the initial working directory to the selected workspace, caps sessions and input sizes, applies bounded output queues with acknowledgements, and closes child processes when the window or app exits. Never expose a local PTY through the web preview or a network endpoint.
 
-Language servers and extensions also execute local programs and require separate trust and lifecycle controls.
+Language servers, task runners, debuggers and extensions will also execute local programs and require separate trust, environment controls and lifecycle handling before they are enabled.
 
 ## Delivery sequence
 
 1. Native project explorer, file operations, tabs, save/recovery and workspace search.
-2. Integrated PTY terminal and process/task runner.
-3. Generic LSP client, language-server profiles and diagnostics.
-4. Git source control and diff workflows.
-5. DAP debugger, breakpoints and launch configurations.
-6. Settings, workspace restoration, previews, extension boundary and performance/security audit.
+2. Trusted local PTY terminal with bounded input/output queues, acknowledgement backpressure and lifecycle cleanup.
+3. Task/process runner and run profiles.
+4. Generic LSP client, language-server profiles and diagnostics.
+5. Git source control and diff workflows.
+6. DAP debugger, breakpoints and launch configurations.
+7. Settings, workspace restoration, previews, extension boundary and performance/security audit.
 
 A feature is not complete merely because its panel renders. Each action needs an implementation, failure handling and regression tests.

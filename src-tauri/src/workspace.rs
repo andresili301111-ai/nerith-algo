@@ -18,6 +18,9 @@ const MAX_SEARCH_RESULTS: usize = 2_000;
 #[derive(Default)]
 pub struct WorkspaceState(pub Mutex<Option<PathBuf>>);
 
+#[derive(Default)]
+pub struct WorkspaceTrustState(pub Mutex<bool>);
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceEntry {
@@ -112,7 +115,10 @@ fn ignored_directory(name: &str) -> bool {
 #[tauri::command]
 pub async fn open_workspace(
     app: AppHandle,
+    window: tauri::Window,
     state: State<'_, WorkspaceState>,
+    trust: State<'_, WorkspaceTrustState>,
+    terminals: State<'_, crate::terminal::TerminalManager>,
 ) -> Result<Option<String>, String> {
     let Some(selected) = app
         .dialog()
@@ -130,11 +136,44 @@ pub async fn open_workspace(
     if !path.is_dir() {
         return Err("Select a folder, not a file.".into());
     }
+    terminals.close_sessions_for_window(window.label());
+    *trust
+        .0
+        .lock()
+        .map_err(|_| "Workspace trust state is unavailable.".to_string())? = false;
     *state
         .0
         .lock()
         .map_err(|_| "Workspace state is unavailable.".to_string())? = Some(path.clone());
     Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+#[tauri::command]
+pub fn trust_workspace(
+    workspace: State<'_, WorkspaceState>,
+    trust: State<'_, WorkspaceTrustState>,
+) -> Result<(), String> {
+    if workspace
+        .0
+        .lock()
+        .map_err(|_| "Workspace state is unavailable.".to_string())?
+        .is_none()
+    {
+        return Err("Open a workspace before trusting it.".into());
+    }
+    *trust
+        .0
+        .lock()
+        .map_err(|_| "Workspace trust state is unavailable.".to_string())? = true;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn workspace_trust_status(state: State<'_, WorkspaceTrustState>) -> Result<bool, String> {
+    Ok(*state
+        .0
+        .lock()
+        .map_err(|_| "Workspace trust state is unavailable.".to_string())?)
 }
 
 #[tauri::command]

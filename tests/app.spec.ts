@@ -57,3 +57,11 @@ test("Code Editor migrates previously saved local source files", async ({ page }
   await page.getByRole("tab", { name: "Code editor" }).click();
   await expect(page.getByRole("tab", { name: "saved_strategy.py", exact: true })).toBeVisible();
 });
+
+
+test("browser preview never pretends to provide a native terminal", async ({ page }) => {
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Strategies", exact: true }).click();
+  await page.getByRole("tab", { name: "Code editor" }).click();
+  await page.getByRole("button", { name: "TERMINAL", exact: true }).click();
+  await expect(page.getByText("Native terminal is available in the installed desktop application, not in the browser preview.")).toBeVisible();
+});

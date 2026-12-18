@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as monaco from "monaco-editor/esm/vs/editor/editor.api";
 import EditorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";
 import "monaco-editor/esm/vs/basic-languages/python/python.contribution";
@@ -6,7 +6,8 @@ import "monaco-editor/esm/vs/basic-languages/javascript/javascript.contribution"
 import "monaco-editor/esm/vs/basic-languages/typescript/typescript.contribution";
 import "monaco-editor/esm/vs/language/json/monaco.contribution";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { AlertCircle, Bug, Code2, Command, FileCode2, FilePlus2, FolderOpen, FolderPlus, GitBranch, PanelBottom, RefreshCw, Search, Save, Terminal, Upload, Download, X } from "lucide-react";
+const TerminalPanel = lazy(() => import("./TerminalPanel"));
+import { AlertCircle, Bug, Code2, Command, FileCode2, FilePlus2, FolderOpen, FolderPlus, GitBranch, PanelBottom, RefreshCw, Search, Save, Upload, Download, X } from "lucide-react";
 
 type Entry = { path: string; name: string; kind: "file" | "directory"; size: number };
 type Doc = { path: string; name: string; content: string; dirty: boolean };
@@ -49,6 +50,7 @@ export default function CodeEditorPage() {
   const [showExplorer, setShowExplorer] = useState(true);
   const [showPanel, setShowPanel] = useState(true);
   const [panelTab, setPanelTab] = useState("OUTPUT");
+  const [terminalInitialized, setTerminalInitialized] = useState(false);
   const [palette, setPalette] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -250,6 +252,7 @@ export default function CodeEditorPage() {
     { label: "Save File", run: () => save() },
     { label: "Save All", run: async () => { for (const file of opened) if (file.dirty) await save(file.path); } },
     { label: "Search in Workspace", run: () => setSearchOpen(true) },
+    { label: "Open Terminal", run: () => { setShowPanel(true); setPanelTab("TERMINAL"); setTerminalInitialized(true); } },
     { label: "Rename Active File", run: renameFile },
     { label: "Delete Active File", run: deleteFile },
     { label: "Toggle Explorer", run: () => setShowExplorer((v) => !v) },
@@ -264,6 +267,7 @@ export default function CodeEditorPage() {
       else if (mod && event.key.toLowerCase() === "p") { event.preventDefault(); setQuickOpen(true); }
       else if (mod && event.shiftKey && event.key.toLowerCase() === "f") { event.preventDefault(); setSearchOpen(true); }
       else if (mod && event.key.toLowerCase() === "b") { event.preventDefault(); setShowExplorer((v) => !v); }
+      else if (event.ctrlKey && event.code === "Backquote") { event.preventDefault(); setShowPanel(true); setPanelTab("TERMINAL"); setTerminalInitialized(true); }
       else if (event.ctrlKey && event.code === "Backquote") { event.preventDefault(); setShowPanel((v) => !v); }
       else if (event.key === "Escape") { setPalette(false); setQuickOpen(false); setSearchOpen(false); }
       else if (event.key === "F2") { event.preventDefault(); void renameFile(); }
@@ -316,12 +320,12 @@ export default function CodeEditorPage() {
           if (active === file.path) setActive(next[next.length - 1]?.path ?? "");
         }}><X size={12} /></span></button>)}</div><div className="ide-tab-tools"><button title="Command palette" onClick={() => setPalette(true)}><Command size={15} /></button><button title="Toggle panel" onClick={() => setShowPanel((v) => !v)}><PanelBottom size={15} /></button></div></div>
         <div className="ide-editor-host" ref={host} style={{ display: current ? "block" : "none" }} aria-label="Source code editor" />{!current && <div className="ide-welcome"><div className="ide-welcome-mark">N</div><h2>NERITH <span>DEVELOPMENT ENVIRONMENT</span></h2><p>Open a project folder or create a source file to begin.</p><div className="ide-welcome-actions"><button onClick={openFolder}><FolderOpen size={15} /> Open Folder</button><button onClick={() => void createFile()}><FilePlus2 size={15} /> New File</button></div><div className="ide-shortcuts"><span>⌘ P Quick Open</span><span>⇧ ⌘ P Command Palette</span><span>⌘ S Save</span></div></div>}
-        {showPanel && <section className="ide-bottom-panel"><div className="ide-panel-tabs">{["PROBLEMS", "OUTPUT", "TERMINAL", "SEARCH"].map((tab) => <button key={tab} className={panelTab === tab ? "active" : ""} onClick={() => setPanelTab(tab)}>{tab}{tab === "PROBLEMS" && <small>0</small>}</button>)}<span /><button title="Close panel" onClick={() => setShowPanel(false)}><X size={13} /></button></div><div className="ide-panel-content">
+        <section className={"ide-bottom-panel" + (showPanel ? "" : " is-hidden")}><div className="ide-panel-tabs">{["PROBLEMS", "OUTPUT", "TERMINAL", "SEARCH"].map((tab) => <button key={tab} className={panelTab === tab ? "active" : ""} onClick={() => { setPanelTab(tab); if (tab === "TERMINAL") setTerminalInitialized(true); }}>{tab}{tab === "PROBLEMS" && <small>0</small>}</button>)}<span /><button title="Close panel" onClick={() => setShowPanel(false)}><X size={13} /></button></div><div className={"ide-panel-content" + (panelTab === "TERMINAL" ? " terminal-active" : "")}>
           {panelTab === "PROBLEMS" && <div className="ide-panel-empty"><AlertCircle size={15} /> Language-server diagnostics are not connected yet.</div>}
           {panelTab === "OUTPUT" && logs.slice(-8).map((line, index) => <div key={index} className="ide-output-line">{line}</div>)}
-          {panelTab === "TERMINAL" && <div className="ide-panel-empty"><Terminal size={16} /> Native PTY terminal is the next integration milestone. No fake terminal is shown.</div>}
+          <div className="ide-terminal-container" style={{ display: panelTab === "TERMINAL" ? "block" : "none" }}>{terminalInitialized && <Suspense fallback={<div className="ide-panel-empty">Loading terminal…</div>}><TerminalPanel native={native} root={root} visible={showPanel && panelTab === "TERMINAL"} /></Suspense>}</div>
           {panelTab === "SEARCH" && (matches.length ? matches.map((match, index) => <button key={index} className="ide-match" onClick={() => void openFile(match.path)}><b>{match.path}:{match.lineNumber}</b><span>{match.line.trim()}</span></button>) : <div className="ide-panel-empty"><Search size={15} /> Run a workspace search to see matches.</div>)}
-        </div></section>}
+        </div></section>
         <div className="ide-statusbar"><span><GitBranch size={12} /> {root ? "workspace" : "no folder"}</span><span>{current ? language(current.name).toUpperCase() : "NO FILE"}</span><span>UTF-8</span><span>SPACES: 4</span><span className="ide-status-spacer" /><span>{status}</span><span>{current ? current.content.split(String.fromCharCode(10)).length + " lines" : "NERITH ALGO"}</span></div>
       </main>
     </div>
