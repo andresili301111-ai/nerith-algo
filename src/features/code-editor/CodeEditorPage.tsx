@@ -4,6 +4,7 @@ import EditorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";
 import "monaco-editor/esm/vs/basic-languages/python/python.contribution";
 import "monaco-editor/esm/vs/basic-languages/javascript/javascript.contribution";
 import "monaco-editor/esm/vs/basic-languages/typescript/typescript.contribution";
+import { Code2, Download, FileCode2, FilePlus2, FolderOpen, Trash2, Upload } from "lucide-react";
 monaco.languages.register({
   id: "json",
   extensions: [".json"],
