@@ -89,13 +89,23 @@ export default function CodeEditorPage() {
   const [files, setFiles] = useState<SourceFile[]>(readFiles);
   const [activeId, setActiveId] = useState(files[0]?.id ?? starterFile.id);
   const [storageError, setStorageError] = useState("");
-  const [editorReady, setEditorReady] = useState(false);\n  const [paletteOpen, setPaletteOpen] = useState(false);\n  const [paletteQuery, setPaletteQuery] = useState("");\n  const [searchOpen, setSearchOpen] = useState(false);\n  const [searchQuery, setSearchQuery] = useState("");\n  const [searchResults, setSearchResults] = useState<{ fileId: string; fileName: string; line: number; text: string }[]>([]);\n  const [explorerOpen, setExplorerOpen] = useState(true);\n  const [fontSize, setFontSize] = useState(13);\n  const [minimap, setMinimap] = useState(false);
+  const [editorReady, setEditorReady] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteQuery, setPaletteQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<{ fileId: string; fileName: string; line: number; text: string }[]>([]);
+  const [explorerOpen, setExplorerOpen] = useState(true);
+  const [fontSize, setFontSize] = useState(13);
+  const [minimap, setMinimap] = useState(false);
   const hostRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const modelsRef = useRef<Map<string, monaco.editor.ITextModel>>(new Map());
   const activeIdRef = useRef(activeId);
 
-  const activeFile = useMemo(() => files.find((file) => file.id === activeId) ?? files[0] ?? null, [files, activeId]);\n  const filesRef = useRef(files);\n  useEffect(() => { filesRef.current = files; }, [files]);
+  const activeFile = useMemo(() => files.find((file) => file.id === activeId) ?? files[0] ?? null, [files, activeId]);
+  const filesRef = useRef(files);
+  useEffect(() => { filesRef.current = files; }, [files]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -117,7 +127,10 @@ export default function CodeEditorPage() {
       fontSize,
       fontFamily: "'DM Mono', 'SFMono-Regular', Consolas, monospace",
       lineHeight: 21,
-      minimap: { enabled: minimap },\n      bracketPairColorization: { enabled: true },\n      guides: { bracketPairs: true, indentation: true },\n      folding: true, smoothScrolling: true,
+      minimap: { enabled: minimap },
+      bracketPairColorization: { enabled: true },
+      guides: { bracketPairs: true, indentation: true },
+      folding: true, smoothScrolling: true,
       lineNumbers: "on",
       roundedSelection: false,
       scrollBeyondLastLine: false,
@@ -136,7 +149,11 @@ export default function CodeEditorPage() {
       const content = model.getValue();
       setFiles((current) => current.map((file) => file.id === id ? { ...file, content } : file));
     });
-    editor.addAction({ id: "nerith.command-palette", label: "NERITH: Show Command Palette", keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyP], run: () => { setPaletteQuery(""); setPaletteOpen(true); } });\n    editor.addAction({ id: "nerith.quick-open", label: "NERITH: Quick Open", keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyP], run: () => { setPaletteQuery(""); setPaletteOpen(true); } });\n    editor.addAction({ id: "nerith.new-file", label: "NERITH: New File", keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyN], run: () => createFile() });\n    editor.addAction({ id: "nerith.save-file", label: "NERITH: Save File", keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS], run: () => setFiles(current => current.map(file => file.id === activeIdRef.current ? { ...file, content: editor.getValue() } : file)) });\n    setEditorReady(true);
+    editor.addAction({ id: "nerith.command-palette", label: "NERITH: Show Command Palette", keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyP], run: () => { setPaletteQuery(""); setPaletteOpen(true); } });
+    editor.addAction({ id: "nerith.quick-open", label: "NERITH: Quick Open", keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyP], run: () => { setPaletteQuery(""); setPaletteOpen(true); } });
+    editor.addAction({ id: "nerith.new-file", label: "NERITH: New File", keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyN], run: () => createFile() });
+    editor.addAction({ id: "nerith.save-file", label: "NERITH: Save File", keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS], run: () => setFiles(current => current.map(file => file.id === activeIdRef.current ? { ...file, content: editor.getValue() } : file)) });
+    setEditorReady(true);
     return () => {
       subscription.dispose();
       editor.dispose();
@@ -145,6 +162,8 @@ export default function CodeEditorPage() {
       editorRef.current = null;
     };
   }, []);
+
+  useEffect(() => { editorRef.current?.updateOptions({ fontSize, minimap: { enabled: minimap } }); }, [fontSize, minimap]);
 
   useEffect(() => {
     if (!activeFile || !editorRef.current) return;
@@ -166,12 +185,50 @@ export default function CodeEditorPage() {
 
   function createFile() {
     const name = nextFileName(files);
-    const file = { id: crypto.randomUUID(), name, content: `# ${name}\n\n\ndef build_signal():\n    return "neutral"\n` };
+    const file = { id: crypto.randomUUID(), name, content: `# ${name}
+
+
+def build_signal():
+    return "neutral"
+` };
     setFiles((current) => [...current, file]);
     setActiveId(file.id);
   }
 
-  function renameActiveFile() {\n    if (!activeFile) return;\n    const name = window.prompt("Rename source file", activeFile.name)?.trim();\n    if (!name || name === activeFile.name) return;\n    if (!/^[\\w.-]{1,64}\\.(py|js|ts|json|txt)$/i.test(name)) { setStorageError("Use a supported filename ending in .py, .js, .ts, .json or .txt."); return; }\n    if (filesRef.current.some(file => file.id !== activeFile.id && file.name.toLowerCase() === name.toLowerCase())) { setStorageError("A file with this name already exists."); return; }\n    setFiles(current => current.map(file => file.id === activeFile.id ? { ...file, name } : file));\n    const model = modelsRef.current.get(activeFile.id); if (model) monaco.editor.setModelLanguage(model, languageFor(name));\n  }\n\n  function searchWorkspace() {\n    const query = searchQuery.trim().toLowerCase();\n    if (!query) { setSearchResults([]); return; }\n    const results: { fileId: string; fileName: string; line: number; text: string }[] = [];\n    filesRef.current.forEach(file => file.content.split("\\n").forEach((line, index) => { if (line.toLowerCase().includes(query)) results.push({ fileId: file.id, fileName: file.name, line: index + 1, text: line.trim().slice(0, 160) }); }));\n    setSearchResults(results.slice(0, 200));\n  }\n\n  function exportWorkspace() {\n    const data = JSON.stringify({ format: "nerith-workspace", version: 1, files: filesRef.current }, null, 2);\n    const url = URL.createObjectURL(new Blob([data], { type: "application/json" })); const anchor = document.createElement("a"); anchor.href = url; anchor.download = "nerith-workspace.json"; anchor.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);\n  }\n\n  useEffect(() => {\n    const onKey = (event: KeyboardEvent) => {\n      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === "p") { event.preventDefault(); setPaletteQuery(""); setPaletteOpen(value => !value); }\n      else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "p") { event.preventDefault(); setPaletteQuery(""); setPaletteOpen(true); }\n      else if (event.key === "Escape") { setPaletteOpen(false); setSearchOpen(false); }\n    };\n    window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey);\n  }, []);\n\n  function deleteActiveFile() {
+  function renameActiveFile() {
+    if (!activeFile) return;
+    const name = window.prompt("Rename source file", activeFile.name)?.trim();
+    if (!name || name === activeFile.name) return;
+    if (!/^[\\w.-]{1,64}\\.(py|js|ts|json|txt)$/i.test(name)) { setStorageError("Use a supported filename ending in .py, .js, .ts, .json or .txt."); return; }
+    if (filesRef.current.some(file => file.id !== activeFile.id && file.name.toLowerCase() === name.toLowerCase())) { setStorageError("A file with this name already exists."); return; }
+    setFiles(current => current.map(file => file.id === activeFile.id ? { ...file, name } : file));
+    const model = modelsRef.current.get(activeFile.id); if (model) monaco.editor.setModelLanguage(model, languageFor(name));
+  }
+
+  function searchWorkspace() {
+    const query = searchQuery.trim().toLowerCase();
+    if (!query) { setSearchResults([]); return; }
+    const results: { fileId: string; fileName: string; line: number; text: string }[] = [];
+    filesRef.current.forEach(file => file.content.split("\
+").forEach((line, index) => { if (line.toLowerCase().includes(query)) results.push({ fileId: file.id, fileName: file.name, line: index + 1, text: line.trim().slice(0, 160) }); }));
+    setSearchResults(results.slice(0, 200));
+  }
+
+  function exportWorkspace() {
+    const data = JSON.stringify({ format: "nerith-workspace", version: 1, files: filesRef.current }, null, 2);
+    const url = URL.createObjectURL(new Blob([data], { type: "application/json" })); const anchor = document.createElement("a"); anchor.href = url; anchor.download = "nerith-workspace.json"; anchor.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === "p") { event.preventDefault(); setPaletteQuery(""); setPaletteOpen(value => !value); }
+      else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "p") { event.preventDefault(); setPaletteQuery(""); setPaletteOpen(true); }
+      else if (event.key === "Escape") { setPaletteOpen(false); setSearchOpen(false); }
+    };
+    window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  function deleteActiveFile() {
     if (!activeFile || files.length <= 1) return;
     const index = files.findIndex((file) => file.id === activeFile.id);
     const next = files[index - 1] ?? files[index + 1];
@@ -229,7 +286,9 @@ export default function CodeEditorPage() {
               event.currentTarget.value = "";
             }} />
           </label>
-          <button className="secondary-button" onClick={() => { setPaletteQuery(""); setPaletteOpen(true); }}><Command size={14} /> Commands</button>\n          <button className="secondary-button" onClick={exportWorkspace}><Download size={14} /> Export workspace</button>\n          <button className="secondary-button" onClick={exportActiveFile} disabled={!activeFile}><Download size={14} /> Export file</button>
+          <button className="secondary-button" onClick={() => { setPaletteQuery(""); setPaletteOpen(true); }}><Command size={14} /> Commands</button>
+          <button className="secondary-button" onClick={exportWorkspace}><Download size={14} /> Export workspace</button>
+          <button className="secondary-button" onClick={exportActiveFile} disabled={!activeFile}><Download size={14} /> Export file</button>
           <button className="primary-button" onClick={createFile}><FilePlus2 size={15} /> New file</button>
         </div>
       </div>
@@ -255,16 +314,19 @@ export default function CodeEditorPage() {
         </aside>
 
         <div className="code-editor-main">
-          <div className="code-tabs" role="tablist" aria-label="Open source files">\n            {!explorerOpen && <button className="code-icon-action" aria-label="Show explorer" title="Show explorer" onClick={() => setExplorerOpen(true)}><PanelLeftOpen size={14} /></button>}
+          <div className="code-tabs" role="tablist" aria-label="Open source files">
+            {!explorerOpen && <button className="code-icon-action" aria-label="Show explorer" title="Show explorer" onClick={() => setExplorerOpen(true)}><PanelLeftOpen size={14} /></button>}
             {files.map((file) => (
               <button key={file.id} role="tab" aria-selected={file.id === activeFile?.id} className={file.id === activeFile?.id ? "active" : ""} onClick={() => setActiveId(file.id)}>
                 <FileCode2 size={13} />{file.name}
               </button>
             ))}
             <span className="code-tabs-spacer" />
-            <button className="code-icon-action" aria-label="Rename active file" title="Rename active file" onClick={renameActiveFile}><Save size={14} /></button>\n            <button className="code-icon-action" aria-label="Delete active file" title="Delete active file" onClick={deleteActiveFile} disabled={files.length <= 1}><Trash2 size={14} /></button>
+            <button className="code-icon-action" aria-label="Rename active file" title="Rename active file" onClick={renameActiveFile}><Save size={14} /></button>
+            <button className="code-icon-action" aria-label="Delete active file" title="Delete active file" onClick={deleteActiveFile} disabled={files.length <= 1}><Trash2 size={14} /></button>
           </div>
-          {searchOpen && <div className="code-search-panel"><div className="code-search-input"><Search size={14} /><input autoFocus value={searchQuery} onChange={event => setSearchQuery(event.target.value)} onKeyDown={event => { if (event.key === "Enter") searchWorkspace(); }} placeholder="Search in all workspace files…" /><button onClick={searchWorkspace}>Search</button><button aria-label="Close search" onClick={() => setSearchOpen(false)}><X size={14} /></button></div><div className="code-search-results">{searchResults.map((result, index) => <button key={`${result.fileId}-${result.line}-${index}`} onClick={() => { setActiveId(result.fileId); window.setTimeout(() => { editorRef.current?.revealLineInCenter(result.line); editorRef.current?.setPosition({ lineNumber: result.line, column: 1 }); editorRef.current?.focus(); }, 40); setSearchOpen(false); }}><strong>{result.fileName}:{result.line}</strong><code>{result.text || "(empty line)"}</code></button>)}{searchQuery && searchResults.length === 0 && <small>Press Enter to search across source files.</small>}</div></div>}\n          <div className="code-editor-host" ref={hostRef} aria-label="Source code editor" />
+          {searchOpen && <div className="code-search-panel"><div className="code-search-input"><Search size={14} /><input autoFocus value={searchQuery} onChange={event => setSearchQuery(event.target.value)} onKeyDown={event => { if (event.key === "Enter") searchWorkspace(); }} placeholder="Search in all workspace files…" /><button onClick={searchWorkspace}>Search</button><button aria-label="Close search" onClick={() => setSearchOpen(false)}><X size={14} /></button></div><div className="code-search-results">{searchResults.map((result, index) => <button key={`${result.fileId}-${result.line}-${index}`} onClick={() => { setActiveId(result.fileId); window.setTimeout(() => { editorRef.current?.revealLineInCenter(result.line); editorRef.current?.setPosition({ lineNumber: result.line, column: 1 }); editorRef.current?.focus(); }, 40); setSearchOpen(false); }}><strong>{result.fileName}:{result.line}</strong><code>{result.text || "(empty line)"}</code></button>)}{searchQuery && searchResults.length === 0 && <small>Press Enter to search across source files.</small>}</div></div>}
+          <div className="code-editor-host" ref={hostRef} aria-label="Source code editor" />
           {!editorReady && <div className="code-editor-loading">Preparing editor…</div>}
           {!activeFile && <div className="code-editor-empty">Create or import a source file to begin.</div>}
           <div className="code-statusbar">
@@ -275,7 +337,8 @@ export default function CodeEditorPage() {
         </div>
       </div>
       {storageError && <p className="code-editor-error" role="alert">{storageError}</p>}
-      <p className="code-editor-footnote">Monaco editing, local files, workspace search, command shortcuts and browser persistence are available. Native terminal, LSP servers, debugger, Git panel and sandboxed code execution require a desktop runtime and are not represented as available here.</p>\n      {paletteOpen && <div className="code-modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setPaletteOpen(false); }}><div className="code-command-palette" role="dialog" aria-modal="true" aria-label="Command palette"><div className="code-palette-input"><Command size={16} /><input autoFocus value={paletteQuery} onChange={event => setPaletteQuery(event.target.value)} placeholder="Type a command or file name…" onKeyDown={event => { if (event.key === "Escape") setPaletteOpen(false); if (event.key === "Enter") { const file = files.find(item => item.name.toLowerCase().includes(paletteQuery.toLowerCase())); if (file) { setActiveId(file.id); setPaletteOpen(false); } } }} /><kbd>ESC</kbd></div><div className="code-palette-list">{files.filter(file => file.name.toLowerCase().includes(paletteQuery.toLowerCase())).map(file => <button key={file.id} onClick={() => { setActiveId(file.id); setPaletteOpen(false); }}><FileCode2 size={14} /><span>{file.name}</span><small>Open file</small></button>)}{[{label:"New file",detail:"Create a source file",run:createFile},{label:"Search in workspace",detail:"Find text across local files",run:()=>setSearchOpen(true)},{label:"Rename active file",detail:"Change the active filename",run:renameActiveFile},{label:"Export workspace",detail:"Download all local files",run:exportWorkspace},{label:"Toggle minimap",detail:"Show or hide code minimap",run:()=>setMinimap(value=>!value)},{label:"Increase font size",detail:"Make source text larger",run:()=>setFontSize(value=>Math.min(22,value+1))},{label:"Decrease font size",detail:"Make source text smaller",run:()=>setFontSize(value=>Math.max(10,value-1))}].filter(item=>item.label.toLowerCase().includes(paletteQuery.toLowerCase())).map(item=><button key={item.label} onClick={()=>{item.run();setPaletteOpen(false);}}><Command size={14}/><span>{item.label}</span><small>{item.detail}</small></button>)}</div></div></div>}
+      <p className="code-editor-footnote">Monaco editing, local files, workspace search, command shortcuts and browser persistence are available. Native terminal, LSP servers, debugger, Git panel and sandboxed code execution require a desktop runtime and are not represented as available here.</p>
+      {paletteOpen && <div className="code-modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setPaletteOpen(false); }}><div className="code-command-palette" role="dialog" aria-modal="true" aria-label="Command palette"><div className="code-palette-input"><Command size={16} /><input autoFocus value={paletteQuery} onChange={event => setPaletteQuery(event.target.value)} placeholder="Type a command or file name…" onKeyDown={event => { if (event.key === "Escape") setPaletteOpen(false); if (event.key === "Enter") { const file = files.find(item => item.name.toLowerCase().includes(paletteQuery.toLowerCase())); if (file) { setActiveId(file.id); setPaletteOpen(false); } } }} /><kbd>ESC</kbd></div><div className="code-palette-list">{files.filter(file => file.name.toLowerCase().includes(paletteQuery.toLowerCase())).map(file => <button key={file.id} onClick={() => { setActiveId(file.id); setPaletteOpen(false); }}><FileCode2 size={14} /><span>{file.name}</span><small>Open file</small></button>)}{[{label:"New file",detail:"Create a source file",run:createFile},{label:"Search in workspace",detail:"Find text across local files",run:()=>setSearchOpen(true)},{label:"Rename active file",detail:"Change the active filename",run:renameActiveFile},{label:"Export workspace",detail:"Download all local files",run:exportWorkspace},{label:"Toggle minimap",detail:"Show or hide code minimap",run:()=>setMinimap(value=>!value)},{label:"Increase font size",detail:"Make source text larger",run:()=>setFontSize(value=>Math.min(22,value+1))},{label:"Decrease font size",detail:"Make source text smaller",run:()=>setFontSize(value=>Math.max(10,value-1))}].filter(item=>item.label.toLowerCase().includes(paletteQuery.toLowerCase())).map(item=><button key={item.label} onClick={()=>{item.run();setPaletteOpen(false);}}><Command size={14}/><span>{item.label}</span><small>{item.detail}</small></button>)}</div></div></div>}
     </section>
   );
 }
