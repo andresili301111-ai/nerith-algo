@@ -14,6 +14,7 @@ Reference projects and documentation reviewed during setup:
 - OpenAlgo: https://github.com/marketcalls/openalgo — AGPL-3.0. Reviewed only; source code is not incorporated due to its copyleft obligations and our proprietary-product direction.
 - Recharts: https://github.com/recharts/recharts — MIT.
 - Lucide: https://github.com/lucide-icons/lucide — ISC.
+- Lyceum: https://github.com/jake-w-liu/Lyceum — MIT. Adapted the Monaco editor worker initialization and editor lifecycle approach for NERITH's local Code Editor. The Lyceum terminal, process execution, LSP, filesystem backend, previews and workspace permissions were not incorporated. Monaco Editor: https://github.com/microsoft/monaco-editor — MIT.
 
 Third-party dependencies retain their respective licenses. This file is an acknowledgement, not a substitute for preserving license and copyright notices when third-party source code is incorporated in the future.
 
