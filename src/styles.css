@@ -323,3 +323,13 @@ button.quick-start-card:hover{border-color:#555;background:#141414}
 .nerith-terminal-footnote{padding:5px 10px;border-top:1px solid #252525;color:#686868;font:8px 'DM Mono',monospace;flex-shrink:0}
 .nerith-terminal-error{display:flex;align-items:center;gap:7px;padding:6px 10px;color:#d99b9b;font-size:9px;border-top:1px solid #3b2525}
 .ide-panel-content.terminal-active{padding:0;overflow:hidden}
+
+
+/* Monaco language-service diagnostics */
+.ide-problem-row{width:100%;display:grid;grid-template-columns:58px minmax(120px,190px) minmax(0,1fr);align-items:center;gap:12px;padding:8px 12px;border:0;border-bottom:1px solid #222;background:transparent;color:#aaa;text-align:left;font-size:10px}
+.ide-problem-row:hover{background:#1b1b1b;color:#eee}
+.ide-problem-row b{font:9px 'DM Mono',monospace;color:#aaa;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ide-problem-row>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.problem-error,.problem-warning{font:8px 'DM Mono',monospace;letter-spacing:.5px}
+.problem-error{color:#d88f8f}.problem-warning{color:#d6b477}
+@media(max-width:600px){.ide-problem-row{grid-template-columns:50px minmax(80px,1fr);gap:8px}.ide-problem-row>span:last-child{grid-column:1/-1;white-space:normal}}
