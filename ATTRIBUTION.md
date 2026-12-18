@@ -19,3 +19,8 @@ Reference projects and documentation reviewed during setup:
 Third-party dependencies retain their respective licenses. This file is an acknowledgement, not a substitute for preserving license and copyright notices when third-party source code is incorporated in the future.
 
 No live exchange integration, real account balance, order execution, or trading result is implemented in this foundation. Dashboard figures are clearly marked as sample data.
+- Superalgos: https://github.com/Superalgos/Superalgos — Apache-2.0. Reviewed trading-engine, trading-bot and strategy-workspace architecture. Its runtime is tightly coupled to a large Node.js/Electron/Vue system; no source files have been copied into NERITH at this stage.
+- Jesse: https://github.com/jesse-ai/jesse — MIT. Reviewed its backtest analytics and risk-metric methodology. NERITH's `analytics.ts` implementation is newly authored TypeScript; no Jesse source code is copied.
+- FreqUI: https://github.com/freqtrade/frequi — GPL-3.0. Reviewed backtest result breakdowns and KPI coverage only. No source code or components are incorporated because NERITH is intended to remain proprietary.
+- OctoBot: https://github.com/Drakkar-Software/OctoBot — GPL-3.0. Reviewed its strategy, exchange-adapter and backtesting architecture only. No source code is incorporated because of the copyleft obligations and NERITH's proprietary-product direction.
+- Freqtrade Desktop: repository URL previously reviewed could not be resolved as a public repository during the current audit; excluded from code reuse until its identity, source and license can be verified.
