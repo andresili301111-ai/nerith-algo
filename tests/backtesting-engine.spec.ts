@@ -98,7 +98,7 @@ test("backtest rejects invalid volume in direct candle input", () => {
 
 
 test("SMA signals fill on the next candle open, not the signal candle close", () => {
-  const closes = [10, 9, 8, 7, 9, 11, 12, 10, 7, 6];
+  const closes = [10, 9, 8, 7, 9, 11, 12, 8, 7, 6];
   const candles = closes.map((close, i) => {
     const open = i === 6 ? 100 : i === 8 ? 90 : close;
     return {
