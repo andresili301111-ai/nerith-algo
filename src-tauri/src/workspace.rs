@@ -56,6 +56,14 @@ fn relative_path(input: &str) -> Result<PathBuf, String> {
     {
         return Err("Path must stay inside the selected workspace.".into());
     }
+    if path.components().any(|component| {
+        matches!(
+            component,
+            Component::Normal(name) if name == ".git" || name == ".nerith-trash"
+        )
+    }) {
+        return Err("Access to reserved workspace metadata is blocked.".into());
+    }
     Ok(path.to_path_buf())
 }
 
@@ -86,13 +94,6 @@ fn new_file_path(root: &Path, input: &str) -> Result<PathBuf, String> {
         .map_err(|_| "The parent folder does not exist.".to_string())?;
     if !parent.starts_with(root) {
         return Err("Access outside the selected workspace is blocked.".into());
-    }
-    if let Some(name) = candidate.file_name() {
-        if name.to_string_lossy().starts_with('.') && name == "."
-            || name == ".."
-        {
-            return Err("Invalid workspace item name.".into());
-        }
     }
     Ok(parent.join(
         candidate
@@ -157,7 +158,9 @@ pub fn list_workspace_files(
         .max_depth(12)
         .follow_links(false)
         .into_iter()
-        .filter_entry(|entry| !entry.file_type().is_dir() || !ignored_directory(&entry.file_name().to_string_lossy()))
+        .filter_entry(|entry| {
+            !entry.file_type().is_dir() || !ignored_directory(&entry.file_name().to_string_lossy())
+        })
         .filter_map(Result::ok)
     {
         if entries.len() >= MAX_TREE_ENTRIES {
@@ -330,7 +333,9 @@ pub fn search_workspace(
         .max_depth(12)
         .follow_links(false)
         .into_iter()
-        .filter_entry(|entry| !entry.file_type().is_dir() || !ignored_directory(&entry.file_name().to_string_lossy()))
+        .filter_entry(|entry| {
+            !entry.file_type().is_dir() || !ignored_directory(&entry.file_name().to_string_lossy())
+        })
         .filter_map(Result::ok)
     {
         if !entry.file_type().is_file() || scanned >= 5_000 || results.len() >= MAX_SEARCH_RESULTS {
@@ -381,6 +386,7 @@ mod tests {
         assert!(relative_path("../outside.txt").is_err());
         assert!(relative_path("folder/../../outside.txt").is_err());
         assert!(relative_path("src/main.rs").is_ok());
+        assert!(relative_path(".git/config").is_err());
     }
 
     #[test]
