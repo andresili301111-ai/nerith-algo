@@ -12,18 +12,24 @@ type Entry = { path: string; name: string; kind: "file" | "directory"; size: num
 type Doc = { path: string; name: string; content: string; dirty: boolean };
 type Match = { path: string; lineNumber: number; line: string };
 const KEY = "nerith.ide.documents.v3";
+const LEGACY_KEY = "nerith.code-editor.files.v1";
 const starter: Doc = { path: "momentum_strategy.py", name: "momentum_strategy.py", content: ["# NERITH strategy workspace", "", "def signal(fast_sma: float, slow_sma: float) -> str:", "    if fast_sma > slow_sma:", "        return 'bullish_condition'", "    if fast_sma < slow_sma:", "        return 'bearish_condition'", "    return 'neutral'", ""].join(String.fromCharCode(10)), dirty: false };
 type MonacoEnvironment = { getWorker: (_id: string, _label: string) => Worker };
 (self as typeof self & { MonacoEnvironment?: MonacoEnvironment }).MonacoEnvironment = { getWorker: () => new EditorWorker() };
 
 function loadLocal(): Doc[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = localStorage.getItem(KEY) ?? localStorage.getItem(LEGACY_KEY);
     if (!raw) return [starter];
     const value: unknown = JSON.parse(raw);
     if (!Array.isArray(value)) return [starter];
-    const valid = value.filter((x): x is Doc => !!x && typeof x.path === "string" && typeof x.name === "string" && typeof x.content === "string");
-    return valid.length ? valid.map((x) => ({ ...x, dirty: false })) : [starter];
+    const migrated = value.flatMap((item): Doc[] => {
+      if (!item || typeof item !== "object" || typeof item.name !== "string" || typeof item.content !== "string") return [];
+      if (typeof item.path === "string") return [{ path: item.path, name: item.name, content: item.content, dirty: false }];
+      if (typeof item.id === "string") return [{ path: item.name, name: item.name, content: item.content, dirty: false }];
+      return [];
+    });
+    return migrated.length ? migrated : [starter];
   } catch { return [starter]; }
 }
 function language(name: string): string {
@@ -38,7 +44,7 @@ export default function CodeEditorPage() {
   const [docs, setDocs] = useState<Doc[]>([]);
   const [tree, setTree] = useState<Entry[]>([]);
   const [root, setRoot] = useState("");
-  const [active, setActive] = useState(() => native ? "" : local[0]?.path ?? "");
+  const [active, setActive] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [showExplorer, setShowExplorer] = useState(true);
   const [showPanel, setShowPanel] = useState(true);

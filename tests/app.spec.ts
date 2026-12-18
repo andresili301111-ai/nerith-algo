@@ -45,3 +45,15 @@ test("Code Editor is nested under Strategies and can create a local source file"
   await page.getByTitle("New file").click();
   await expect(page.getByRole("tab", { name: "strategy.py", exact: true })).toBeVisible();
 });
+
+
+test("Code Editor migrates previously saved local source files", async ({ page }) => {
+  await page.evaluate(() => {
+    localStorage.setItem("nerith.code-editor.files.v1", JSON.stringify([
+      { id: "legacy-file-1", name: "saved_strategy.py", content: "# saved strategy from the previous editor" }
+    ]));
+  });
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Strategies", exact: true }).click();
+  await page.getByRole("tab", { name: "Code editor" }).click();
+  await expect(page.getByRole("tab", { name: "saved_strategy.py", exact: true })).toBeVisible();
+});
