@@ -109,7 +109,7 @@ fn ignored_directory(name: &str) -> bool {
 }
 
 #[tauri::command]
-pub fn open_workspace(
+pub async fn open_workspace(
     app: AppHandle,
     state: State<'_, WorkspaceState>,
 ) -> Result<Option<String>, String> {
@@ -117,7 +117,7 @@ pub fn open_workspace(
         .dialog()
         .file()
         .set_title("Open NERITH workspace")
-        .pick_folder()
+        .blocking_pick_folder()
     else {
         return Ok(None);
     };

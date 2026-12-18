@@ -1,281 +1,330 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as monaco from "monaco-editor/esm/vs/editor/editor.api";
 import EditorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";
 import "monaco-editor/esm/vs/basic-languages/python/python.contribution";
 import "monaco-editor/esm/vs/basic-languages/javascript/javascript.contribution";
 import "monaco-editor/esm/vs/basic-languages/typescript/typescript.contribution";
 import "monaco-editor/esm/vs/language/json/monaco.contribution";
-import { Code2, Download, FileCode2, FilePlus2, FolderOpen, Trash2, Upload } from "lucide-react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { AlertCircle, Bug, Command, FileCode2, FilePlus2, FolderOpen, FolderPlus, GitBranch, PanelBottom, RefreshCw, Search, Save, Terminal, Upload, Download, X } from "lucide-react";
 
-type SourceFile = { id: string; name: string; content: string; };
-const STORAGE_KEY = "nerith.code-editor.files.v1";
-const starterFile: SourceFile = {
-  id: "starter-momentum",
-  name: "momentum_strategy.py",
-  content: `"""
-NERITH ALGO — strategy research template
+type Entry = { path: string; name: string; kind: "file" | "directory"; size: number };
+type Doc = { path: string; name: string; content: string; dirty: boolean };
+type Match = { path: string; lineNumber: number; line: string };
+const KEY = "nerith.ide.documents.v3";
+const starter: Doc = { path: "momentum_strategy.py", name: "momentum_strategy.py", content: ["# NERITH strategy workspace", "", "def signal(fast_sma: float, slow_sma: float) -> str:", "    if fast_sma > slow_sma:", "        return 'bullish_condition'", "    if fast_sma < slow_sma:", "        return 'bearish_condition'", "    return 'neutral'", ""].join(String.fromCharCode(10)), dirty: false };
+type MonacoEnvironment = { getWorker: (_id: string, _label: string) => Worker };
+(self as typeof self & { MonacoEnvironment?: MonacoEnvironment }).MonacoEnvironment = { getWorker: () => new EditorWorker() };
 
-This file is an editable local draft.
-It is NOT executed by NERITH and does NOT place orders.
-Use Backtesting to test supported strategies against historical CSV data.
-"""
-
-from dataclasses import dataclass
-
-
-@dataclass
-class StrategyConfig:
-    fast_period: int = 12
-    slow_period: int = 26
-    risk_fraction: float = 0.01
-
-
-def calculate_signal(fast_sma: float, slow_sma: float) -> str:
-    """Return a descriptive research signal, not an order instruction."""
-    if fast_sma > slow_sma:
-        return "bullish_condition"
-    if fast_sma < slow_sma:
-        return "bearish_condition"
-    return "neutral"
-`,
-};
-
-type MonacoEnvironment = { getWorker: (_workerId: string, _label: string) => Worker };
-(self as typeof self & { MonacoEnvironment?: MonacoEnvironment }).MonacoEnvironment = {
-  getWorker() {
-    return new EditorWorker();
-  },
-};
-
-function readFiles(): SourceFile[] {
+function loadLocal(): Doc[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [starterFile];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [starterFile];
-    const valid = parsed.filter((item): item is SourceFile =>
-      !!item && typeof item === "object" &&
-      typeof item.id === "string" && typeof item.name === "string" &&
-      typeof item.content === "string" &&
-      /^[\w.-]{1,64}\.(py|js|ts|json|txt)$/i.test(item.name)
-    );
-    return valid.length ? valid : [starterFile];
-  } catch {
-    return [starterFile];
-  }
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return [starter];
+    const value: unknown = JSON.parse(raw);
+    if (!Array.isArray(value)) return [starter];
+    const valid = value.filter((x): x is Doc => !!x && typeof x.path === "string" && typeof x.name === "string" && typeof x.content === "string");
+    return valid.length ? valid.map((x) => ({ ...x, dirty: false })) : [starter];
+  } catch { return [starter]; }
 }
-
-function languageFor(name: string): string {
-  const extension = name.split(".").pop()?.toLowerCase();
-  if (extension === "py") return "python";
-  if (extension === "js") return "javascript";
-  if (extension === "ts") return "typescript";
-  if (extension === "json") return "json";
-  return "plaintext";
-}
-
-function nextFileName(files: SourceFile[]): string {
-  let index = 1;
-  let candidate = "strategy.py";
-  const names = new Set(files.map((file) => file.name.toLowerCase()));
-  while (names.has(candidate.toLowerCase())) {
-    index += 1;
-    candidate = `strategy_${index}.py`;
-  }
-  return candidate;
+function language(name: string): string {
+  const ext = name.split(".").pop()?.toLowerCase();
+  const map: Record<string, string> = { py: "python", js: "javascript", ts: "typescript", tsx: "typescript", jsx: "javascript", json: "json", html: "html", css: "css", md: "markdown", rs: "rust", sql: "sql", yaml: "yaml", yml: "yaml" };
+  return map[ext ?? ""] ?? "plaintext";
 }
 
 export default function CodeEditorPage() {
-  const [files, setFiles] = useState<SourceFile[]>(readFiles);
-  const [activeId, setActiveId] = useState(files[0]?.id ?? starterFile.id);
-  const [storageError, setStorageError] = useState("");
-  const [editorReady, setEditorReady] = useState(false);
-  const hostRef = useRef<HTMLDivElement>(null);
-  const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
-  const modelsRef = useRef<Map<string, monaco.editor.ITextModel>>(new Map());
-  const activeIdRef = useRef(activeId);
+  const native = useMemo(() => isTauri(), []);
+  const [local, setLocal] = useState<Doc[]>(loadLocal);
+  const [docs, setDocs] = useState<Doc[]>([]);
+  const [tree, setTree] = useState<Entry[]>([]);
+  const [root, setRoot] = useState("");
+  const [active, setActive] = useState("");
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [showExplorer, setShowExplorer] = useState(true);
+  const [showPanel, setShowPanel] = useState(true);
+  const [panelTab, setPanelTab] = useState("OUTPUT");
+  const [palette, setPalette] = useState(false);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [caseSensitive, setCaseSensitive] = useState(false);
+  const [matches, setMatches] = useState<Match[]>([]);
+  const [status, setStatus] = useState("Ready");
+  const [error, setError] = useState("");
+  const [logs, setLogs] = useState<string[]>(["NERITH IDE ready"]);
+  const host = useRef<HTMLDivElement>(null);
+  const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+  const models = useRef(new Map<string, monaco.editor.ITextModel>());
+  const activeRef = useRef(active);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const opened = native ? docs : local;
+  const current = opened.find((file) => file.path === active) ?? null;
+  const dirty = opened.filter((file) => file.dirty).length;
 
-  const activeFile = useMemo(() => files.find((file) => file.id === activeId) ?? files[0] ?? null, [files, activeId]);
+  const refresh = useCallback(async () => {
+    if (!native) return;
+    try { setTree(await invoke<Entry[]>("list_workspace_files")); setError(""); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  }, [native]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(files));
-        setStorageError("");
-      } catch {
-        setStorageError("Could not save this workspace in browser storage.");
-      }
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [files]);
+    if (!native) return;
+    let cancelled = false;
+    invoke<string | null>("workspace_root_path").then(async (path) => {
+      if (!path || cancelled) return;
+      setRoot(path);
+      const files = await invoke<Entry[]>("list_workspace_files");
+      if (!cancelled) setTree(files);
+    }).catch((e: unknown) => { if (!cancelled) setError(e instanceof Error ? e.message : String(e)); });
+    return () => { cancelled = true; };
+  }, [native]);
 
   useEffect(() => {
-    if (!hostRef.current) return;
-    const editor = monaco.editor.create(hostRef.current, {
-      theme: "vs-dark",
-      automaticLayout: true,
-      fontSize: 13,
-      fontFamily: "'DM Mono', 'SFMono-Regular', Consolas, monospace",
-      lineHeight: 21,
-      minimap: { enabled: false },
-      lineNumbers: "on",
-      roundedSelection: false,
-      scrollBeyondLastLine: false,
-      tabSize: 4,
-      insertSpaces: true,
-      wordWrap: "on",
-      padding: { top: 14, bottom: 18 },
-      renderLineHighlight: "line",
-      readOnly: false,
+    if (native) return;
+    try { localStorage.setItem(KEY, JSON.stringify(local.map(({ dirty: _dirty, ...file }) => file))); }
+    catch { setError("Browser storage is full. Export important files before closing this page."); }
+  }, [native, local]);
+
+  useEffect(() => {
+    if (!host.current) return;
+    const instance = monaco.editor.create(host.current, {
+      theme: "vs-dark", automaticLayout: true, fontSize: 13,
+      fontFamily: "'DM Mono', Consolas, monospace", lineHeight: 21,
+      minimap: { enabled: true }, lineNumbers: "on", tabSize: 4,
+      insertSpaces: true, wordWrap: "off", scrollBeyondLastLine: false,
+      bracketPairColorization: { enabled: true }, folding: true,
+      stickyScroll: { enabled: true }, smoothScrolling: true,
+      padding: { top: 14, bottom: 18 }
     });
-    editorRef.current = editor;
-    const subscription = editor.onDidChangeModelContent(() => {
-      const id = activeIdRef.current;
-      const model = editor.getModel();
-      if (!id || !model) return;
-      const content = model.getValue();
-      setFiles((current) => current.map((file) => file.id === id ? { ...file, content } : file));
+    editor.current = instance;
+    const subscription = instance.onDidChangeModelContent(() => {
+      const path = activeRef.current;
+      const model = instance.getModel();
+      if (!path || !model) return;
+      const update = (items: Doc[]) => items.map((file) => file.path === path ? { ...file, content: model.getValue(), dirty: true } : file);
+      if (native) setDocs(update); else setLocal(update);
     });
-    setEditorReady(true);
     return () => {
-      subscription.dispose();
-      editor.dispose();
-      modelsRef.current.forEach((model) => model.dispose());
-      modelsRef.current.clear();
-      editorRef.current = null;
+      subscription.dispose(); instance.dispose();
+      models.current.forEach((model) => model.dispose()); models.current.clear();
+      editor.current = null;
     };
-  }, []);
+  }, [native]);
 
   useEffect(() => {
-    if (!activeFile || !editorRef.current) return;
-    activeIdRef.current = activeFile.id;
-    let model = modelsRef.current.get(activeFile.id);
+    if (!current || !editor.current) return;
+    activeRef.current = current.path;
+    let model = models.current.get(current.path);
     if (!model || model.isDisposed()) {
-      model = monaco.editor.createModel(
-        activeFile.content,
-        languageFor(activeFile.name),
-        monaco.Uri.parse(`inmemory://nerith/${encodeURIComponent(activeFile.id)}/${activeFile.name}`),
-      );
-      modelsRef.current.set(activeFile.id, model);
-    } else if (model.getValue() !== activeFile.content) {
-      model.setValue(activeFile.content);
+      model = monaco.editor.createModel(current.content, language(current.name), monaco.Uri.parse("inmemory://nerith/" + encodeURIComponent(current.path)));
+      models.current.set(current.path, model);
     }
-    editorRef.current.setModel(model);
-    editorRef.current.focus();
-  }, [activeFile?.id]);
+    editor.current.setModel(model);
+    editor.current.focus();
+  }, [current?.path]);
 
-  function createFile() {
-    const name = nextFileName(files);
-    const file = { id: crypto.randomUUID(), name, content: `# ${name}\n\n\ndef build_signal():\n    return "neutral"\n` };
-    setFiles((current) => [...current, file]);
-    setActiveId(file.id);
-  }
-
-  function deleteActiveFile() {
-    if (!activeFile || files.length <= 1) return;
-    const index = files.findIndex((file) => file.id === activeFile.id);
-    const next = files[index - 1] ?? files[index + 1];
-    modelsRef.current.get(activeFile.id)?.dispose();
-    modelsRef.current.delete(activeFile.id);
-    setFiles((current) => current.filter((file) => file.id !== activeFile.id));
-    if (next) setActiveId(next.id);
-  }
-
-  function exportActiveFile() {
-    if (!activeFile) return;
-    const url = URL.createObjectURL(new Blob([activeFile.content], { type: "text/plain;charset=utf-8" }));
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = activeFile.name;
-    anchor.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-
-  async function importFile(file?: File) {
-    if (!file) return;
-    const name = file.name.trim();
-    if (!/^[\w.-]{1,64}\.(py|js|ts|json|txt)$/i.test(name)) {
-      setStorageError("Supported files: .py, .js, .ts, .json and .txt");
-      return;
-    }
+  const openFolder = useCallback(async () => {
+    if (!native) { setStatus("Open a folder in the native desktop application for filesystem access."); return; }
     try {
-      const content = await file.text();
-      const existing = files.find((item) => item.name.toLowerCase() === name.toLowerCase());
-      const imported = { id: existing?.id ?? crypto.randomUUID(), name, content };
-      if (existing) modelsRef.current.get(existing.id)?.setValue(content);
-      setFiles((current) => existing
-        ? current.map((item) => item.id === existing.id ? imported : item)
-        : [...current, imported]);
-      setActiveId(imported.id);
-      setStorageError("");
-    } catch {
-      setStorageError("The selected file could not be read.");
-    }
-  }
+      const path = await invoke<string | null>("open_workspace");
+      if (!path) return;
+      setRoot(path); setDocs([]); setActive(""); setExpanded(new Set());
+      setTree(await invoke<Entry[]>("list_workspace_files"));
+      setStatus("Workspace opened"); setError("");
+      setLogs((items) => [...items, "Opened workspace: " + path].slice(-100));
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  }, [native]);
 
-  return (
-    <section className="code-editor-page" aria-label="Code editor workspace">
-      <div className="code-editor-heading">
-        <div>
-          <div className="eyebrow"><Code2 size={13} /> STRATEGY DEVELOPMENT</div>
-          <h1>Code Editor<span className="heading-period">.</span></h1>
-          <p className="page-description">Write and organize strategy source files in your local workspace.</p>
-        </div>
-        <div className="code-editor-actions">
-          <label className="secondary-button code-import-button">
-            <Upload size={14} /> Import file
-            <input aria-label="Import source file" type="file" accept=".py,.js,.ts,.json,.txt" onChange={(event) => {
-              void importFile(event.target.files?.[0]);
-              event.currentTarget.value = "";
-            }} />
-          </label>
-          <button className="secondary-button" onClick={exportActiveFile} disabled={!activeFile}><Download size={14} /> Export</button>
-          <button className="primary-button" onClick={createFile}><FilePlus2 size={15} /> New file</button>
-        </div>
+  const openFile = useCallback(async (path: string) => {
+    if (opened.some((file) => file.path === path)) { setActive(path); setQuickOpen(false); return; }
+    try {
+      const content = native ? await invoke<string>("read_workspace_file", { path }) : local.find((file) => file.path === path)?.content ?? "";
+      const name = tree.find((file) => file.path === path)?.name ?? path.split("/").pop() ?? path;
+      const doc = { path, name, content, dirty: false };
+      if (native) setDocs((items) => [...items, doc]); else setLocal((items) => items.some((x) => x.path === path) ? items : [...items, doc]);
+      setActive(path); setQuickOpen(false); setStatus("Opened " + name); setError("");
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  }, [native, local, opened, tree]);
+
+  const save = useCallback(async (path = active) => {
+    const doc = opened.find((file) => file.path === path);
+    if (!doc) return;
+    try {
+      if (native) await invoke("write_workspace_file", { path, content: doc.content });
+      const update = (items: Doc[]) => items.map((file) => file.path === path ? { ...file, dirty: false } : file);
+      if (native) setDocs(update); else setLocal(update);
+      setStatus("Saved " + doc.name); setError("");
+      setLogs((items) => [...items, "Saved " + path].slice(-100));
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  }, [active, opened, native]);
+
+  const createFile = useCallback(async () => {
+    const path = window.prompt("New file path relative to the workspace", "strategy.py");
+    if (!path?.trim()) return;
+    try {
+      if (native) { await invoke("create_workspace_file", { path: path.trim() }); await refresh(); }
+      const doc = { path: path.trim(), name: path.trim().split("/").pop() ?? path.trim(), content: "", dirty: false };
+      if (native) setDocs((items) => [...items, doc]); else setLocal((items) => [...items, doc]);
+      setActive(doc.path); setStatus("Created " + doc.path); setError("");
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  }, [native, refresh]);
+
+  const createFolder = useCallback(async () => {
+    if (!native) { setStatus("Folder management requires the desktop application."); return; }
+    const path = window.prompt("New folder path relative to the workspace", "src");
+    if (!path?.trim()) return;
+    try { await invoke("create_workspace_directory", { path: path.trim() }); await refresh(); setStatus("Folder created"); setError(""); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  }, [native, refresh]);
+
+  const renameFile = useCallback(async () => {
+    if (!native || !current) return;
+    const path = window.prompt("Rename to (workspace-relative path)", current.path);
+    if (!path?.trim() || path.trim() === current.path) return;
+    try {
+      await invoke("rename_workspace_entry", { path: current.path, newPath: path.trim() });
+      const nextName = path.trim().split("/").pop() ?? path.trim();
+      setDocs((items) => items.map((file) => file.path === current.path ? { ...file, path: path.trim(), name: nextName } : file));
+      const model = models.current.get(current.path);
+      if (model) { models.current.delete(current.path); models.current.set(path.trim(), model); }
+      setActive(path.trim()); await refresh(); setStatus("Renamed " + nextName); setError("");
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  }, [native, current, refresh]);
+
+  const deleteFile = useCallback(async () => {
+    if (!native || !current || !window.confirm("Permanently delete " + current.path + "?")) return;
+    try {
+      await invoke("delete_workspace_entry", { path: current.path });
+      models.current.get(current.path)?.dispose(); models.current.delete(current.path);
+      setDocs((items) => items.filter((file) => file.path !== current.path));
+      setActive(""); await refresh(); setStatus("File deleted"); setError("");
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  }, [native, current, refresh]);
+
+  const search = useCallback(async () => {
+    if (!query.trim()) return;
+    try {
+      let result: Match[];
+      if (native) result = await invoke<Match[]>("search_workspace", { query, caseSensitive });
+      else result = local.flatMap((file) => file.content.split(String.fromCharCode(10)).flatMap((line, index) => {
+        const a = caseSensitive ? line : line.toLowerCase();
+        const b = caseSensitive ? query : query.toLowerCase();
+        return a.includes(b) ? [{ path: file.path, lineNumber: index + 1, line }] : [];
+      })).slice(0, 500);
+      setMatches(result); setPanelTab("SEARCH"); setShowPanel(true); setSearchOpen(false); setStatus("Search completed"); setError("");
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  }, [native, query, caseSensitive, local]);
+
+  const exportFile = useCallback(() => {
+    if (!current) return;
+    const url = URL.createObjectURL(new Blob([current.content], { type: "text/plain;charset=utf-8" }));
+    const anchor = document.createElement("a"); anchor.href = url; anchor.download = current.name; anchor.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, [current]);
+
+  const importFile = useCallback(async (file?: File) => {
+    if (!file) return;
+    const doc = { path: file.name, name: file.name, content: await file.text(), dirty: true };
+    if (native) setDocs((items) => [...items.filter((x) => x.path !== doc.path), doc]);
+    else setLocal((items) => [...items.filter((x) => x.path !== doc.path), doc]);
+    setActive(doc.path); setStatus("Imported as unsaved draft"); setError("");
+  }, [native]);
+
+  const commands = [
+    { label: "Open Folder", run: openFolder },
+    { label: "New File", run: createFile },
+    { label: "New Folder", run: createFolder },
+    { label: "Save File", run: () => save() },
+    { label: "Save All", run: async () => { for (const file of opened) if (file.dirty) await save(file.path); } },
+    { label: "Search in Workspace", run: () => setSearchOpen(true) },
+    { label: "Rename Active File", run: renameFile },
+    { label: "Delete Active File", run: deleteFile },
+    { label: "Toggle Explorer", run: () => setShowExplorer((v) => !v) },
+    { label: "Toggle Bottom Panel", run: () => setShowPanel((v) => !v) }
+  ];
+
+  useEffect(() => {
+    const keydown = (event: KeyboardEvent) => {
+      const mod = event.metaKey || event.ctrlKey;
+      if (mod && event.key.toLowerCase() === "s") { event.preventDefault(); void save(); }
+      else if (mod && event.shiftKey && event.key.toLowerCase() === "p") { event.preventDefault(); setPalette(true); }
+      else if (mod && event.key.toLowerCase() === "p") { event.preventDefault(); setQuickOpen(true); }
+      else if (mod && event.shiftKey && event.key.toLowerCase() === "f") { event.preventDefault(); setSearchOpen(true); }
+      else if (mod && event.key.toLowerCase() === "b") { event.preventDefault(); setShowExplorer((v) => !v); }
+      else if (event.key === "Escape") { setPalette(false); setQuickOpen(false); setSearchOpen(false); }
+      else if (event.key === "F2") { event.preventDefault(); void renameFile(); }
+    };
+    window.addEventListener("keydown", keydown);
+    return () => window.removeEventListener("keydown", keydown);
+  }, [save, renameFile]);
+
+  const visible = tree.filter((entry) => entry.path.split("/").slice(0, -1).every((_, index, parents) => expanded.has(parents.slice(0, index + 1).join("/"))));
+
+  return <section className="code-editor-page nerith-ide" aria-label="NERITH development environment">
+    <div className="code-editor-heading">
+      <div><div className="eyebrow"><Code2 size={13} /> DEVELOPMENT ENVIRONMENT</div><h1>Code Editor<span className="heading-period">.</span></h1><p className="page-description">A project workspace for building and validating NERITH strategies.</p></div>
+      <div className="code-editor-actions">
+        <button className="secondary-button" onClick={openFolder}><FolderOpen size={14} /> Open Folder</button>
+        <button className="secondary-button" onClick={() => fileInput.current?.click()}><Upload size={14} /> Import</button>
+        <input ref={fileInput} hidden type="file" onChange={(event) => { void importFile(event.target.files?.[0]); event.currentTarget.value = ""; }} />
+        <button className="secondary-button" onClick={exportFile} disabled={!current}><Download size={14} /> Export</button>
+        <button className="primary-button" onClick={() => void save()} disabled={!current}><Save size={14} /> Save</button>
       </div>
-
-      <div className="code-editor-notice">
-        <span className="code-notice-dot" />
-        <span>Local editor only — source files are not executed and no orders are sent.</span>
-        <span className="code-notice-storage">Saved in this browser</span>
-      </div>
-
-      <div className="code-workbench">
-        <aside className="code-explorer">
-          <div className="code-explorer-title"><span>EXPLORER</span><FolderOpen size={14} /></div>
-          <div className="code-explorer-root">NERITH WORKSPACE</div>
-          <div className="code-file-list">
-            {files.map((file) => (
-              <button key={file.id} className={`code-file-item ${file.id === activeFile?.id ? "active" : ""}`} onClick={() => setActiveId(file.id)}>
-                <FileCode2 size={14} /><span>{file.name}</span>
-              </button>
-            ))}
-          </div>
-          <div className="code-explorer-footer">{files.length} {files.length === 1 ? "file" : "files"}</div>
-        </aside>
-
-        <div className="code-editor-main">
-          <div className="code-tabs" role="tablist" aria-label="Open source files">
-            {files.map((file) => (
-              <button key={file.id} role="tab" aria-selected={file.id === activeFile?.id} className={file.id === activeFile?.id ? "active" : ""} onClick={() => setActiveId(file.id)}>
-                <FileCode2 size={13} />{file.name}
-              </button>
-            ))}
-            <span className="code-tabs-spacer" />
-            <button className="code-icon-action" aria-label="Delete active file" title="Delete active file" onClick={deleteActiveFile} disabled={files.length <= 1}><Trash2 size={14} /></button>
-          </div>
-          <div className="code-editor-host" ref={hostRef} aria-label="Source code editor" />
-          {!editorReady && <div className="code-editor-loading">Preparing editor…</div>}
-          {!activeFile && <div className="code-editor-empty">Create or import a source file to begin.</div>}
-          <div className="code-statusbar">
-            <span>{activeFile ? languageFor(activeFile.name).toUpperCase() : "NO FILE"}</span>
-            <span>UTF-8</span><span>SPACES: 4</span><span className="code-status-spacer" />
-            <span>LOCAL DRAFT · NOT EXECUTED</span>
-          </div>
+    </div>
+    <div className="ide-notice"><span className={native ? "ide-runtime-dot native" : "ide-runtime-dot"} /><strong>{native ? "NATIVE DESKTOP WORKSPACE" : "BROWSER PREVIEW · LOCAL DRAFT · NOT EXECUTED"}</strong><span className="ide-root-label">{root || (native ? "No folder opened" : "Browser storage")}</span><span>{dirty ? dirty + " unsaved" : "All saved"}</span></div>
+    <div className="ide-workbench">
+      {showExplorer && <aside className="ide-sidebar">
+        <div className="ide-activity-bar">
+          <button className="active" title="Explorer"><FolderOpen size={17} /></button>
+          <button title="Search" onClick={() => setSearchOpen(true)}><Search size={17} /></button>
+          <button title="Source control" onClick={() => setStatus("Git integration is a later IDE milestone.")}><GitBranch size={17} /></button>
+          <button title="Run and debug" onClick={() => setStatus("Debugger integration is a later IDE milestone.")}><Bug size={17} /></button>
         </div>
-      </div>
-      {storageError && <p className="code-editor-error" role="alert">{storageError}</p>}
-      <p className="code-editor-footnote">The editor is a source-code workspace. It does not provide investment recommendations, connect to exchanges, run user code, or execute trades.</p>
-    </section>
-  );
+        <div className="ide-explorer">
+          <div className="ide-sidebar-title"><span>EXPLORER</span><div><button title="New file" onClick={() => void createFile()}><FilePlus2 size={14} /></button><button title="New folder" onClick={() => void createFolder()}><FolderPlus size={14} /></button><button title="Refresh" onClick={() => void refresh()}><RefreshCw size={13} /></button></div></div>
+          <div className="ide-tree-root">{root ? root.split("/").pop() : "NERITH WORKSPACE"}</div>
+          {native && !root && <div className="ide-empty-explorer"><FolderOpen size={21} /><span>Open a folder to work with project files.</span><button onClick={openFolder}>Open Folder</button></div>}
+          {!native && <div className="ide-local-hint">Browser drafts are local. Native project folders are available in the desktop app.</div>}
+          <div className="ide-tree">{visible.map((entry) => <button key={entry.path} className={"ide-tree-row " + entry.kind + (entry.path === active ? " active" : "")} style={{ paddingLeft: 9 + (entry.path.split("/").length - 1) * 13 }} onClick={() => {
+            if (entry.kind === "directory") setExpanded((items) => { const next = new Set(items); if (next.has(entry.path)) next.delete(entry.path); else next.add(entry.path); return next; });
+            else void openFile(entry.path);
+          }}>{entry.kind === "directory" ? <span>{expanded.has(entry.path) ? "⌄" : "›"}</span> : <FileCode2 size={13} />}<span>{entry.name}</span></button>)}</div>
+          <div className="ide-sidebar-footer">{tree.length} items · {opened.length} open tabs</div>
+        </div>
+      </aside>}
+      <main className="ide-main">
+        <div className="ide-tabbar"><div className="ide-tabs">{opened.map((file) => <button key={file.path} role="tab" aria-selected={file.path === active} className={"ide-tab" + (file.path === active ? " active" : "")} onClick={() => setActive(file.path)}><FileCode2 size={13} /><span>{file.name}</span>{file.dirty && <i className="ide-dirty-dot" />}<span className="ide-close-tab" onClick={(event) => {
+          event.stopPropagation();
+          if (file.dirty && !window.confirm("Discard unsaved changes in " + file.name + "?")) return;
+          models.current.get(file.path)?.dispose(); models.current.delete(file.path);
+          const next = opened.filter((item) => item.path !== file.path);
+          if (native) setDocs(next); else setLocal(next);
+          if (active === file.path) setActive(next[next.length - 1]?.path ?? "");
+        }}><X size={12} /></span></button>)}</div><div className="ide-tab-tools"><button title="Command palette" onClick={() => setPalette(true)}><Command size={15} /></button><button title="Toggle panel" onClick={() => setShowPanel((v) => !v)}><PanelBottom size={15} /></button></div></div>
+        <div className="ide-editor-host" ref={host} style={{ display: current ? "block" : "none" }} aria-label="Source code editor" />{!current && <div className="ide-welcome"><div className="ide-welcome-mark">N</div><h2>NERITH <span>DEVELOPMENT ENVIRONMENT</span></h2><p>Open a project folder or create a source file to begin.</p><div className="ide-welcome-actions"><button onClick={openFolder}><FolderOpen size={15} /> Open Folder</button><button onClick={() => void createFile()}><FilePlus2 size={15} /> New File</button></div><div className="ide-shortcuts"><span>⌘ P Quick Open</span><span>⇧ ⌘ P Command Palette</span><span>⌘ S Save</span></div></div>}
+        {showPanel && <section className="ide-bottom-panel"><div className="ide-panel-tabs">{["PROBLEMS", "OUTPUT", "TERMINAL", "SEARCH"].map((tab) => <button key={tab} className={panelTab === tab ? "active" : ""} onClick={() => setPanelTab(tab)}>{tab}{tab === "PROBLEMS" && <small>0</small>}</button>)}<span /><button title="Close panel" onClick={() => setShowPanel(false)}><X size={13} /></button></div><div className="ide-panel-content">
+          {panelTab === "PROBLEMS" && <div className="ide-panel-empty"><AlertCircle size={15} /> Language-server diagnostics are not connected yet.</div>}
+          {panelTab === "OUTPUT" && logs.slice(-8).map((line, index) => <div key={index} className="ide-output-line">{line}</div>)}
+          {panelTab === "TERMINAL" && <div className="ide-panel-empty"><Terminal size={16} /> Native PTY terminal is the next integration milestone. No fake terminal is shown.</div>}
+          {panelTab === "SEARCH" && (matches.length ? matches.map((match, index) => <button key={index} className="ide-match" onClick={() => void openFile(match.path)}><b>{match.path}:{match.lineNumber}</b><span>{match.line.trim()}</span></button>) : <div className="ide-panel-empty"><Search size={15} /> Run a workspace search to see matches.</div>)}
+        </div></section>}
+        <div className="ide-statusbar"><span><GitBranch size={12} /> {root ? "workspace" : "no folder"}</span><span>{current ? language(current.name).toUpperCase() : "NO FILE"}</span><span>UTF-8</span><span>SPACES: 4</span><span className="ide-status-spacer" /><span>{status}</span><span>{current ? current.content.split(String.fromCharCode(10)).length + " lines" : "NERITH ALGO"}</span></div>
+      </main>
+    </div>
+    {error && <div className="ide-error" role="alert"><AlertCircle size={14} />{error}<button onClick={() => setError("")}><X size={13} /></button></div>}
+    {(palette || quickOpen || searchOpen) && <div className="ide-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) { setPalette(false); setQuickOpen(false); setSearchOpen(false); } }}>
+      <div className="ide-dialog"><div className="ide-dialog-input"><Search size={16} /><input autoFocus placeholder={searchOpen ? "Search in workspace..." : palette ? "Type a command..." : "Go to file..."} value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => {
+        if (event.key === "Escape") { setPalette(false); setQuickOpen(false); setSearchOpen(false); }
+        if (event.key === "Enter") {
+          if (searchOpen) void search();
+          else if (palette) { const command = commands.find((item) => item.label.toLowerCase().includes(query.toLowerCase())); if (command) { void command.run(); setPalette(false); setQuery(""); } }
+          else { const file = tree.find((item) => item.kind === "file" && item.path.toLowerCase().includes(query.toLowerCase())); if (file) void openFile(file.path); }
+        }
+      }} /><kbd>ESC</kbd></div><div className="ide-dialog-list">
+        {searchOpen ? <div className="ide-search-options"><label><input type="checkbox" checked={caseSensitive} onChange={(event) => setCaseSensitive(event.target.checked)} /> Match case</label><button onClick={() => void search()}>Search workspace ↵</button></div>
+          : palette ? commands.filter((item) => item.label.toLowerCase().includes(query.toLowerCase())).map((item) => <button key={item.label} onClick={() => { void item.run(); setPalette(false); setQuery(""); }}>{item.label}</button>)
+          : tree.filter((item) => item.kind === "file" && item.path.toLowerCase().includes(query.toLowerCase())).slice(0, 30).map((item) => <button key={item.path} onClick={() => void openFile(item.path)}><FileCode2 size={14} />{item.path}</button>)}
+      </div></div>
+    </div>}
+  </section>;
 }

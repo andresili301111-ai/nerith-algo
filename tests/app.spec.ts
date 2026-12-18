@@ -41,6 +41,7 @@ test("Code Editor is nested under Strategies and can create a local source file"
   await expect(page.getByRole("heading", { name: /Code Editor/ })).toBeVisible();
   await expect(page.getByText("LOCAL DRAFT · NOT EXECUTED")).toBeVisible();
   await expect(page.getByRole("tab", { name: "momentum_strategy.py", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "New file" }).click();
+  page.once("dialog", (dialog) => dialog.accept("strategy.py"));
+  await page.getByTitle("New file").click();
   await expect(page.getByRole("tab", { name: "strategy.py", exact: true })).toBeVisible();
 });
