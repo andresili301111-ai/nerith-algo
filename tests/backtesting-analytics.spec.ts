@@ -42,7 +42,7 @@ test("calculates monthly returns from UTC month closes", () => {
   const metrics = calculateBacktestAnalytics(result());
   expect(metrics.monthlyReturns).toEqual([
     { year: 2024, month: 1, returnPct: 5 },
-    { year: 2024, month: 2, returnPct: 0 },
+    { year: 2024, month: 2, returnPct: (1100 / 1050 - 1) * 100 },
   ]);
 });
 
