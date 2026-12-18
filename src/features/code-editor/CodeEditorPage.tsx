@@ -5,7 +5,7 @@ import "monaco-editor/esm/vs/basic-languages/python/python.contribution";
 import "monaco-editor/esm/vs/basic-languages/javascript/javascript.contribution";
 import "monaco-editor/esm/vs/basic-languages/typescript/typescript.contribution";
 import "monaco-editor/esm/vs/language/json/monaco.contribution";
-import { Code2, Download, FileCode2, FilePlus2, FolderOpen, Trash2, Upload, Search, Command, X, Save, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Code2, Download, FileCode2, FilePlus2, Trash2, Upload, Search, Command, X, Save, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 
 type SourceFile = { id: string; name: string; content: string; };
 const STORAGE_KEY = "nerith.code-editor.files.v1";
@@ -199,7 +199,7 @@ def build_signal():
     if (!activeFile) return;
     const name = window.prompt("Rename source file", activeFile.name)?.trim();
     if (!name || name === activeFile.name) return;
-    if (!/^[\\w.-]{1,64}\\.(py|js|ts|json|txt)$/i.test(name)) { setStorageError("Use a supported filename ending in .py, .js, .ts, .json or .txt."); return; }
+    if (!/^[\w.-]{1,64}\.(py|js|ts|json|txt)$/i.test(name)) { setStorageError("Use a supported filename ending in .py, .js, .ts, .json or .txt."); return; }
     if (filesRef.current.some(file => file.id !== activeFile.id && file.name.toLowerCase() === name.toLowerCase())) { setStorageError("A file with this name already exists."); return; }
     setFiles(current => current.map(file => file.id === activeFile.id ? { ...file, name } : file));
     const model = modelsRef.current.get(activeFile.id); if (model) monaco.editor.setModelLanguage(model, languageFor(name));
@@ -209,7 +209,7 @@ def build_signal():
     const query = searchQuery.trim().toLowerCase();
     if (!query) { setSearchResults([]); return; }
     const results: { fileId: string; fileName: string; line: number; text: string }[] = [];
-    filesRef.current.forEach(file => file.content.split("\\n").forEach((line, index) => { if (line.toLowerCase().includes(query)) results.push({ fileId: file.id, fileName: file.name, line: index + 1, text: line.trim().slice(0, 160) }); }));
+    filesRef.current.forEach(file => file.content.split("\n").forEach((line, index) => { if (line.toLowerCase().includes(query)) results.push({ fileId: file.id, fileName: file.name, line: index + 1, text: line.trim().slice(0, 160) }); }));
     setSearchResults(results.slice(0, 200));
   }
 
