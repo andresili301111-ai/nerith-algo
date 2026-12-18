@@ -55,7 +55,9 @@ test("backtest rejects non-finite fees and invalid slippage", () => {
   const candles = makeCandles();
   expect(() => runSmaCrossoverBacktest(candles, { ...baseOptions, feePct: Number.NaN })).toThrow(/finite/);
   expect(() => runSmaCrossoverBacktest(candles, { ...baseOptions, slippagePct: Number.POSITIVE_INFINITY })).toThrow(/finite/);
-  expect(() => runSmaCrossoverBacktest(candles, { ...baseOptions, slippagePct: 100 })).toThrow(/between 0% and 100%/);\n  expect(() => runSmaCrossoverBacktest(candles, { ...baseOptions, feePct: 100 })).toThrow(/Fees must be finite and between 0% and 100%/);\n  expect(() => runSmaCrossoverBacktest(candles, { ...baseOptions, feePct: 101 })).toThrow(/Fees must be finite and between 0% and 100%/);
+  expect(() => runSmaCrossoverBacktest(candles, { ...baseOptions, slippagePct: 100 })).toThrow(/between 0% and 100%/);
+  expect(() => runSmaCrossoverBacktest(candles, { ...baseOptions, feePct: 100 })).toThrow(/Fees must be finite and between 0% and 100%/);
+  expect(() => runSmaCrossoverBacktest(candles, { ...baseOptions, feePct: 101 })).toThrow(/Fees must be finite and between 0% and 100%/);
 });
 
 test("backtest rejects malformed and out-of-order candles", () => {
