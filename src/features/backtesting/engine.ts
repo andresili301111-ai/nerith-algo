@@ -99,12 +99,14 @@ export function parseCandleRows(rows:Record<string,string>[]):Candle[]{
  const tk=find("time","date","datetime","timestamp","closetime","opentime"),ok=find("open"),hk=find("high"),lk=find("low"),ck=find("close"),vk=find("volume");
  if(!tk||!ok||!hk||!lk||!ck)throw new Error("CSV needs time/date, open, high, low and close columns.");
  if(!rows.length)throw new Error("CSV must contain at least three valid candles.");
+ let previousTime=-Infinity;
  const data=rows.map((r,i)=>{
   const time=parseTimestamp(r[tk]);
   const c={time,open:Number(r[ok]),high:Number(r[hk]),low:Number(r[lk]),close:Number(r[ck]),volume:vk?Number(r[vk]||0):0};
   if(!Number.isFinite(c.time)||!Number.isFinite(new Date(c.time).getTime())||![c.open,c.high,c.low,c.close].every(v=>Number.isFinite(v)&&v>0)||c.high<Math.max(c.open,c.close)||c.low>Math.min(c.open,c.close)||c.high<c.low)throw new Error(`Invalid OHLC row at CSV data line ${i+2}.`);
   if(!Number.isFinite(c.volume)||c.volume<0)throw new Error(`Invalid volume at CSV data line ${i+2}.`);
-  if(i>0&&c.time<=data[i-1].time)throw new Error(c.time===data[i-1].time?"CSV contains duplicate candle timestamps.":"CSV candles must be in strictly increasing time order.");
+  if(i>0&&c.time<=previousTime)throw new Error(c.time===previousTime?"CSV contains duplicate candle timestamps.":"CSV candles must be in strictly increasing time order.");
+  previousTime=c.time;
   return c;
  });
  if(data.length<3)throw new Error("CSV must contain at least three valid candles.");
