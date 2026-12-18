@@ -77,3 +77,11 @@ test("Code Editor reports TypeScript diagnostics in the Problems panel", async (
   await page.getByRole("button", { name: "PROBLEMS" }).click();
   await expect(page.getByText(/Type 'string' is not assignable to type 'number'/)).toBeVisible({ timeout: 10000 });
 });
+
+test("Code Editor exposes a read-only Source Control panel in browser preview", async ({ page }) => {
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Strategies", exact: true }).click();
+  await page.getByRole("tab", { name: "Code editor" }).click();
+  await page.getByTitle("Source control").click();
+  await expect(page.getByRole("button", { name: "SOURCE CONTROL" })).toHaveClass(/active/);
+  await expect(page.getByText("Git status is available in the native desktop workspace.")).toBeVisible();
+});
