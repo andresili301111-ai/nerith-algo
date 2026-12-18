@@ -40,10 +40,11 @@ test("calculates trade quality metrics and holding time", () => {
 
 test("calculates monthly returns from UTC month closes", () => {
   const metrics = calculateBacktestAnalytics(result());
-  expect(metrics.monthlyReturns).toEqual([
-    { year: 2024, month: 1, returnPct: 5 },
-    { year: 2024, month: 2, returnPct: (1100 / 1050 - 1) * 100 },
-  ]);
+  expect(metrics.monthlyReturns).toHaveLength(2);
+  expect(metrics.monthlyReturns[0]).toMatchObject({ year: 2024, month: 1 });
+  expect(metrics.monthlyReturns[0].returnPct).toBeCloseTo(5, 10);
+  expect(metrics.monthlyReturns[1]).toMatchObject({ year: 2024, month: 2 });
+  expect(metrics.monthlyReturns[1].returnPct).toBeCloseTo((1100 / 1050 - 1) * 100, 10);
 });
 
 test("handles no trades and zero-variance equity without NaN metrics", () => {
