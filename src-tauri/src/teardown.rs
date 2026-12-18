@@ -98,5 +98,4 @@ impl TeardownTracker {
             let _ = job.handle.join();
         }
     }
-
 }

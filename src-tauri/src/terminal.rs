@@ -390,7 +390,10 @@ pub fn terminal_create(
     // Reject a duplicate id outright rather than silently killing the existing
     // session (which would orphan the old tab and leak its reader thread).
     {
-        let sessions = state.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let sessions = state
+            .sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if sessions.contains_key(&key) {
             return Err("Terminal session limit reached or duplicate id.".into());
         }

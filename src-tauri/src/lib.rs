@@ -1,5 +1,5 @@
-mod terminal;
 mod teardown;
+mod terminal;
 mod workspace;
 
 use tauri::Manager;
