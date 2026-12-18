@@ -6,18 +6,22 @@ function compileRule(rule:StrategyRule,candles:Candle[]):RuleEvaluator{
  const closes=candles.map(c=>c.close);
  switch(rule.kind){
   case "sma_cross":{
+   if(rule.slow>closes.length)return ()=>false;
    const fast=sma(closes,rule.fast),slow=sma(closes,rule.slow);
    return index=>{if(index<1)return false;const a=fast[index-1],b=slow[index-1],c=fast[index],d=slow[index];if(a===null||b===null||c===null||d===null)return false;return rule.direction==="above"?(a<=b&&c>d):(a>=b&&c<d);};
   }
   case "rsi_threshold":{
+   if(rule.period>=closes.length)return ()=>false;
    const values=rsi(closes,rule.period);
    return index=>{const value=values[index];if(value===null)return false;return rule.operator==="lt"?value<rule.value:value>rule.value;};
   }
   case "price_vs_ema":{
+   if(rule.period>closes.length)return ()=>false;
    const values=ema(closes,rule.period);
    return index=>{const value=values[index];if(value===null)return false;return rule.direction==="above"?candles[index].close>value:candles[index].close<value;};
   }
   case "volume_spike":{
+   if(rule.lookback>=candles.length)return ()=>false;
    const prefix=[0];for(const candle of candles)prefix.push(prefix[prefix.length-1]+candle.volume);
    return index=>{if(index<rule.lookback)return false;const average=(prefix[index]-prefix[index-rule.lookback])/rule.lookback;return average>0&&candles[index].volume>=average*rule.multiplier;};
   }
