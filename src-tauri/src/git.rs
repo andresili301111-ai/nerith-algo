@@ -44,7 +44,9 @@ fn run_git(root: &Path) -> Result<(String, String), String> {
     let Some(prefix) = git_output(root, &["rev-parse", "--show-prefix"])? else {
         return Ok((String::new(), String::new()));
     };
-    let prefix = prefix.trim_end_matches(|character| character == '\r' || character == '\n').to_string();
+    let prefix = prefix
+        .trim_end_matches(|character| character == '\r' || character == '\n')
+        .to_string();
 
     let Some(status) = git_output(
         root,
@@ -57,7 +59,8 @@ fn run_git(root: &Path) -> Result<(String, String), String> {
             "--branch",
             "--untracked-files=normal",
         ],
-    )? else {
+    )?
+    else {
         return Ok((String::new(), prefix));
     };
 
@@ -143,11 +146,7 @@ fn parse_status(output: &str, prefix: &str) -> GitStatus {
         });
     }
 
-    changes.sort_by(|left, right| {
-        left.path
-            .to_lowercase()
-            .cmp(&right.path.to_lowercase())
-    });
+    changes.sort_by(|left, right| left.path.to_lowercase().cmp(&right.path.to_lowercase()));
 
     GitStatus {
         is_repo: true,
