@@ -95,3 +95,29 @@ test("backtest rejects invalid volume in direct candle input", () => {
   candles[5] = { ...candles[5], volume: Number.NaN };
   expect(() => runSmaCrossoverBacktest(candles, baseOptions)).toThrow(/volume/);
 });
+
+
+test("SMA signals fill on the next candle open, not the signal candle close", () => {
+  const closes = [10, 9, 8, 7, 9, 11, 12, 10, 7, 6];
+  const candles = closes.map((close, i) => {
+    const open = i === 6 ? 100 : i === 8 ? 90 : close;
+    return {
+      time: Date.UTC(2024, 0, 1, i),
+      open,
+      high: Math.max(open, close) + 1,
+      low: Math.min(open, close) - 1,
+      close,
+      volume: 100,
+    };
+  });
+  const result = runSmaCrossoverBacktest(candles, {
+    startingCapital: 1_000, fastPeriod: 2, slowPeriod: 3, feePct: 0, slippagePct: 0,
+  });
+  expect(result.trades).toHaveLength(1);
+  expect(result.trades[0].entryTime).toBe(candles[6].time);
+  expect(result.trades[0].exitTime).toBe(candles[8].time);
+  expect(result.trades[0].entryPrice).toBe(100);
+  expect(result.trades[0].exitPrice).toBe(90);
+  expect(result.trades[0].pnl).toBeCloseTo(-95, 8);
+  expect(result.finalCapital).toBeCloseTo(905, 8);
+});
