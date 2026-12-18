@@ -13,7 +13,7 @@ export function runSmaCrossoverBacktest(candles:Candle[],o:{startingCapital:numb
  const {startingCapital,fastPeriod,slowPeriod,feePct,slippagePct}=o;
  if(!Number.isFinite(startingCapital)||startingCapital<=0)throw new Error("Starting capital must be greater than zero.");
  if(!Number.isInteger(fastPeriod)||!Number.isInteger(slowPeriod)||fastPeriod<1||slowPeriod<=fastPeriod)throw new Error("Slow period must be greater than fast period.");
- if(!Number.isFinite(feePct)||!Number.isFinite(slippagePct)||feePct<0||slippagePct<0||slippagePct>=100)throw new Error("Fees must be finite and non-negative; slippage must be finite and between 0% and 100%.");
+ if(!Number.isFinite(feePct)||!Number.isFinite(slippagePct)||feePct<0||feePct>=100||slippagePct<0||slippagePct>=100)throw new Error("Fees must be finite and between 0% and 100%; slippage must be finite and between 0% and 100%.");
  if(!Array.isArray(candles)||candles.length<=slowPeriod+1)throw new Error(`At least ${slowPeriod+2} candles are required.`);
 
  for(let i=0;i<candles.length;i++){
