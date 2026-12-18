@@ -99,3 +99,11 @@ See [ATTRIBUTION.md](./ATTRIBUTION.md) for projects and licenses reviewed during
 - **Backtesting:** import OHLC CSV data and run a local SMA crossover simulation with next-candle-open fills, configurable fees and slippage, equity curve, drawdown, win rate, and trade export.
 - **CSV format:** required columns are time/date (or timestamp), open, high, low, close; volume is optional.
 - **Limitations:** long-only SMA crossover; no funding, taxes, partial fills, market impact, or exchange-specific execution model. This is a research simulation, not live trading.
+
+
+## Code Editor (in development)
+
+- **Python editor:** CodeMirror with Python language highlighting, line numbers, bracket matching, and local file organization.
+- **Local storage:** editor files are saved in the current browser profile on the current device.
+- **Safe mode:** user code is not executed and cannot access exchange credentials or place orders.
+- **Limitations:** the basic check only checks delimiters and quoted strings; it is not a full Python parser or runtime. Files are not yet connected to Backtesting or synced across devices.
