@@ -123,3 +123,17 @@ test("SMA signals fill on the next candle open, not the signal candle close", ()
   expect(result.trades[0].pnl).toBeCloseTo(-95, 8);
   expect(result.finalCapital).toBeCloseTo(905, 8);
 });
+
+test("equity curve marks open positions net of estimated exit fees and slippage", () => {
+  const closes = [10, 9, 8, 7, 9, 11, 12, 8, 7, 6];
+  const candles = closes.map((close, i) => {
+    const open = i === 6 ? 100 : i === 8 ? 90 : close;
+    return { time: Date.UTC(2024, 0, 1, i), open, high: Math.max(open, close) + 1, low: Math.min(open, close) - 1, close, volume: 100 };
+  });
+  const options = { startingCapital: 1_000, fastPeriod: 2, slowPeriod: 3, feePct: 1, slippagePct: 1 };
+  const result = runSmaCrossoverBacktest(candles, options);
+  const trade = result.trades[0];
+  const cashAfterEntry = options.startingCapital - trade.quantity * trade.entryPrice * (1 + options.feePct / 100);
+  const expectedNetLiquidation = cashAfterEntry + trade.quantity * candles[6].close * (1 - options.slippagePct / 100) * (1 - options.feePct / 100);
+  expect(result.equity[6].equity).toBeCloseTo(expectedNetLiquidation, 8);
+});
