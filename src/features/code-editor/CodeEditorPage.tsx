@@ -1,6 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as monaco from "monaco-editor/esm/vs/editor/editor.api";
 import EditorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";
+import TypeScriptWorker from "monaco-editor/esm/vs/language/typescript/ts.worker?worker";
+import "monaco-editor/esm/vs/language/typescript/monaco.contribution";
 import "monaco-editor/esm/vs/basic-languages/python/python.contribution";
 import "monaco-editor/esm/vs/basic-languages/javascript/javascript.contribution";
 import "monaco-editor/esm/vs/basic-languages/typescript/typescript.contribution";
@@ -12,11 +14,17 @@ import { AlertCircle, Bug, Code2, Command, FileCode2, FilePlus2, FolderOpen, Fol
 type Entry = { path: string; name: string; kind: "file" | "directory"; size: number };
 type Doc = { path: string; name: string; content: string; dirty: boolean };
 type Match = { path: string; lineNumber: number; line: string };
+type IdeProblem = { path: string; marker: monaco.editor.IMarker };
 const KEY = "nerith.ide.documents.v3";
 const LEGACY_KEY = "nerith.code-editor.files.v1";
 const starter: Doc = { path: "momentum_strategy.py", name: "momentum_strategy.py", content: ["# NERITH strategy workspace", "", "def signal(fast_sma: float, slow_sma: float) -> str:", "    if fast_sma > slow_sma:", "        return 'bullish_condition'", "    if fast_sma < slow_sma:", "        return 'bearish_condition'", "    return 'neutral'", ""].join(String.fromCharCode(10)), dirty: false };
 type MonacoEnvironment = { getWorker: (_id: string, _label: string) => Worker };
-(self as typeof self & { MonacoEnvironment?: MonacoEnvironment }).MonacoEnvironment = { getWorker: () => new EditorWorker() };
+(self as typeof self & { MonacoEnvironment?: MonacoEnvironment }).MonacoEnvironment = { getWorker: (_id, label) => label === "typescript" || label === "javascript" ? new TypeScriptWorker() : new EditorWorker() };
+
+monaco.languages.typescript.typescriptDefaults.setDiagnosticsOptions({ noSemanticValidation: false, noSyntaxValidation: false });
+monaco.languages.typescript.typescriptDefaults.setCompilerOptions({ target: monaco.languages.typescript.ScriptTarget.ES2022, module: monaco.languages.typescript.ModuleKind.ESNext, moduleResolution: monaco.languages.typescript.ModuleResolutionKind.NodeJs, allowNonTsExtensions: true, strict: true, jsx: monaco.languages.typescript.JsxEmit.ReactJSX });
+monaco.languages.typescript.javascriptDefaults.setDiagnosticsOptions({ noSemanticValidation: false, noSyntaxValidation: false });
+monaco.languages.typescript.javascriptDefaults.setCompilerOptions({ target: monaco.languages.typescript.ScriptTarget.ES2022, allowNonTsExtensions: true, checkJs: true });
 
 function loadLocal(): Doc[] {
   try {
@@ -57,6 +65,7 @@ export default function CodeEditorPage() {
   const [query, setQuery] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [matches, setMatches] = useState<Match[]>([]);
+  const [problems, setProblems] = useState<IdeProblem[]>([]);
   const [status, setStatus] = useState("Ready");
   const [error, setError] = useState("");
   const [logs, setLogs] = useState<string[]>(["NERITH IDE ready"]);
@@ -105,6 +114,19 @@ export default function CodeEditorPage() {
       padding: { top: 14, bottom: 18 }
     });
     editor.current = instance;
+    const markersSubscription = monaco.editor.onDidChangeMarkers((uris) => {
+      const next = uris.flatMap((uri) => {
+        const path = [...models.current.entries()].find(([, model]) => model.uri.toString() === uri.toString())?.[0];
+        if (!path) return [];
+        return monaco.editor.getModelMarkers({ resource: uri }).filter((marker) => marker.severity === monaco.MarkerSeverity.Error || marker.severity === monaco.MarkerSeverity.Warning).map((marker) => ({ path, marker }));
+      });
+      setProblems((current) => {
+        const updated = new Map(current.map((item) => [item.path + ":" + item.marker.startLineNumber + ":" + item.marker.message, item]));
+        for (const item of next) updated.set(item.path + ":" + item.marker.startLineNumber + ":" + item.marker.message, item);
+        const changedPaths = new Set(uris.map((uri) => [...models.current.entries()].find(([, model]) => model.uri.toString() === uri.toString())?.[0]).filter(Boolean));
+        return [...updated.values()].filter((item) => !changedPaths.has(item.path) || next.some((candidate) => candidate.path === item.path && candidate.marker.startLineNumber === item.marker.startLineNumber && candidate.marker.message === item.marker.message));
+      });
+    });
     const subscription = instance.onDidChangeModelContent(() => {
       const path = activeRef.current;
       const model = instance.getModel();
@@ -113,7 +135,7 @@ export default function CodeEditorPage() {
       if (native) setDocs(update); else setLocal(update);
     });
     return () => {
-      subscription.dispose(); instance.dispose();
+      subscription.dispose(); markersSubscription.dispose(); instance.dispose();
       models.current.forEach((model) => model.dispose()); models.current.clear();
       editor.current = null;
     };
@@ -320,8 +342,8 @@ export default function CodeEditorPage() {
           if (active === file.path) setActive(next[next.length - 1]?.path ?? "");
         }}><X size={12} /></span></button>)}</div><div className="ide-tab-tools"><button title="Command palette" onClick={() => setPalette(true)}><Command size={15} /></button><button title="Toggle panel" onClick={() => setShowPanel((v) => !v)}><PanelBottom size={15} /></button></div></div>
         <div className="ide-editor-host" ref={host} style={{ display: current ? "block" : "none" }} aria-label="Source code editor" />{!current && <div className="ide-welcome"><div className="ide-welcome-mark">N</div><h2>NERITH <span>DEVELOPMENT ENVIRONMENT</span></h2><p>Open a project folder or create a source file to begin.</p><div className="ide-welcome-actions"><button onClick={openFolder}><FolderOpen size={15} /> Open Folder</button><button onClick={() => void createFile()}><FilePlus2 size={15} /> New File</button></div><div className="ide-shortcuts"><span>⌘ P Quick Open</span><span>⇧ ⌘ P Command Palette</span><span>⌘ S Save</span></div></div>}
-        <section className={"ide-bottom-panel" + (showPanel ? "" : " is-hidden")}><div className="ide-panel-tabs">{["PROBLEMS", "OUTPUT", "TERMINAL", "SEARCH"].map((tab) => <button key={tab} className={panelTab === tab ? "active" : ""} onClick={() => { setPanelTab(tab); if (tab === "TERMINAL") setTerminalInitialized(true); }}>{tab}{tab === "PROBLEMS" && <small>0</small>}</button>)}<span /><button title="Close panel" onClick={() => setShowPanel(false)}><X size={13} /></button></div><div className={"ide-panel-content" + (panelTab === "TERMINAL" ? " terminal-active" : "")}>
-          {panelTab === "PROBLEMS" && <div className="ide-panel-empty"><AlertCircle size={15} /> Language-server diagnostics are not connected yet.</div>}
+        <section className={"ide-bottom-panel" + (showPanel ? "" : " is-hidden")}><div className="ide-panel-tabs">{["PROBLEMS", "OUTPUT", "TERMINAL", "SEARCH"].map((tab) => <button key={tab} className={panelTab === tab ? "active" : ""} onClick={() => { setPanelTab(tab); if (tab === "TERMINAL") setTerminalInitialized(true); }}>{tab}{tab === "PROBLEMS" && <small>{problems.length}</small>}</button>)}<span /><button title="Close panel" onClick={() => setShowPanel(false)}><X size={13} /></button></div><div className={"ide-panel-content" + (panelTab === "TERMINAL" ? " terminal-active" : "")}>
+          {panelTab === "PROBLEMS" && (problems.length ? problems.map((problem, index) => <button key={problem.path + ":" + problem.marker.startLineNumber + ":" + index} className="ide-problem-row" onClick={() => { void openFile(problem.path).then(() => { window.setTimeout(() => { editor.current?.revealLineInCenter(problem.marker.startLineNumber); editor.current?.setPosition({ lineNumber: problem.marker.startLineNumber, column: problem.marker.startColumn }); editor.current?.focus(); }, 40); }); }}><span className={problem.marker.severity === monaco.MarkerSeverity.Error ? "problem-error" : "problem-warning"}>{problem.marker.severity === monaco.MarkerSeverity.Error ? "ERROR" : "WARNING"}</span><b>{problem.path}:{problem.marker.startLineNumber}</b><span>{problem.marker.message}</span></button>) : <div className="ide-panel-empty"><AlertCircle size={15} /> No diagnostics in open files. JavaScript and TypeScript syntax/type diagnostics are active; other languages need a configured language server.</div>)}
           {panelTab === "OUTPUT" && logs.slice(-8).map((line, index) => <div key={index} className="ide-output-line">{line}</div>)}
           <div className="ide-terminal-container" style={{ display: panelTab === "TERMINAL" ? "block" : "none" }}>{terminalInitialized && <Suspense fallback={<div className="ide-panel-empty">Loading terminal…</div>}><TerminalPanel native={native} root={root} visible={showPanel && panelTab === "TERMINAL"} /></Suspense>}</div>
           {panelTab === "SEARCH" && (matches.length ? matches.map((match, index) => <button key={index} className="ide-match" onClick={() => void openFile(match.path)}><b>{match.path}:{match.lineNumber}</b><span>{match.line.trim()}</span></button>) : <div className="ide-panel-empty"><Search size={15} /> Run a workspace search to see matches.</div>)}
