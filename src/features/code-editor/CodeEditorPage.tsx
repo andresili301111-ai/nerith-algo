@@ -328,8 +328,16 @@ export default function CodeEditorPage() {
       else if (mod && event.key.toLowerCase() === "p") { event.preventDefault(); setQuickOpen(true); }
       else if (mod && event.shiftKey && event.key.toLowerCase() === "f") { event.preventDefault(); setSearchOpen(true); }
       else if (mod && event.key.toLowerCase() === "b") { event.preventDefault(); setShowExplorer((v) => !v); }
-      else if (event.ctrlKey && event.code === "Backquote") { event.preventDefault(); setShowPanel(true); setPanelTab("TERMINAL"); setTerminalInitialized(true); }
-      else if (event.ctrlKey && event.code === "Backquote") { event.preventDefault(); setShowPanel((v) => !v); }
+      else if (event.ctrlKey && event.code === "Backquote") {
+        event.preventDefault();
+        setShowPanel((visible) => {
+          if (!visible) {
+            setPanelTab("TERMINAL");
+            setTerminalInitialized(true);
+          }
+          return !visible;
+        });
+      }
       else if (event.key === "Escape") { setPalette(false); setQuickOpen(false); setSearchOpen(false); }
       else if (event.key === "F2") { event.preventDefault(); void renameFile(); }
     };
