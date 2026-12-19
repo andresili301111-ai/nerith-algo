@@ -34,7 +34,7 @@ class ContextOptimizerTests(unittest.TestCase):
         self.assertEqual(len(optimized), len(messages))
 
     def test_duplicate_threshold_is_measured_in_utf8_bytes(self) -> None:
-        payload = "é" * 260  # 520 UTF-8 bytes
+        payload = "é" * 250  # 500 UTF-8 bytes
         messages = [
             {"role": "tool", "tool_call_id": "a", "content": payload},
             {"role": "tool", "tool_call_id": "b", "content": payload},
