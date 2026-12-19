@@ -61,6 +61,7 @@ test("strategy templates expose type-specific valid parameters", async ({ page }
   await expect(page.getByRole("button", { name: "Save strategy" })).toBeEnabled();
   await page.getByRole("button", { name: "Save strategy" }).click();
   await expect(page.getByText("Strategy saved locally on this device.")).toBeVisible();
+  await expect(page.locator(".strategy-status.ready").getByText("Configured")).toBeVisible();
 });
 
 test("moving-average strategy cannot be marked Ready with reversed periods", async ({ page }) => {
