@@ -28,23 +28,18 @@ function commandExists(command) {
 const results = [];
 const startedAt = Date.now();
 
-function add(check) {
-  results.push(check);
-}
-
 function runCheck({ name, command, args = [], hint, tool = command, optional = false, advisoryExitCodes = [], timeout = 15 * 60 * 1000 }) {
-  console.log("\n" + "=".repeat(76));
-  console.log("CHECK: " + name);
-  console.log("COMMAND: " + command + " " + args.join(" "));
-  console.log("=".repeat(76));
+  if (!jsonMode) {
+    console.log("\\n" + "=".repeat(76));
+    console.log("CHECK: " + name);
+    console.log("COMMAND: " + command + " " + args.join(" "));
+    console.log("=".repeat(76));
+  }
 
   if (!commandExists(tool)) {
     const status = optional && !strictTools ? "skipped" : "failed";
-    add({ name, status, exitCode: null, durationMs: 0, hint: tool + " is not installed." });
-    if (!jsonMode) {
-      console.log((status === "skipped" ? "SKIP: " : "FAIL: ") + name);
-      console.log(tool + " is not installed." + (strictTools ? " Strict mode requires this tool." : ""));
-    }
+    results.push({ name, status, exitCode: null, durationMs: 0, hint, spawnError: tool + " is not installed." });
+    if (!jsonMode) console.log((status === "skipped" ? "SKIP: " : "FAIL: ") + name + " — " + tool + " is not installed.");
     return;
   }
 
@@ -53,23 +48,37 @@ function runCheck({ name, command, args = [], hint, tool = command, optional = f
     cwd: root,
     stdio: jsonMode ? ["ignore", "pipe", "pipe"] : "inherit",
     encoding: jsonMode ? "utf8" : undefined,
-    maxBuffer: 20 * 1024 * 1024,
-    shell: isWindows && /\.(cmd|bat)$/i.test(command),
+    maxBuffer: 30 * 1024 * 1024,
+    shell: isWindows && /\\.(cmd|bat)$/i.test(command),
     timeout,
     env: { ...process.env, CI: process.env.CI ?? "" },
     windowsHide: true,
   });
   const durationMs = Date.now() - checkStarted;
-  const exitCode = result.status ?? (result.error ? 1 : 1);
+  const exitCode = result.status ?? 1;
   const timedOut = result.error?.code === "ETIMEDOUT";
   const status = exitCode === 0 ? "passed" : advisoryExitCodes.includes(exitCode) ? "warning" : "failed";
-  add({ name, status, exitCode, durationMs, hint, timedOut: timedOut || undefined, ...(jsonMode ? { stdout: result.stdout ?? "", stderr: result.stderr ?? "" } : {}) });
+  results.push({
+    name,
+    status,
+    exitCode,
+    durationMs,
+    hint,
+    timedOut: timedOut || undefined,
+    spawnError: result.error?.message,
+    ...(jsonMode ? {
+      stdout: (result.stdout ?? "").slice(-50000),
+      stderr: (result.stderr ?? "").slice(-50000),
+    } : {}),
+  });
 
-  const label = status === "passed" ? "PASS" : status === "warning" ? "WARN" : "FAIL";
-  console.log("\n" + label + ": " + name + " (" + (durationMs / 1000).toFixed(1) + "s)");
-  if (status !== "passed" && hint) console.log(hint);
-  if (timedOut) console.error("The check exceeded its timeout.");
-  if (result.error) console.error(result.error.message);
+  if (!jsonMode) {
+    const label = status === "passed" ? "PASS" : status === "warning" ? "WARN" : "FAIL";
+    console.log("\\n" + label + ": " + name + " (" + (durationMs / 1000).toFixed(1) + "s)");
+    if (status !== "passed" && hint) console.log(hint);
+    if (timedOut) console.error("The check exceeded its timeout.");
+    if (result.error) console.error(result.error.message);
+  }
 }
 
 const frontendChecks = [
@@ -207,9 +216,11 @@ const nativeChecks = [
   },
 ];
 
-console.log("\nNERITH ALGO — DOCTOR");
-console.log("Profile: " + profile + (strictTools ? " · strict tools" : ""));
-console.log("Read-only diagnostics: Doctor does not auto-edit source files or dependency manifests.");
+if (!jsonMode) {
+  console.log("\\nNERITH ALGO — DOCTOR");
+  console.log("Profile: " + profile + (strictTools ? " · strict tools" : ""));
+  console.log("Read-only diagnostics: Doctor does not auto-edit source files or dependency manifests.");
+}
 
 if (profile === "frontend" || profile === "all") {
   for (const check of frontendChecks) runCheck(check);
@@ -217,7 +228,7 @@ if (profile === "frontend" || profile === "all") {
 
 if (profile === "native" || profile === "all") {
   if (!existsSync("src-tauri/Cargo.toml")) {
-    add({ name: "Native project manifest", status: "failed", exitCode: null, durationMs: 0, hint: "src-tauri/Cargo.toml is missing." });
+    results.push({ name: "Native project manifest", status: "failed", exitCode: null, durationMs: 0, hint: "src-tauri/Cargo.toml is missing." });
   } else {
     for (const check of nativeChecks) runCheck(check);
   }
@@ -227,23 +238,36 @@ const failed = results.filter((result) => result.status === "failed");
 const warnings = results.filter((result) => result.status === "warning");
 const skipped = results.filter((result) => result.status === "skipped");
 const passed = results.filter((result) => result.status === "passed");
-const durationSeconds = ((Date.now() - startedAt) / 1000).toFixed(1);
+const report = {
+  schemaVersion: 1,
+  tool: "NERITH Doctor",
+  profile,
+  strictTools,
+  startedAt: new Date(startedAt).toISOString(),
+  durationMs: Date.now() - startedAt,
+  summary: { passed: passed.length, warnings: warnings.length, skipped: skipped.length, failed: failed.length },
+  checks: results,
+};
 
-console.log("\n" + "=".repeat(76));
-console.log("NERITH DOCTOR REPORT");
-console.log("=".repeat(76));
-for (const result of results) {
-  const prefix = result.status === "passed" ? "PASS" : result.status === "warning" ? "WARN" : result.status === "skipped" ? "SKIP" : "FAIL";
-  console.log(prefix + " " + result.name);
+if (jsonMode) {
+  process.stdout.write(JSON.stringify(report, null, 2) + "\\n");
+} else {
+  console.log("\\n" + "=".repeat(76));
+  console.log("NERITH DOCTOR REPORT");
+  console.log("=".repeat(76));
+  for (const result of results) {
+    const prefix = result.status === "passed" ? "PASS" : result.status === "warning" ? "WARN" : result.status === "skipped" ? "SKIP" : "FAIL";
+    console.log(prefix + " " + result.name);
+  }
+  console.log("\\nPassed: " + passed.length + " · Warnings: " + warnings.length + " · Skipped: " + skipped.length + " · Failed: " + failed.length);
+  console.log("Duration: " + (report.durationMs / 1000).toFixed(1) + "s");
 }
-console.log("\nPassed: " + passed.length + " · Warnings: " + warnings.length + " · Skipped: " + skipped.length + " · Failed: " + failed.length);
-console.log("Duration: " + durationSeconds + "s");
 
 if (failed.length > 0) {
-  console.error("\nDoctor found blocking failures. Fix the first concrete error in each failed section.");
+  if (!jsonMode) console.error("\\nDoctor found blocking failures. Fix the first concrete error in each failed section.");
   process.exitCode = 1;
-} else if (warnings.length > 0 || skipped.length > 0) {
-  console.log("\nDoctor completed with advisory findings or unavailable optional tools. Review the report before release.");
-} else {
-  console.log("\nAll configured checks passed. Automated checks reduce risk but cannot prove the absence of every defect.");
+} else if (!jsonMode && (warnings.length > 0 || skipped.length > 0)) {
+  console.log("\\nDoctor completed with advisory findings or unavailable optional tools. Review the report before release.");
+} else if (!jsonMode) {
+  console.log("\\nAll configured checks passed. Automated checks reduce risk but cannot prove the absence of every defect.");
 }
