@@ -271,12 +271,14 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
             raise ValueError("Autopilot checkpoint token usage must be an object")
         for key in ("prompt_tokens", "completion_tokens", "estimated_prompt_tokens", "requests"):
             value = token_usage.get(key, 0)
-            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            maximum = 1_000_000_000 if key == "requests" else 1_000_000_000_000
+            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= maximum:
                 raise ValueError("Autopilot checkpoint token usage counters are invalid")
         neurons = token_usage.get("estimated_neurons", 0.0)
         try:
             valid_neurons = (not isinstance(neurons, bool) and isinstance(neurons, (int, float))
-                             and math.isfinite(float(neurons)) and neurons >= 0)
+                             and math.isfinite(float(neurons))
+                             and 0 <= neurons <= 1_000_000_000_000)
         except (OverflowError, TypeError, ValueError):
             valid_neurons = False
         if not valid_neurons:
