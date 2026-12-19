@@ -206,6 +206,38 @@ class ProviderClassificationTests(unittest.TestCase):
         self.assertIsNotNone(checkpoints[0][1])
         self.assertGreater(checkpoints[0][1], time.time())
 
+    def test_usage_ledger_rejects_non_object_and_invalid_counters(self) -> None:
+        original_usage = dict(agent.TOKEN_USAGE)
+        original_path = agent.USAGE_LEDGER
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                agent.USAGE_LEDGER = Path(temp) / "usage.json"
+                today = agent.time.strftime("%Y-%m-%d", agent.time.gmtime())
+                for payload in (
+                    "[]",
+                    json.dumps({"utc_date": today, "model": agent.MODEL, "requests": -1}),
+                ):
+                    agent.USAGE_LEDGER.write_text(payload, encoding="utf-8")
+                    agent.load_usage_ledger()
+                    self.assertEqual(agent.TOKEN_USAGE["requests"], 0)
+        finally:
+            agent.USAGE_LEDGER = original_path
+            agent.TOKEN_USAGE.clear()
+            agent.TOKEN_USAGE.update(original_usage)
+
+    def test_malformed_success_response_is_rejected_cleanly(self) -> None:
+        class FakeResponse:
+            headers = Message()
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+            def read(self, _limit): return b"[]"
+        with mock.patch.object(agent, "load_usage_ledger"), \\
+             mock.patch.object(agent, "compact_messages", return_value=[]), \\
+             mock.patch.object(agent, "completion_budget", return_value=64), \\
+             mock.patch.object(agent.urllib.request, "urlopen", return_value=FakeResponse()):
+            with self.assertRaisesRegex(RuntimeError, "non-object JSON response"):
+                agent.call_model([{"role": "system", "content": "s"}], {})
+
     def test_rate_limit_reset_epoch_is_parsed_as_a_delay(self) -> None:
         headers = Message()
         headers["X-RateLimit-Reset"] = "1700000060"
