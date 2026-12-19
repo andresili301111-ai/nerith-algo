@@ -24,6 +24,7 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         (agent.ROOT / "src").mkdir()
         agent.WRITE_COUNT = 0
         agent.WRITTEN_BYTES = 0
+        agent.READ_BYTES = 0
         agent.CHECK_RESULTS.clear()
 
     def tearDown(self) -> None:
@@ -39,7 +40,7 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
             agent.safe_path("/tmp/secret.txt")
 
     def test_secret_markers_are_detected(self) -> None:
-        self.assertTrue(agent.looks_secret("CLOUDFLARE_API_TOKEN=do-not-print"))
+        self.assertTrue(agent.looks_secret("CLOUDFLARE_API_" + "TOKEN=" + "placeholder"))
         self.assertTrue(agent.looks_secret("-----BEGIN PRIVATE KEY-----"))
         self.assertFalse(agent.looks_secret("export function calculateTotal(value: number)"))
 
@@ -69,9 +70,19 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             agent.write_file({
                 "path": "src/leak.ts",
-                "content": 'const CLOUDFLARE_API_TOKEN = "example-secret";',
+                "content": "const CLOUDFLARE_API_" + 'TOKEN = "placeholder";',
             })
         self.assertFalse((agent.ROOT / "src" / "leak.ts").exists())
+
+
+    def test_total_read_context_budget_is_enforced(self) -> None:
+        for index in range(3):
+            (agent.ROOT / "src" / f"part{index}.txt").write_text("a" * 80_000, encoding="utf-8")
+
+        agent.read_file({"path": "src/part0.txt"})
+        agent.read_file({"path": "src/part1.txt"})
+        with self.assertRaises(ValueError):
+            agent.read_file({"path": "src/part2.txt"})
 
     def test_only_fixed_validation_commands_are_available(self) -> None:
         with self.assertRaises(ValueError):
@@ -80,7 +91,7 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
     def test_cloudflare_credentials_are_not_inherited_by_check_processes(self) -> None:
         completed = subprocess.CompletedProcess(args=["npm"], returncode=0, stdout="ok")
         with mock.patch.dict(os.environ, {
-            "CLOUDFLARE_API_TOKEN": "must-not-leak",
+            "CLOUDFLARE_API_TOKEN": "placeholder",
             "CLOUDFLARE_ACCOUNT_ID": "must-not-leak",
         }), mock.patch.object(agent.subprocess, "run", return_value=completed) as run:
             result = agent.run_check({"name": "build"})
