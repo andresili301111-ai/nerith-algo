@@ -20,4 +20,4 @@ condition = "AND"
 commits = ["a0bfcdf155bd654c0d3f36bf49adeb423bc0b5af"]
 paths = ['''^tests/test_cloud_autopilot_provider\.py$''']
 regexTarget = "match"
-regexes = ['''sk_live_12345678901234567890''']
+regexes = ['''sk_live_[0-9]{20}''']
