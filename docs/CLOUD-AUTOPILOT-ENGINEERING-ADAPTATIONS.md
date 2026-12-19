@@ -85,8 +85,9 @@ the durable goal-state separation in Dodo's `goal-state-store.ts`, NERITH now
 stores a bounded plan in the checkpoint/report. Each task has a stable ID,
 acceptance-oriented description, status and dependency list. The validator
 rejects duplicate IDs, unknown dependencies, cycles, multiple active tasks,
-premature task starts, skipped pending-to-done transitions, rewrites/removals
-of committed tasks and invalid status regressions. After source changes,
+premature task starts, new tasks marked complete at creation, skipped
+pending-to-done transitions, rewrites/removals of committed tasks and invalid
+status regressions. After source changes,
 `finish` is blocked until every planned task is marked done.
 This is a model-independent consistency gate; it complements rather than
 replaces code tests and the existing doctor/diff gate.
