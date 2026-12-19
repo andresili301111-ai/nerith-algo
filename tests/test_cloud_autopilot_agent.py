@@ -69,6 +69,43 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         with self.assertRaises(agent.QuotaBudgetReached):
             agent.completion_budget(1000)
 
+    def test_call_model_uses_adaptive_completion_limit_and_provider_usage(self) -> None:
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self, _limit):
+                return __import__("json").dumps({
+                    "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+                    "usage": {"prompt_tokens": 1000, "completion_tokens": 20},
+                }).encode("utf-8")
+
+        captured = {}
+
+        def fake_urlopen(request, timeout):
+            captured["payload"] = __import__("json").loads(request.data.decode("utf-8"))
+            captured["timeout"] = timeout
+            return FakeResponse()
+
+        with mock.patch.object(agent, "ACCOUNT", "test-account"), \
+             mock.patch.object(agent, "TOKEN", "test-token"), \
+             mock.patch.object(agent.urllib.request, "urlopen", side_effect=fake_urlopen):
+            message = agent.call_model([
+                {"role": "system", "content": "system"},
+                {"role": "user", "content": "task"},
+            ], {})
+
+        self.assertEqual(message["content"], "ok")
+        self.assertEqual(captured["payload"]["max_completion_tokens"], agent.MAX_COMPLETION_TOKENS)
+        self.assertNotIn("max_tokens", captured["payload"])
+        self.assertEqual(agent.TOKEN_USAGE["prompt_tokens"], 1000)
+        self.assertEqual(agent.TOKEN_USAGE["completion_tokens"], 20)
+        self.assertAlmostEqual(agent.TOKEN_USAGE["estimated_neurons"], 6.228)
+        self.assertEqual(agent.TOKEN_USAGE["usage_source"], "provider_token_usage")
+
     def test_usage_ledger_round_trip_and_utc_day_reset(self) -> None:
         agent.TOKEN_USAGE["prompt_tokens"] = 1234
         agent.TOKEN_USAGE["completion_tokens"] = 321
