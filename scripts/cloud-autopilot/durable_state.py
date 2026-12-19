@@ -150,6 +150,24 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
                 for call in calls
             ):
                 raise ValueError("Autopilot checkpoint contains malformed assistant tool calls")
+    list_fields = ("changed", "checks", "current_change_checks", "tool_history", "provider_diagnostics")
+    for field in list_fields:
+        value = report.get(field)
+        if value is not None and not isinstance(value, list):
+            raise ValueError(f"Autopilot checkpoint report field {field} must be a list")
+    for field in ("checks", "current_change_checks", "tool_history", "provider_diagnostics"):
+        value = report.get(field) or []
+        if any(not isinstance(item, dict) for item in value):
+            raise ValueError(f"Autopilot checkpoint report field {field} contains a non-object")
+    changed = report.get("changed") or []
+    if any(not isinstance(path, str) for path in changed):
+        raise ValueError("Autopilot checkpoint changed paths must be strings")
+    error_count = report.get("consecutive_tool_errors", 0)
+    if isinstance(error_count, bool) or not isinstance(error_count, int) or error_count < 0:
+        raise ValueError("Autopilot checkpoint tool error counter is invalid")
+    not_before = report.get("provider_not_before_epoch", 0)
+    if isinstance(not_before, bool) or not isinstance(not_before, (int, float)) or not math.isfinite(not_before) or not_before < 0:
+        raise ValueError("Autopilot checkpoint provider retry timestamp is invalid")
     if len(json.dumps(report, ensure_ascii=False)) > 1_000_000:
         raise ValueError("Autopilot checkpoint report exceeds the safe size limit")
     phase_state = report.get("phase_state")
