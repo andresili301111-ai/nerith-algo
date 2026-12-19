@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import io
 import importlib.util
 import os
@@ -506,7 +507,7 @@ class DurableAutopilotStateTests(unittest.TestCase):
             durable_state.validate_checkpoint({"version": 1, "messages": [{"role": "system"},
                                                 {"role": "function"}], "report": {}}, 1)
         with self.assertRaisesRegex(ValueError, "lifecycle phase"):
-            durable_state.validate_checkpoint({"version": 1, "messages": [{"role": "system"}],
+            durable_state.validate_checkpoint({"version": 1, "messages": [{"role": "system"}, {"role": "user"}],
                                                 "report": {"phase_state": {"phase": "unknown"}}}, 1)
     def test_checkpoint_validation_rejects_malformed_report_fields(self) -> None:
         base = {"version": 1, "messages": [{"role": "system"}, {"role": "user"}], "report": {"changed": "src/a.ts"}}
