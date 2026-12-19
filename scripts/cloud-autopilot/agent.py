@@ -37,7 +37,18 @@ PROVIDER_RETRY_BASE_SECONDS = 5.0
 PROVIDER_RETRY_MAX_SECONDS = 300.0
 MODEL_INPUT_NEURONS_PER_MILLION = 5500
 MODEL_OUTPUT_NEURONS_PER_MILLION = 36400
-DAILY_NEURON_BUDGET = max(0, int(os.environ.get("NERITH_DAILY_NEURON_BUDGET", "0")))
+
+
+def _read_daily_neuron_budget() -> int:
+    """Read an optional local override without allowing malformed env to crash import."""
+    try:
+        value = int(os.environ.get("NERITH_DAILY_NEURON_BUDGET", "0") or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return min(1_000_000_000_000, max(0, value))
+
+
+DAILY_NEURON_BUDGET = _read_daily_neuron_budget()
 USAGE_LEDGER = pathlib.Path(os.environ.get("NERITH_USAGE_LEDGER_PATH", "/tmp/nerith-autopilot-usage.json"))
 ACCOUNT = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
 TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
@@ -447,14 +458,14 @@ def run_check(args: dict, report: dict | None = None) -> dict:
                            "WINDIR", "COMSPEC", "PATHEXT", "PLAYWRIGHT_BROWSERS_PATH"}}
     safe_env.update({"CI": "true", "NO_COLOR": "1"})
     try:
-        deadline = int(os.environ.get("NERITH_DEADLINE_EPOCH", "0") or 0)
-    except (TypeError, ValueError, OverflowError):
-        deadline = 0
-    try:
-        configured_reserve = int(os.environ.get("NERITH_TIME_RESERVE_SECONDS", "900") or 900)
-    except (TypeError, ValueError, OverflowError):
-        configured_reserve = 900
-    reserve = min(3600, max(60, configured_reserve))
+        deadline = _execution_deadline()
+    except ValueError as error:
+        outcome = {"check": name, "success": False, "exit_code": None,
+                   "output": str(error)}
+        CHECK_RESULTS.append(outcome)
+        CURRENT_CHANGE_CHECKS.append(outcome)
+        return outcome
+    reserve = _time_reserve_seconds()
     timeout_seconds = 900
     if deadline:
         remaining = deadline - time.time() - reserve
@@ -693,24 +704,42 @@ class TimeBudgetReached(RuntimeError):
     """The workflow's reserved execution window is nearly exhausted."""
 
 
-def enforce_time_budget() -> None:
+def _execution_deadline() -> int:
+    raw = os.environ.get("NERITH_DEADLINE_EPOCH", "0")
     try:
-        deadline = int(os.environ.get("NERITH_DEADLINE_EPOCH", "0") or 0)
-    except (TypeError, ValueError, OverflowError):
-        deadline = 0
+        deadline = int(raw or 0)
+    except (TypeError, ValueError, OverflowError) as error:
+        raise ValueError("NERITH_DEADLINE_EPOCH must be a valid Unix timestamp") from error
+    if deadline < 0:
+        raise ValueError("NERITH_DEADLINE_EPOCH cannot be negative")
+    return deadline
+
+
+def _time_reserve_seconds() -> int:
     try:
         reserve = int(os.environ.get("NERITH_TIME_RESERVE_SECONDS", "900") or 900)
     except (TypeError, ValueError, OverflowError):
         reserve = 900
-    reserve = min(3600, max(60, reserve))
+    return min(3600, max(60, reserve))
+
+
+def enforce_time_budget() -> None:
+    try:
+        deadline = _execution_deadline()
+    except ValueError as error:
+        raise TimeBudgetReached(str(error)) from error
+    reserve = _time_reserve_seconds()
     if deadline and time.time() >= deadline - reserve:
         raise TimeBudgetReached("Autopilot reached its safe execution deadline; checkpoint saved for a later run.")
 
 
 def estimate_neurons(prompt_tokens: int, completion_tokens: int) -> float:
     """Estimate model Neurons from Cloudflare published per-token rates."""
-    return (max(0, prompt_tokens) * MODEL_INPUT_NEURONS_PER_MILLION
-            + max(0, completion_tokens) * MODEL_OUTPUT_NEURONS_PER_MILLION) / 1_000_000
+    for value in (prompt_tokens, completion_tokens):
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 100_000_000:
+            raise ValueError("Token counts must be non-negative integers within safe bounds")
+    return (prompt_tokens * MODEL_INPUT_NEURONS_PER_MILLION
+            + completion_tokens * MODEL_OUTPUT_NEURONS_PER_MILLION) / 1_000_000
 
 
 def load_usage_ledger() -> None:
@@ -728,11 +757,13 @@ def load_usage_ledger() -> None:
                 restored = {}
                 for key in ("prompt_tokens", "completion_tokens", "estimated_prompt_tokens", "requests"):
                     value = saved.get(key, 0)
-                    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                    maximum = 1_000_000_000 if key == "requests" else 1_000_000_000_000
+                    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= maximum:
                         raise ValueError("Invalid usage ledger counter")
                     restored[key] = value
                 neurons = saved.get("estimated_neurons", 0.0)
-                if isinstance(neurons, bool) or not isinstance(neurons, (int, float)) or not math.isfinite(neurons) or neurons < 0:
+                if (isinstance(neurons, bool) or not isinstance(neurons, (int, float))
+                        or not math.isfinite(neurons) or not 0 <= neurons <= 1_000_000_000_000):
                     raise ValueError("Invalid usage ledger Neuron estimate")
                 source = saved.get("usage_source", "pending")
                 if not isinstance(source, str) or len(source) > 64:
@@ -1054,9 +1085,9 @@ def call_model(messages: list, report: dict) -> dict:
             raw_completion_tokens = usage.get("completion_tokens")
             valid_usage = (
                 isinstance(raw_prompt_tokens, int) and not isinstance(raw_prompt_tokens, bool)
-                and raw_prompt_tokens > 0
+                and 0 < raw_prompt_tokens <= 100_000_000
                 and isinstance(raw_completion_tokens, int) and not isinstance(raw_completion_tokens, bool)
-                and raw_completion_tokens >= 0
+                and 0 <= raw_completion_tokens <= 100_000_000
             )
             prompt_tokens = raw_prompt_tokens if valid_usage else 0
             completion_tokens = raw_completion_tokens if valid_usage else 0
