@@ -365,12 +365,12 @@ def classify_provider_error(status: int | None, detail: str) -> str:
     """Classify provider failures without treating every HTTP 429 as daily quota."""
     import re
 
-    lowered = re.sub(r"\\s+", " ", str(detail or "").lower()).strip()
+    lowered = re.sub(r"\s+", " ", str(detail or "").lower()).strip()
     # Cloudflare error wording varies between model/account endpoints. Require
     # an explicit daily qualifier near a quota/limit/neuron term; a generic
     # "quota exceeded" or "rate limit" remains transient on HTTP 429.
     explicit_daily = bool(re.search(
-        r"\\bdaily\\b.{0,48}\\b(?:workers\\s+ai\\s+)?(?:quota|limit|neuron|neurons|allowance)\\b",
+        r"\bdaily\b.{0,48}\b(?:workers\s+ai\s+)?(?:quota|limit|neuron|neurons|allowance)\b",
         lowered,
     ))
     if explicit_daily or any(marker in lowered for marker in DAILY_QUOTA_MARKERS):
