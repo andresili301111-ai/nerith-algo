@@ -119,7 +119,6 @@ impl AgentRuntime {
     }
 }
 
-#[derive(Clone)]
 enum AgentEffect {
     Message(Message),
     Usage(ProviderUsage),
@@ -215,9 +214,10 @@ impl InferenceRequestPreparer<AgentSession> for AgentPrompt {
 }
 
 fn provider() -> Result<Arc<dyn Provider>> {
-    let client = ApiClient::new_with_tls(
+    let client = ApiClient::with_timeout_and_tls(
         OLLAMA_BASE_URL.to_string(),
         AuthMethod::NoAuth,
+        Duration::from_secs(600),
         None,
     )?
     .with_loopback_http_only()?;
