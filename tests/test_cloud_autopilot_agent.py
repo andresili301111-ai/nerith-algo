@@ -815,13 +815,14 @@ class DurableAutopilotStateTests(unittest.TestCase):
         try:
             agent.SEARCH_CALLS = 0
             agent.RESEARCH_CALLS = 0
-            payload = {"total_count": 1, "items": [{
+            payload = {"total_count": "not-a-count", "items": [{
                 "full_name": "owner/repo", "description": 123, "topics": "not-a-list",
                 "license": "MIT", "stargazers_count": -1,
             }]}
             with mock.patch.object(agent, "github_get", return_value=payload):
                 result = agent.search_open_source({"query": "cloud autopilot"})
             self.assertEqual(result["repositories"][0]["description"], "")
+            self.assertIsNone(result["total_count"])
             self.assertEqual(result["repositories"][0]["topics"], [])
             self.assertIsNone(result["repositories"][0]["stars"])
             self.assertIsNone(result["repositories"][0]["license_spdx"])
