@@ -120,8 +120,8 @@ function getCheckStatus(check, result) {
 function createOutputFields(result) {
   if (!jsonMode) return {};
   return {
-    stdout: (result.stdout ?? "").slice(-50000),
-    stderr: (result.stderr ?? "").slice(-50000),
+    stdout: (result.stdout ?? "").slice(-250000),
+    stderr: (result.stderr ?? "").slice(-250000),
   };
 }
 
