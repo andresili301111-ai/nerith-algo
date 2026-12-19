@@ -78,7 +78,7 @@ NERITH also has a bounded AI coding cycle that runs on GitHub's `ubuntu-latest` 
 
 - Cloudflare Workers AI uses `@cf/zai-org/glm-4.7-flash`; the workflow expects the repository secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`.
 - Runs once daily; manual dispatch from **Actions → NERITH Cloud Autopilot → Run workflow** accepts an optional engineering task. The repository owner can also open an issue titled exactly `[NERITH AUTOPILOT RUN]` and put the requested task in its body.
-- The agent inspects the codebase, searches and compares relevant public GitHub projects, checks declared licences and activity, and can inspect small source files only from verified permissively licensed repositories before adapting a pattern.
+- The agent inspects the codebase, searches and compares relevant public GitHub projects, checks declared licences and activity, and can inspect small source files only from repositories with a GitHub-reported allowlisted permissive license before adapting a pattern.
 - It can edit only `src/`, `tests/` and `docs/`. It cannot change workflows, dependencies, lockfiles, Rust/Tauri code, scripts, secrets, or run arbitrary shell commands.
 - Each run is bounded to 12 model turns, 30 tool calls, six open-source research calls, five file writes and 300 KiB of total writes.
 - Changed code must pass the agent's `npm run doctor` and diff checks, followed by an independent full doctor run in the workflow.
