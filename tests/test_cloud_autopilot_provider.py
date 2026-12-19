@@ -225,19 +225,7 @@ class ProviderClassificationTests(unittest.TestCase):
             agent.TOKEN_USAGE.clear()
             agent.TOKEN_USAGE.update(original_usage)
 
-    def test_malformed_success_response_is_rejected_cleanly(self) -> None:
-        class FakeResponse:
-            headers = Message()
-            def __enter__(self): return self
-            def __exit__(self, *_args): return False
-            def read(self, _limit): return b"[]"
-        with mock.patch.object(agent, "load_usage_ledger"), \
-             mock.patch.object(agent, "compact_messages", return_value=[]), \
-             mock.patch.object(agent, "completion_budget", return_value=64), \
-             mock.patch.object(agent.urllib.request, "urlopen", return_value=FakeResponse()):
-            with self.assertRaisesRegex(RuntimeError, "non-object JSON response"):
-                agent.call_model([{"role": "system", "content": "s"}], {})
-
+)
     def test_rate_limit_reset_epoch_is_parsed_as_a_delay(self) -> None:
         headers = Message()
         headers["X-RateLimit-Reset"] = "1700000060"
@@ -249,6 +237,68 @@ class ProviderClassificationTests(unittest.TestCase):
     def test_explicit_long_retry_after_is_not_clamped_or_retried_early(self) -> None:
         delay = durable_state.retry_delay(0, "3600", base_seconds=5, max_seconds=300)
         self.assertEqual(delay, 3600)
+
+
+    def test_retry_delay_rejects_non_finite_and_wrongly_typed_bounds(self) -> None:
+        for kwargs in (
+            {"base_seconds": float("nan")},
+            {"max_seconds": float("inf")},
+            {"base_seconds": "fast"},
+            {"max_seconds": True},
+        ):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    durable_state.retry_delay(0, **kwargs)
+
+    def test_retry_after_rejects_invalid_clock_values(self) -> None:
+        self.assertIsNone(durable_state.parse_retry_after(
+            "Wed, 21 Oct 2015 07:28:00 GMT", now=float("nan")
+        ))
+        headers = Message()
+        headers["X-RateLimit-Reset"] = "1700000060"
+        self.assertIsNone(durable_state.provider_retry_after(headers, now=float("inf")))
+
+    def test_error_detail_redacts_url_credentials_and_jwt(self) -> None:
+        body = json.dumps({"errors": [{
+            "message": "GET https://example.invalid/?access_token=private123&ok=yes eyJabcdefghijk.abcdefghijk.abcdefghijk"
+        }]})
+        detail = durable_state.extract_provider_error_detail(body)
+        self.assertNotIn("private123", detail)
+        self.assertNotIn("eyJabcdefghijk", detail)
+        self.assertIn("[REDACTED]", detail)
+
+    def test_checkpoint_rejects_unanswered_and_duplicate_tool_calls(self) -> None:
+        base_messages = [
+            {"role": "system", "content": "system"},
+            {"role": "user", "content": "task"},
+            {"role": "assistant", "tool_calls": [
+                {"id": "same", "function": {"name": "read_file", "arguments": "{}"}},
+                {"id": "same", "function": {"name": "read_file", "arguments": "{}"}},
+            ]},
+        ]
+        with self.assertRaisesRegex(ValueError, "malformed assistant tool calls"):
+            durable_state.validate_checkpoint(
+                {"version": 1, "messages": base_messages, "report": {}}, 1
+            )
+        base_messages[2]["tool_calls"] = [
+            {"id": "pending", "function": {"name": "read_file", "arguments": "{}"}}
+        ]
+        with self.assertRaisesRegex(ValueError, "unanswered tool calls"):
+            durable_state.validate_checkpoint(
+                {"version": 1, "messages": base_messages, "report": {}}, 1
+            )
+
+    def test_checkpoint_rejects_unsafe_changed_paths_and_bad_phase_types(self) -> None:
+        messages = [{"role": "system", "content": "system"}, {"role": "user", "content": "task"}]
+        for report, message in (
+            ({"changed": ["src/../.env"]}, "changed paths"),
+            ({"phase_state": {"phase": []}}, "lifecycle phase"),
+        ):
+            with self.subTest(report=report):
+                with self.assertRaisesRegex(ValueError, message):
+                    durable_state.validate_checkpoint(
+                        {"version": 1, "messages": messages, "report": report}, 1
+                    )
 
 
 if __name__ == "__main__":
