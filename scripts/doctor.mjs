@@ -191,23 +191,34 @@ function printFallowAuditSummary(result) {
     " · new dead-code findings: " + (attribution.dead_code_introduced ?? 0));
 }
 
+function printFallowFullSummary(result) {
+  const report = parseFallowAudit(result);
+  const summary = report?.summary ?? {};
+  console.log("Fallow codebase: " + (summary.total_issues ?? 0) + " issues · " +
+    (summary.complexity_findings ?? 0) + " complexity findings · " +
+    (summary.duplication_clone_groups ?? 0) + " duplication groups");
+}
+
+function printFallowSecuritySummary(result) {
+  const report = parseFallowAudit(result);
+  console.log("Fallow security: " + (report?.security_findings?.length ?? 0) +
+    " candidates · " + (report?.unresolved_callee_sites ?? 0) + " unresolved call sites");
+}
+
+function printOxlintSummary(result) {
+  process.stdout.write(result.stdout ?? "");
+}
+
+const reportPrinters = {
+  "fallow-audit": printFallowAuditSummary,
+  "fallow-full": printFallowFullSummary,
+  "fallow-security": printFallowSecuritySummary,
+  oxlint: printOxlintSummary,
+};
+
 function printReportOutput(check, result) {
-  if (check.reportType === "fallow-audit") return printFallowAuditSummary(result);
-  if (check.reportType === "fallow-full") {
-    const report = parseFallowAudit(result);
-    const summary = report?.summary ?? {};
-    console.log("Fallow codebase: " + (summary.total_issues ?? 0) + " issues · " +
-      (summary.complexity_findings ?? 0) + " complexity findings · " +
-      (summary.duplication_clone_groups ?? 0) + " duplication groups");
-    return;
-  }
-  if (check.reportType === "fallow-security") {
-    const report = parseFallowAudit(result);
-    console.log("Fallow security: " + (report?.security_findings?.length ?? 0) +
-      " candidates · " + (report?.unresolved_callee_sites ?? 0) + " unresolved call sites");
-    return;
-  }
-  if (check.reportType === "oxlint") process.stdout.write(result.stdout ?? "");
+  const printer = reportPrinters[check.reportType];
+  if (printer) printer(result);
 }
 
 function runCheck(check) {
