@@ -204,6 +204,91 @@ def phase_for_tool(current_state: dict[str, Any] | None, tool: str,
     return None
 
 
+
+PLAN_STATUSES = {"pending", "in_progress", "done", "blocked"}
+
+
+def validate_plan_update(existing: Any, proposed: Any) -> list[dict[str, Any]]:
+    """Validate a durable, dependency-aware plan without allowing task erasure or rewriting."""
+    if not isinstance(proposed, list) or not 1 <= len(proposed) <= 20:
+        raise ValueError("Engineering plan must contain between 1 and 20 tasks")
+    normalized: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in proposed:
+        if not isinstance(item, dict):
+            raise ValueError("Every plan task must be an object")
+        task_id = item.get("id")
+        description = item.get("description")
+        status = item.get("status", "pending")
+        dependencies = item.get("depends_on", [])
+        if not isinstance(task_id, str) or not task_id or len(task_id) > 32 or not task_id.replace("-", "").replace("_", "").isalnum():
+            raise ValueError("Plan task IDs must be short alphanumeric identifiers")
+        if task_id in seen:
+            raise ValueError("Plan task IDs must be unique")
+        if not isinstance(description, str) or not description.strip() or len(description) > 240:
+            raise ValueError("Plan task descriptions must contain 1-240 characters")
+        if status not in PLAN_STATUSES:
+            raise ValueError("Invalid plan task status")
+        if not isinstance(dependencies, list) or len(dependencies) > 10 or any(not isinstance(dep, str) for dep in dependencies):
+            raise ValueError("Plan dependencies must be a list of at most 10 task IDs")
+        if len(set(dependencies)) != len(dependencies) or task_id in dependencies:
+            raise ValueError("Plan dependencies must be unique and cannot reference the task itself")
+        seen.add(task_id)
+        normalized.append({"id": task_id, "description": description.strip(),
+                           "status": status, "depends_on": list(dependencies)})
+    by_id = {item["id"]: item for item in normalized}
+    for item in normalized:
+        if any(dep not in by_id for dep in item["depends_on"]):
+            raise ValueError(f"Task {item['id']} references an unknown dependency")
+    visiting: set[str] = set()
+    visited: set[str] = set()
+
+    def visit(task_id: str) -> None:
+        if task_id in visiting:
+            raise ValueError("Engineering plan dependencies contain a cycle")
+        if task_id in visited:
+            return
+        visiting.add(task_id)
+        for dependency in by_id[task_id]["depends_on"]:
+            visit(dependency)
+        visiting.remove(task_id)
+        visited.add(task_id)
+
+    for task_id in by_id:
+        visit(task_id)
+    old_items = existing if isinstance(existing, list) else []
+    old_by_id = {item.get("id"): item for item in old_items if isinstance(item, dict)}
+    if old_by_id and set(old_by_id) != set(by_id):
+        raise ValueError("Committed plan tasks cannot be added, removed, or renumbered")
+    for task_id, old in old_by_id.items():
+        new = by_id[task_id]
+        if old.get("description") != new["description"] or old.get("depends_on", []) != new["depends_on"]:
+            raise ValueError(f"Committed plan task {task_id} cannot be rewritten")
+        old_status = old.get("status", "pending")
+        new_status = new["status"]
+        allowed = {
+            "pending": {"pending", "in_progress", "blocked", "done"},
+            "in_progress": {"in_progress", "blocked", "done"},
+            "blocked": {"blocked", "in_progress"},
+            "done": {"done"},
+        }
+        if new_status not in allowed.get(old_status, set()):
+            raise ValueError(f"Invalid plan status transition for task {task_id}: {old_status} -> {new_status}")
+    for item in normalized:
+        if item["status"] in {"in_progress", "done"}:
+            incomplete = [dep for dep in item["depends_on"] if by_id[dep]["status"] != "done"]
+            if incomplete:
+                raise ValueError(f"Task {item['id']} cannot start before dependencies are done: {', '.join(incomplete)}")
+    return normalized
+
+
+def incomplete_plan_tasks(plan: Any) -> list[str]:
+    """Return unfinished task IDs for the independent finish gate."""
+    if not isinstance(plan, list) or not plan:
+        return ["plan"]
+    return [item.get("id", "unknown") for item in plan
+            if not isinstance(item, dict) or item.get("status") != "done"]
+
 def missing_required_checks(checks: list[dict[str, Any]], has_changes: bool) -> list[str]:
     """Keep operator-required checks immutable and independent from model claims."""
     if not has_changes:
