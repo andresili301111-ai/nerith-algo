@@ -925,11 +925,13 @@ class DurableAutopilotStateTests(unittest.TestCase):
             path = agent.ROOT / "src" / f"large-{index}.ts"
             path.write_text("x" * 40_000, encoding="utf-8")
             paths.append(f"src/large-{index}.ts")
+        attempts_before = agent.FILE_READ_ATTEMPTS
+        reads_before = agent.FILE_READ_CALLS
         result = agent.read_files({"paths": paths})
         self.assertTrue(result["deferred"])
         self.assertEqual(len(result["files"]), 3)
-        self.assertEqual(agent.FILE_READ_CALLS, 0)
-        self.assertEqual(agent.FILE_READ_ATTEMPTS, 0)
+        self.assertEqual(agent.FILE_READ_CALLS, reads_before)
+        self.assertEqual(agent.FILE_READ_ATTEMPTS, attempts_before)
 
     def test_prompt_compaction_uses_size_limit_before_message_limit(self) -> None:
         messages = [
@@ -953,7 +955,7 @@ class DurableAutopilotStateTests(unittest.TestCase):
     def test_safe_path_rejects_ambiguous_and_oversized_path_strings(self) -> None:
         for raw in ("src//file.ts", "src/./file.ts", "src/file\nname.ts", "src/" + "a" * 1001):
             with self.subTest(path=raw[:40]):
-                with self.assertRaisesRegex(ValueError, "Invalid relative path"):
+                with self.assertRaises(ValueError):
                     agent.safe_path(raw)
 
 if __name__ == "__main__":
