@@ -61,18 +61,22 @@ class ProviderClassificationTests(unittest.TestCase):
             )
 
         report: dict = {}
-        with tempfile.TemporaryDirectory() as temp:
-            agent.USAGE_LEDGER = Path(temp) / "usage.json"
-            with mock.patch.object(agent, "ACCOUNT", "test-account"), \
-                 mock.patch.object(agent, "TOKEN", "test-token"), \
-                 mock.patch.object(agent, "load_usage_ledger"), \
-                 mock.patch.object(agent, "compact_messages", return_value=[]), \
-                 mock.patch.object(agent, "completion_budget", return_value=64), \
-                 mock.patch.object(agent, "save_checkpoint"), \
-                 mock.patch.object(agent.time, "sleep"), \
-                 mock.patch.object(agent.urllib.request, "urlopen", side_effect=make_error) as request:
-                with self.assertRaises(agent.ProviderBackoffDeferred) as raised:
-                    agent.call_model([{"role": "system", "content": "s"}], report)
+        original_usage_ledger = agent.USAGE_LEDGER
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                agent.USAGE_LEDGER = Path(temp) / "usage.json"
+                with mock.patch.object(agent, "ACCOUNT", "test-account"), \
+                     mock.patch.object(agent, "TOKEN", "test-token"), \
+                     mock.patch.object(agent, "load_usage_ledger"), \
+                     mock.patch.object(agent, "compact_messages", return_value=[]), \
+                     mock.patch.object(agent, "completion_budget", return_value=64), \
+                     mock.patch.object(agent, "save_checkpoint"), \
+                     mock.patch.object(agent.time, "sleep"), \
+                     mock.patch.object(agent.urllib.request, "urlopen", side_effect=make_error) as request:
+                    with self.assertRaises(agent.ProviderBackoffDeferred) as raised:
+                        agent.call_model([{"role": "system", "content": "s"}], report)
+        finally:
+            agent.USAGE_LEDGER = original_usage_ledger
 
         self.assertEqual(request.call_count, agent.MAX_PROVIDER_ATTEMPTS)
         self.assertEqual(raised.exception.diagnostic["category"], "transient")
