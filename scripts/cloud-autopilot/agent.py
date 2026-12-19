@@ -114,7 +114,7 @@ TOKEN AND QUOTA DISCIPLINE
 - Prefer a focused first pass: inspect the file map once, read the few relevant project files, compare only the strongest candidates, then implement. Do not spend repeated turns re-listing or re-searching the same material.
 - Keep tool outputs and edits focused. Avoid long speculative explanations, duplicate inspections, and unnecessary follow-up calls.
 - Never try a different paid model, provider, account or billing path when a quota is reached; pause and preserve a resumable checkpoint.
-- Treat each completed tool transition as durable. On resume, inspect persisted tool history and failure state before acting; do not repeat an identical failed action. Respect the provider Retry-After window instead of probing the model repeatedly.
+- Treat each completed tool transition as durable. On resume, inspect persisted tool history and failure state before acting; do not repeat an identical failed action. Respect the provider Retry-After window; checkpoint and defer long waits instead of retrying early or probing the model repeatedly.
 
 QUALITY AND PRODUCT STANDARDS
 - Build production-quality foundations: clear module boundaries, predictable state management, robust input validation, useful error and empty states, responsive layouts, keyboard accessibility, sensible loading states, and no console noise.
