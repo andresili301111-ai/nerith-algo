@@ -840,5 +840,14 @@ class DurableAutopilotStateTests(unittest.TestCase):
             agent.INSPECTED_REPOS.clear()
             agent.INSPECTED_REPOS.update(previous[2])
 
+    def test_provider_retry_defers_before_finalization_reserve(self) -> None:
+        with mock.patch.object(agent, "_execution_deadline", return_value=2000), \
+             mock.patch.object(agent, "_time_reserve_seconds", return_value=900), \
+             mock.patch.object(agent.time, "time", return_value=1000):
+            self.assertTrue(agent.should_defer_provider_retry(101))
+            self.assertFalse(agent.should_defer_provider_retry(50))
+        with mock.patch.object(agent, "_execution_deadline", side_effect=ValueError("bad deadline")):
+            self.assertTrue(agent.should_defer_provider_retry(1))
+
 if __name__ == "__main__":
     unittest.main()
