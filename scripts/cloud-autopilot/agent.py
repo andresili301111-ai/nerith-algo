@@ -428,7 +428,11 @@ def run_check(args: dict, report: dict | None = None) -> dict:
     if deadline:
         remaining = deadline - time.time() - reserve
         if remaining <= 1:
-            raise TimeBudgetReached("Not enough workflow time remains to start another validation check.")
+            outcome = {"check": name, "success": False, "exit_code": None,
+                       "output": "Skipped: workflow deadline reserve leaves no safe time for this check."}
+            CHECK_RESULTS.append(outcome)
+            CURRENT_CHANGE_CHECKS.append(outcome)
+            return outcome
         timeout_seconds = max(1, min(timeout_seconds, int(remaining)))
     try:
         result = subprocess.run(commands[name], cwd=ROOT, env=safe_env, text=True,
@@ -1256,7 +1260,7 @@ def main() -> int:
     if report["status"] != "finished":
         return 1
     if report["changed"]:
-        required = {item["check"] for item in CURRENT_CHANGE_CHECKS
+        required = {item.get("check") for item in CURRENT_CHANGE_CHECKS
                     if isinstance(item, dict) and item.get("success") is True}
         if not {"doctor", "diff"}.issubset(required):
             print("Changed files were not verified by both doctor and diff; refusing to publish a PR.")
