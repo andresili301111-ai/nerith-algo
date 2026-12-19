@@ -451,6 +451,13 @@ class DurableAutopilotStateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             durable_state.validate_checkpoint({"version": 1, "messages": [{"role": "user"}], "report": {}}, 1)
 
+    def test_checkpoint_validation_rejects_unknown_message_roles_and_phases(self) -> None:
+        with self.assertRaisesRegex(ValueError, "message role"):
+            durable_state.validate_checkpoint({"version": 1, "messages": [{"role": "system"},
+                                                {"role": "function"}], "report": {}}, 1)
+        with self.assertRaisesRegex(ValueError, "lifecycle phase"):
+            durable_state.validate_checkpoint({"version": 1, "messages": [{"role": "system"}],
+                                                "report": {"phase_state": {"phase": "unknown"}}}, 1)
     def test_checkpoint_validation_rejects_unsupported_versions(self) -> None:
         with self.assertRaises(ValueError):
             durable_state.validate_checkpoint({"version": 2, "messages": [{"role": "system"}], "report": {}}, 1)
