@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090a0d">
+  <meta name="description" content="Download NERITH ALGO for macOS and Windows. A desktop workspace for algorithmic trading.">
+  <title>NERITH — Desktop</title>
+  <style>
+    :root{color-scheme:dark;--bg:#090a0d;--panel:#111318;--line:#252832;--muted:#9297a3;--red:#f04452;--white:#f5f6f8}
+    *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% -20%,#2a1017 0,transparent 48%),var(--bg);color:var(--white);font:16px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+    a{color:inherit;text-decoration:none}.wrap{width:min(1080px,calc(100% - 40px));margin:auto}
+    header{height:82px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #ffffff0d}
+    .brand{font-size:20px;font-weight:850;letter-spacing:.18em}.brand span{color:var(--red)}.nav{color:var(--muted);font-size:13px;letter-spacing:.08em}
+    main{padding:105px 0 90px}.eyebrow{display:flex;align-items:center;gap:10px;color:#ff7781;font-size:11px;font-weight:750;letter-spacing:.22em;text-transform:uppercase}
+    .dot{width:7px;height:7px;border-radius:50%;background:var(--red);box-shadow:0 0 16px var(--red)}
+    h1{max-width:760px;margin:22px 0 18px;font-size:clamp(48px,8vw,88px);line-height:.98;letter-spacing:-.065em;font-weight:780}
+    h1 em{font-style:normal;color:var(--red)}.lead{max-width:570px;color:#a6aab4;font-size:17px}
+    .downloads{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:54px;max-width:790px}
+    .card{min-height:190px;padding:25px;border:1px solid var(--line);border-radius:16px;background:linear-gradient(145deg,#17191f,#0e1014);display:flex;flex-direction:column;justify-content:space-between;transition:border-color .2s,transform .2s}
+    .card:hover{border-color:#80303a;transform:translateY(-3px)}.platform{font-size:12px;color:var(--muted);letter-spacing:.16em;text-transform:uppercase}
+    .system{font-size:27px;font-weight:700;letter-spacing:-.04em;margin-top:5px}.detail{font-size:13px;color:var(--muted)}
+    .download{display:flex;align-items:center;justify-content:space-between;margin-top:28px;padding-top:17px;border-top:1px solid var(--line);font-size:14px;font-weight:700}
+    .arrow{color:var(--red);font-size:20px}.download[aria-disabled=true]{opacity:.45;cursor:not-allowed}
+    .meta{display:flex;gap:22px;flex-wrap:wrap;margin-top:25px;color:#747985;font-size:12px}.meta span:before{content:"";display:inline-block;width:4px;height:4px;background:var(--red);border-radius:50%;margin:0 9px 2px 0}
+    footer{border-top:1px solid #ffffff0d;padding:25px 0;color:#6f7480;font-size:12px;display:flex;justify-content:space-between;gap:20px}
+    @media(max-width:640px){main{padding:75px 0 65px}.downloads{grid-template-columns:1fr;margin-top:38px}.card{min-height:165px}footer{flex-direction:column}}
+  </style>
+</head>
+<body>
+  <header class="wrap"><a class="brand" href="#">NERITH<span>.</span></a><div class="nav">DESKTOP SOFTWARE</div></header>
+  <main class="wrap">
+    <div class="eyebrow"><span class="dot"></span> NERITH ALGO / DESKTOP</div>
+    <h1>Build. Test.<br><em>Execute.</em></h1>
+    <p class="lead">Your workspace for algorithmic trading. Download NERITH ALGO for your desktop and keep your tools in one place.</p>
+    <section class="downloads" aria-label="Downloads">
+      <a class="card" id="mac-download" href="#" aria-disabled="true">
+        <div><div class="platform">For Apple computers</div><div class="system">macOS</div><div class="detail">Universal · Apple Silicon & Intel · .dmg</div></div>
+        <div class="download"><span class="download-label">Checking latest release…</span><span class="arrow">↗</span></div>
+      </a>
+      <a class="card" id="win-download" href="#" aria-disabled="true">
+        <div><div class="platform">For PC</div><div class="system">Windows</div><div class="detail">64-bit · Windows installer · .exe</div></div>
+        <div class="download"><span class="download-label">Checking latest release…</span><span class="arrow">↗</span></div>
+      </a>
+    </section>
+    <div class="meta"><span id="version">Latest version: loading</span><span>Official NERITH release</span><span>Desktop application</span></div>
+  </main>
+  <footer class="wrap"><span>© <span id="year"></span> NERITH</span><span>Independent desktop software</span></footer>
+  <script>
+    document.getElementById("year").textContent = new Date().getFullYear();
+    const repo = "andresili301111-ai/nerith-algo";
+    const setUnavailable = () => {
+      for (const id of ["mac-download","win-download"]) {
+        const card = document.getElementById(id);
+        card.querySelector(".download-label").textContent = "Installer coming soon";
+      }
+      document.getElementById("version").textContent = "First public release is being prepared";
+    };
+    fetch("https://api.github.com/repos/" + repo + "/releases/latest", {
+      headers: { Accept: "application/vnd.github+json" }
+    }).then(response => {
+      if (!response.ok) throw new Error("No published release");
+      return response.json();
+    }).then(release => {
+      const assets = release.assets || [];
+      const files = [
+        ["mac-download", assets.find(asset => asset.name.toLowerCase().endsWith(".dmg"))],
+        ["win-download", assets.find(asset => asset.name.toLowerCase().endsWith(".exe"))]
+      ];
+      for (const [id, asset] of files) {
+        const card = document.getElementById(id);
+        if (!asset) {
+          card.querySelector(".download-label").textContent = "Not available yet";
+          continue;
+        }
+        card.href = asset.browser_download_url;
+        card.removeAttribute("aria-disabled");
+        card.querySelector(".download-label").textContent = "Download · " + (asset.size / 1048576).toFixed(1) + " MB";
+      }
+      document.getElementById("version").textContent = "Latest version: " + (release.tag_name || release.name || "Available");
+    }).catch(setUnavailable);
+  </script>
+</body>
+</html>
