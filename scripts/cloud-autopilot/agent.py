@@ -416,6 +416,7 @@ def main() -> int:
         report["changed"] = sorted(set(report["changed"]))
         report["checks"] = CHECK_RESULTS
         report["writes"] = {"files": WRITE_COUNT, "bytes": WRITTEN_BYTES}
+        report["read_bytes"] = READ_BYTES
         report["research_calls"] = RESEARCH_CALLS
         report["tool_calls"] = tool_call_count
         REPORT.parent.mkdir(parents=True, exist_ok=True)
