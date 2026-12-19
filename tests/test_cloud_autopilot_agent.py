@@ -800,7 +800,45 @@ class DurableAutopilotStateTests(unittest.TestCase):
         self.assertIn("git merge-base --is-ancestor", workflow)
         self.assertIn("GIT binary patch", workflow)
         self.assertIn("120000|160000", workflow)
+        self.assertIn("MAX_ITERATIONS=12", workflow)
+        self.assertIn('"iteration_safety_cap": int(os.environ["MAX_ITERATIONS"])', workflow)
         self.assertNotIn('cp "$RUNNER_TEMP/nerith-resume/changes.patch" "$RUNNER_TEMP/nerith-resume/full-branch.patch"', workflow)
+
+    def test_github_search_normalizes_malformed_metadata(self) -> None:
+        previous_search, previous_research = agent.SEARCH_CALLS, agent.RESEARCH_CALLS
+        try:
+            agent.SEARCH_CALLS = 0
+            agent.RESEARCH_CALLS = 0
+            payload = {"total_count": 1, "items": [{
+                "full_name": "owner/repo", "description": 123, "topics": "not-a-list",
+                "license": "MIT", "stargazers_count": -1,
+            }]}
+            with mock.patch.object(agent, "github_get", return_value=payload):
+                result = agent.search_open_source({"query": "cloud autopilot"})
+            self.assertEqual(result["repositories"][0]["description"], "")
+            self.assertEqual(result["repositories"][0]["topics"], [])
+            self.assertIsNone(result["repositories"][0]["stars"])
+            self.assertIsNone(result["repositories"][0]["license_spdx"])
+        finally:
+            agent.SEARCH_CALLS, agent.RESEARCH_CALLS = previous_search, previous_research
+
+    def test_repository_inspection_normalizes_malformed_metadata(self) -> None:
+        previous = (agent.RESEARCH_CALLS, agent.REPO_INSPECTIONS, dict(agent.INSPECTED_REPOS))
+        try:
+            agent.RESEARCH_CALLS = 0
+            agent.REPO_INSPECTIONS = 0
+            agent.INSPECTED_REPOS.clear()
+            meta = {"license": "invalid", "default_branch": [], "description": 7, "topics": "bad"}
+            with mock.patch.object(agent, "github_get", side_effect=[meta, {}, {}]):
+                result = agent.inspect_open_source({"full_name": "owner/repo"})
+            self.assertEqual(result["description"], "")
+            self.assertEqual(result["default_branch"], "main")
+            self.assertEqual(result["topics"], [])
+            self.assertIsNone(result["license_spdx"])
+        finally:
+            agent.RESEARCH_CALLS, agent.REPO_INSPECTIONS = previous[0], previous[1]
+            agent.INSPECTED_REPOS.clear()
+            agent.INSPECTED_REPOS.update(previous[2])
 
 if __name__ == "__main__":
     unittest.main()
