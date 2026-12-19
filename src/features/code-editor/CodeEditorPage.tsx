@@ -28,7 +28,7 @@ monaco.languages.setMonarchTokensProvider("json", {
       [/"([^"\\]|\\.)*"/, "string"],
       [/-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/, "number"],
       [/\b(?:true|false|null)\b/, "keyword"],
-      [/[{}\[\]]/, "@brackets"],
+      [/[{}[\]]/, "@brackets"],
       [/[,:]/, "delimiter"],
       [/\s+/, "white"],
     ],
