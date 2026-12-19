@@ -27,7 +27,7 @@ npm run doctor -- --json
 | [Oxlint](https://github.com/oxc-project/oxc) | MIT | JavaScript/TypeScript linting for correctness, React, imports and accessibility. |
 | [Arbitre](https://github.com/jdx/arbitre) | MIT | GitHub Actions workflow correctness and security-policy analysis. |
 | [cargo-audit / RustSec](https://github.com/RustSec/rustsec) | Apache-2.0 OR MIT | Rust dependency vulnerability checks against RustSec advisories. |
-| [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) | MIT OR Apache-2.0 | Rust dependency advisory, duplicate-crate and source-policy checks. |
+| [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) | MIT OR Apache-2.0 | Rust dependency advisory, duplicate-crate, source and license-policy checks. |
 | [Playwright](https://github.com/microsoft/playwright) | Apache-2.0 | Browser-level end-to-end regression tests. |
 | Node.js built-in test runner | Node.js | Tests the autonomous task validator and Doctor security rules without another test framework. |
 
