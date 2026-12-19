@@ -30,6 +30,9 @@ test("rejects protected paths regardless of case or parent-child overlap", () =>
   assert.equal(validateTask(validTask({ allowedPaths: [".github/workflows"] })).valid, false);
   assert.equal(validateTask(validTask({ allowedPaths: ["SRC/.GIT/config"] })).valid, false);
   assert.equal(validateTask(validTask({ allowedPaths: ["node_modules/pkg"] })).valid, false);
+  assert.equal(validateTask(validTask({ allowedPaths: ["src/.env"] })).valid, false);
+  assert.equal(validateTask(validTask({ allowedPaths: ["config/.env.production"] })).valid, false);
+  assert.equal(validateTask(validTask({ allowedPaths: ["src/secrets/keys"] })).valid, false);
 });
 
 test("rejects allowed paths that overlap forbidden paths across case variants", () => {
