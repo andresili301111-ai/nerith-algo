@@ -318,5 +318,8 @@ class ProviderClassificationTests(unittest.TestCase):
                     )
 
 
+    def test_negative_retry_after_is_treated_as_invalid(self) -> None:
+        self.assertIsNone(durable_state.parse_retry_after("-10", now=100))
+
 if __name__ == "__main__":
     unittest.main()
