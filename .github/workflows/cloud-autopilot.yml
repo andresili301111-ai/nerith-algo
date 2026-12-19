@@ -143,7 +143,6 @@ jobs:
           if [ -s "$RUNNER_TEMP/nerith-resume/branch.txt" ]; then
             RESUME_BRANCH="$(cat "$RUNNER_TEMP/nerith-resume/branch.txt")"
             [[ "$RESUME_BRANCH" =~ ^nerith-autopilot/[0-9]+-[0-9]+$ ]] || { echo "Invalid checkpoint branch"; exit 1; }
-            echo "branch=$RESUME_BRANCH" >> "$GITHUB_OUTPUT"
           fi
           if [ -s "$RUNNER_TEMP/nerith-resume/branch-head-sha.txt" ]; then
             RESUME_HEAD_SHA="$(cat "$RUNNER_TEMP/nerith-resume/branch-head-sha.txt")"
