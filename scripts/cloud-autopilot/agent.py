@@ -71,6 +71,8 @@ MAX_DISCOVERY_ENTRIES = 5_000
 MAX_FILE_BYTES = 80_000
 MAX_WRITE_BYTES = 120_000
 MAX_TOTAL_CONTEXT = 500_000
+MAX_READ_FILES_RESPONSE_BYTES = 100_000
+MAX_PROMPT_CHARS = 250_000
 MAX_WRITES = 8
 MAX_TOTAL_WRITTEN = 450_000
 MAX_RESEARCH_CALLS = 6
@@ -315,13 +317,36 @@ def read_files(args: dict) -> dict:
     if len(set(paths)) != len(paths):
         raise ValueError("Duplicate paths are not needed; each path may appear once")
     results = []
+    candidates = []
+    total_bytes = 0
     for raw in paths:
+        try:
+            path = safe_path(raw)
+            if not path.is_file():
+                raise ValueError("Path is not a regular file")
+            size = path.stat().st_size
+            candidates.append((raw, size))
+            total_bytes += size
+        except Exception as error:
+            results.append({"path": raw, "error": f"{type(error).__name__}: {str(error)[:300]}"})
+    if total_bytes > MAX_READ_FILES_RESPONSE_BYTES:
+        return {
+            "deferred": True,
+            "files": [{"path": raw, "size_bytes": size} for raw, size in candidates],
+            "errors": results,
+            "message": (
+                "Combined file contents exceed the safe single-response limit. "
+                "No file contents were read; call read_file for selected paths individually."
+            ),
+        }
+    for raw, _size in candidates:
         try:
             results.append(read_file({"path": raw}))
         except Exception as error:
             results.append({"path": raw, "error": f"{type(error).__name__}: {str(error)[:300]}"})
     return {"files": results, "new_files_read": FILE_READ_CALLS,
-            "remaining_file_reads": max(0, MAX_FILE_READ_CALLS - FILE_READ_CALLS)}
+            "remaining_file_reads": max(0, MAX_FILE_READ_CALLS - FILE_READ_CALLS),
+            "remaining_read_attempts": max(0, MAX_FILE_READ_ATTEMPTS - FILE_READ_ATTEMPTS)}
 
 
 def normalize_write_content(value) -> str:
@@ -891,7 +916,8 @@ def compact_messages(messages: list, report: dict) -> list:
             or messages[0].get("role") != "system"
             or messages[1].get("role") not in {"user", "assistant"}):
         raise ValueError("Conversation must contain valid system and task messages")
-    if len(messages) <= 12:
+    serialized_chars = len(json.dumps(messages, ensure_ascii=False, separators=(",", ":")))
+    if len(messages) <= 12 and serialized_chars <= MAX_PROMPT_CHARS:
         return messages
     if any(not isinstance(item, dict) for item in messages):
         raise ValueError("Conversation is malformed; refusing unsafe prompt compaction")
@@ -904,10 +930,19 @@ def compact_messages(messages: list, report: dict) -> list:
                 "phase_state": report.get("phase_state", {"phase": "planning", "sequence": 0}),
                 "engineering_plan": report.get("plan", []),
                 "unfinished_plan_tasks": incomplete_plan_tasks(report.get("plan")) if report.get("plan") else []}
-    return [messages[0], messages[1],
-            {"role": "user", "content": "Compact progress state; reread files when exact content is needed: "
-             + json.dumps(progress, ensure_ascii=False, separators=(",", ":"))},
-            *messages[start:]]
+    progress_message = {
+        "role": "user",
+        "content": "Compact progress state; reread files when exact content is needed: "
+                   + json.dumps(progress, ensure_ascii=False, separators=(",", ":")),
+    }
+    compacted = [messages[0], messages[1], progress_message, *messages[start:]]
+    if starts:
+        keep_cycles = min(MAX_PROMPT_TOOL_CYCLES, len(starts))
+        while len(json.dumps(compacted, ensure_ascii=False, separators=(",", ":"))) > MAX_PROMPT_CHARS and keep_cycles > 1:
+            keep_cycles -= 1
+            start = starts[-keep_cycles]
+            compacted = [messages[0], messages[1], progress_message, *messages[start:]]
+    return compacted
 
 
 def checkpoint_message_snapshot(messages: list) -> list:
