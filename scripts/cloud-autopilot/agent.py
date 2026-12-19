@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 import os
 import pathlib
 import re
@@ -235,6 +236,11 @@ def read_file(args: dict) -> dict:
             "Project file-read call budget exhausted. Do not retry read_file; "
             "use the source already returned and proceed with implementation or finish."
         )
+    try:
+        if path.stat().st_size > MAX_FILE_BYTES:
+            raise ValueError("File is too large or binary")
+    except FileNotFoundError as error:
+        raise ValueError("File disappeared before it could be read") from error
     data = path.read_bytes()
     if len(data) > MAX_FILE_BYTES or b"\0" in data:
         raise ValueError("File is too large or binary")
@@ -335,6 +341,8 @@ def write_file(args: dict) -> dict:
     if WRITE_COUNT >= MAX_WRITES or WRITTEN_BYTES + len(encoded) > MAX_TOTAL_WRITTEN:
         raise ValueError("Agent write budget exhausted")
     path = safe_path(raw, writing=True)
+    if path.exists() and path.stat().st_size > MAX_FILE_BYTES:
+        raise ValueError("Existing file exceeds the safe compare-before-write read limit")
     old = path.read_bytes() if path.exists() else None
     if old is None:
         if expected not in (None, ""):
@@ -347,11 +355,23 @@ def write_file(args: dict) -> dict:
             raise ValueError("Compare-before-write failed: file changed; read it again")
         if b"\0" in old or looks_secret(old.decode("utf-8", errors="replace")):
             raise ValueError("Potential secret or binary file; write refused")
-    temp = path.with_name(path.name + ".nerith-tmp")
-    if temp.exists() or temp.is_symlink():
-        raise ValueError("Temporary path already exists")
-    temp.write_text(content, encoding="utf-8", newline="")
-    os.replace(temp, path)
+    import tempfile
+    fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".nerith-tmp", dir=str(path.parent))
+    temp = pathlib.Path(temp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if old is not None:
+            os.chmod(temp, path.stat().st_mode)
+        os.replace(temp, path)
+    except BaseException:
+        try:
+            temp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     READ_FILE_CACHE.pop(path.relative_to(ROOT).as_posix(), None)
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     WRITE_COUNT += 1
@@ -402,10 +422,18 @@ def run_check(args: dict, report: dict | None = None) -> dict:
                 if key in {"PATH", "HOME", "TMPDIR", "TMP", "TEMP", "SYSTEMROOT",
                            "WINDIR", "COMSPEC", "PATHEXT", "PLAYWRIGHT_BROWSERS_PATH"}}
     safe_env.update({"CI": "true", "NO_COLOR": "1"})
+    deadline = int(os.environ.get("NERITH_DEADLINE_EPOCH", "0") or 0)
+    reserve = max(60, int(os.environ.get("NERITH_TIME_RESERVE_SECONDS", "900") or 900))
+    timeout_seconds = 900
+    if deadline:
+        remaining = deadline - time.time() - reserve
+        if remaining <= 1:
+            raise TimeBudgetReached("Not enough workflow time remains to start another validation check.")
+        timeout_seconds = max(1, min(timeout_seconds, int(remaining)))
     try:
         result = subprocess.run(commands[name], cwd=ROOT, env=safe_env, text=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                timeout=900, check=False)
+                                timeout=timeout_seconds, check=False)
         output = result.stdout[-14000:]
         outcome = {"check": name, "success": result.returncode == 0,
                    "exit_code": result.returncode, "output": output}
@@ -625,12 +653,24 @@ def load_usage_ledger() -> None:
     if USAGE_LEDGER.is_file():
         try:
             saved = json.loads(USAGE_LEDGER.read_text(encoding="utf-8"))
-            if saved.get("utc_date") == today:
-                for key in TOKEN_USAGE:
-                    if key in saved:
-                        TOKEN_USAGE[key] = saved[key]
+            if isinstance(saved, dict) and saved.get("utc_date") == today and saved.get("model") == MODEL:
+                restored = {}
+                for key in ("prompt_tokens", "completion_tokens", "estimated_prompt_tokens", "requests"):
+                    value = saved.get(key, 0)
+                    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                        raise ValueError("Invalid usage ledger counter")
+                    restored[key] = value
+                neurons = saved.get("estimated_neurons", 0.0)
+                if isinstance(neurons, bool) or not isinstance(neurons, (int, float)) or not math.isfinite(neurons) or neurons < 0:
+                    raise ValueError("Invalid usage ledger Neuron estimate")
+                source = saved.get("usage_source", "pending")
+                if not isinstance(source, str) or len(source) > 64:
+                    raise ValueError("Invalid usage ledger source")
+                restored["estimated_neurons"] = float(neurons)
+                restored["usage_source"] = source
+                TOKEN_USAGE.update(restored)
                 return
-        except (OSError, ValueError, TypeError):
+        except (OSError, ValueError, TypeError, AttributeError):
             pass
     TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0,
                    "estimated_prompt_tokens": 0, "estimated_neurons": 0.0,
@@ -689,8 +729,10 @@ def compact_messages(messages: list, report: dict) -> list:
     """Keep the system/task and latest complete tool cycles to reduce repeated prompt tokens."""
     if len(messages) <= 12:
         return messages
+    if len(messages) < 2 or any(not isinstance(item, dict) for item in messages[:2]):
+        raise ValueError("Conversation is malformed; refusing unsafe prompt compaction")
     starts = [i for i, item in enumerate(messages)
-              if item.get("role") == "assistant" and item.get("tool_calls")]
+              if isinstance(item, dict) and item.get("role") == "assistant" and item.get("tool_calls")]
     start = starts[max(0, len(starts) - MAX_PROMPT_TOOL_CYCLES)] if starts else max(2, len(messages) - 8)
     progress = {"completed_tools": TOOL_HISTORY[-12:],
                 "changed_files": report.get("changed", []),
@@ -775,6 +817,8 @@ def call_model(messages: list, report: dict) -> dict:
         try:
             with urllib.request.urlopen(request, timeout=180) as response:
                 payload = json.loads(response.read(2_000_000))
+            if not isinstance(payload, dict):
+                raise RuntimeError("Cloudflare AI returned a non-object JSON response")
             if payload.get("success") is False:
                 detail = extract_provider_error_detail(
                     json.dumps(payload.get("errors", []), ensure_ascii=False)
@@ -818,15 +862,30 @@ def call_model(messages: list, report: dict) -> dict:
                 raise RuntimeError("Cloudflare AI request failed: " + detail[:1200])
 
             result = payload.get("result", payload)
+            if not isinstance(result, dict):
+                raise RuntimeError("Cloudflare AI returned a malformed result object")
             if "choices" not in result and "choices" in payload:
                 result = payload
-            if not result.get("choices"):
-                raise RuntimeError("Cloudflare AI returned no chat completion choices")
+            choices = result.get("choices")
+            if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+                raise RuntimeError("Cloudflare AI returned malformed or empty chat completion choices")
+            message = choices[0].get("message")
+            if not isinstance(message, dict) or message.get("role") not in (None, "assistant"):
+                raise RuntimeError("Cloudflare AI returned a malformed assistant message")
             usage = result.get("usage") or payload.get("usage") or {}
-            prompt_tokens = int(usage.get("prompt_tokens") or 0)
-            completion_tokens = int(usage.get("completion_tokens") or 0)
-            message = result["choices"][0]["message"]
-            if prompt_tokens > 0 and completion_tokens >= 0:
+            if not isinstance(usage, dict):
+                usage = {}
+            raw_prompt_tokens = usage.get("prompt_tokens")
+            raw_completion_tokens = usage.get("completion_tokens")
+            valid_usage = (
+                isinstance(raw_prompt_tokens, int) and not isinstance(raw_prompt_tokens, bool)
+                and raw_prompt_tokens > 0
+                and isinstance(raw_completion_tokens, int) and not isinstance(raw_completion_tokens, bool)
+                and raw_completion_tokens >= 0
+            )
+            prompt_tokens = raw_prompt_tokens if valid_usage else 0
+            completion_tokens = raw_completion_tokens if valid_usage else 0
+            if valid_usage:
                 TOKEN_USAGE["prompt_tokens"] += prompt_tokens
                 TOKEN_USAGE["completion_tokens"] += completion_tokens
                 billed_prompt, billed_completion = prompt_tokens, completion_tokens
@@ -993,7 +1052,11 @@ def main() -> int:
             enforce_time_budget()
             message = call_model(messages, report)
             messages.append(message)
+            if not isinstance(message, dict):
+                raise RuntimeError("Cloudflare AI returned a malformed message")
             calls = message.get("tool_calls") or []
+            if not isinstance(calls, list):
+                raise RuntimeError("Cloudflare AI returned malformed tool_calls")
             if not calls:
                 report["status"] = "no_tool_call"
                 report["summary"] = (message.get("content") or "Model ended without invoking finish.")[:4000]
@@ -1011,7 +1074,11 @@ def main() -> int:
                 error_type = None
                 error_message = None
                 try:
-                    args = json.loads(call.get("function", {}).get("arguments") or "{}")
+                    if not isinstance(call, dict) or not isinstance(call.get("function"), dict):
+                        raise ValueError("Malformed tool call structure")
+                    args = json.loads(call["function"].get("arguments") or "{}")
+                    if not isinstance(args, dict):
+                        raise ValueError("Tool arguments must decode to a JSON object")
                     if name == "list_files":
                         output = list_files(args)
                     elif name == "read_files":
@@ -1169,13 +1236,14 @@ def main() -> int:
         return 76 if report["status"] in ("turn_limit", "tool_budget_exhausted") else 1
     if report["status"] != "finished":
         return 1
-    if report["status"] == "finished" and CHECKPOINT.exists():
-        CHECKPOINT.unlink()
     if report["changed"]:
-        required = {item["check"] for item in CURRENT_CHANGE_CHECKS if item["success"]}
+        required = {item["check"] for item in CURRENT_CHANGE_CHECKS
+                    if isinstance(item, dict) and item.get("success") is True}
         if not {"doctor", "diff"}.issubset(required):
             print("Changed files were not verified by both doctor and diff; refusing to publish a PR.")
             return 1
+    if CHECKPOINT.exists():
+        CHECKPOINT.unlink()
     return 0
 
 if __name__ == "__main__":
