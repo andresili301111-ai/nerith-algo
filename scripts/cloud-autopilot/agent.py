@@ -690,7 +690,10 @@ def compact_messages(messages: list, report: dict) -> list:
     start = starts[max(0, len(starts) - MAX_PROMPT_TOOL_CYCLES)] if starts else max(2, len(messages) - 8)
     progress = {"completed_tools": TOOL_HISTORY[-12:],
                 "changed_files": report.get("changed", []),
-                "successful_checks": [x.get("check") for x in CHECK_RESULTS if x.get("success")]}
+                "successful_checks": [x.get("check") for x in CHECK_RESULTS if x.get("success")],
+                "phase_state": report.get("phase_state", {"phase": "planning", "sequence": 0}),
+                "engineering_plan": report.get("plan", []),
+                "unfinished_plan_tasks": incomplete_plan_tasks(report.get("plan")) if report.get("plan") else []}
     return [messages[0], messages[1],
             {"role": "user", "content": "Compact progress state; reread files when exact content is needed: "
              + json.dumps(progress, ensure_ascii=False, separators=(",", ":"))},
