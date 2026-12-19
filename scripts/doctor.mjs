@@ -102,6 +102,14 @@ const frontendChecks = [
     timeout: 10 * 60 * 1000,
   },
   {
+    name: "Oxlint JavaScript and TypeScript static analysis (advisory)",
+    command: npx,
+    args: ["--yes", "oxlint@1.97.0"],
+    hint: "Review source-level correctness, React, TypeScript, import, and accessibility diagnostics. Existing findings are advisory until triaged.",
+    advisoryExitCodes: [1],
+    timeout: 10 * 60 * 1000,
+  },
+  {
     name: "npm dependency vulnerability audit",
     command: npm,
     args: ["audit", "--audit-level=high"],
