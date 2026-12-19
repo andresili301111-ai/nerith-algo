@@ -84,5 +84,13 @@ def optimize_tool_results(
 
     stats["messages_after"] = len(optimized)
     stats["chars_after"] = _serialized_chars(optimized)
-    stats["chars_saved"] = max(0, stats["chars_before"] - stats["chars_after"])
+    if stats["chars_after"] >= stats["chars_before"]:
+        # A transform that does not reduce the serialized request is reverted,
+        # even if its UTF-8 byte count looked smaller (e.g. multibyte text).
+        stats["messages_after"] = len(messages)
+        stats["chars_after"] = stats["chars_before"]
+        stats["duplicate_tool_results"] = 0
+        stats["duplicate_bytes_saved"] = 0
+        return messages, stats
+    stats["chars_saved"] = stats["chars_before"] - stats["chars_after"]
     return optimized, stats
