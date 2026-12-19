@@ -305,13 +305,19 @@ def missing_required_checks(checks: list[dict[str, Any]], has_changes: bool) -> 
 
 
 DAILY_QUOTA_MARKERS = (
-    "daily quota", "daily limit", "daily_limit_exceeded", "quota exceeded",
-    "quota_exceeded", "quota_limit", "neuron limit", "neurons limit",
-    "daily neuron", "daily neurons", "neuron allowance", "neurons allowance",
-    "insufficient neurons", "not enough neurons", "insufficient credits",
-    "billing limit", "exceeded your plan", "resource exhausted",
-    "usage limit for the day",
+    "daily quota", "daily limit", "daily_limit_exceeded",
+    "daily neuron", "daily neurons", "neuron allowance for the day",
+    "daily allowance", "usage limit for the day", "free tier daily limit",
+    "workers ai daily quota",
 )
+
+ACCOUNT_QUOTA_MARKERS = (
+    "quota exceeded", "quota_exceeded", "quota_limit",
+    "neuron limit", "neurons limit", "insufficient neurons",
+    "not enough neurons", "insufficient credits", "billing limit",
+    "exceeded your plan", "account quota", "usage allowance",
+)
+
 
 
 def extract_provider_error_detail(body: str, *, limit: int = 1800) -> str:
@@ -358,6 +364,15 @@ def classify_provider_error(status: int | None, detail: str) -> str:
     lowered = str(detail or "").lower()
     if any(marker in lowered for marker in DAILY_QUOTA_MARKERS):
         return "daily_quota"
+    if any(marker in lowered for marker in ACCOUNT_QUOTA_MARKERS):
+        # A generic quota message on HTTP 429 can describe a short request window;
+        # only explicit account/billing wording is terminal.
+        explicit_account_markers = (
+            "insufficient neurons", "not enough neurons", "insufficient credits",
+            "billing limit", "exceeded your plan", "account quota", "usage allowance",
+        )
+        if status != 429 or any(marker in lowered for marker in explicit_account_markers):
+            return "account_quota"
     if status == 429 or status in {408, 425} or (status is not None and 500 <= status <= 599):
         return "transient"
     transient_markers = (
