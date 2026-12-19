@@ -49,7 +49,7 @@ function runCheck({ name, command, args = [], hint, optional = false, advisoryEx
   const result = spawnSync(command, args, {
     cwd: root,
     stdio: "inherit",
-    shell: isWindows && /\\.(cmd|bat)$/i.test(command),
+    shell: isWindows && /\.(cmd|bat)$/i.test(command),
     timeout,
     env: { ...process.env, CI: process.env.CI ?? "" },
     windowsHide: true,
