@@ -352,7 +352,7 @@ def write_file(args: dict) -> dict:
     CURRENT_CHANGE_CHECKS.clear()
     return {"path": raw, "sha256": digest, "created": old is None, "bytes_written": len(encoded)}
 
-def run_check(args: dict) -> dict:
+def run_check(args: dict, report: dict | None = None) -> dict:
     name = args.get("name")
     commands = {
         "doctor": ["npm", "run", "doctor"],
@@ -363,7 +363,7 @@ def run_check(args: dict) -> dict:
     }
     if name not in commands:
         raise ValueError("Only doctor, build, e2e, bundle and diff checks are available")
-    if name in {"doctor", "diff"} and WRITE_COUNT == 0:
+    if name in {"doctor", "diff"} and WRITE_COUNT == 0 and not (report or {}).get("changed"):
         raise ValueError("Run doctor and diff only after a source edit; finish without edits if no change is warranted")
     # Pass only the minimum environment required by Node/npm. Cloudflare and GitHub
     # credentials are deliberately not inherited by child processes.
@@ -775,7 +775,8 @@ def main() -> int:
     if resumed_messages is not None:
         messages = resumed_messages
     report = {"model": MODEL, "status": "started", "summary": "", "changed": [],
-              "checks": CHECK_RESULTS, "current_change_checks": CURRENT_CHANGE_CHECKS, "limits": {"max_turns": MAX_TURNS, "max_tool_calls": MAX_TOOL_CALLS, "max_file_read_calls": MAX_FILE_READ_CALLS, "max_open_source_file_reads": MAX_OPEN_SOURCE_FILE_READS, "max_search_calls": MAX_SEARCH_CALLS, "max_repo_inspections": MAX_REPO_INSPECTIONS,
+              "checks": CHECK_RESULTS, "current_change_checks": CURRENT_CHANGE_CHECKS,
+              "phase_state": {"phase": "planning", "sequence": 0, "history": []}, "limits": {"max_turns": MAX_TURNS, "max_tool_calls": MAX_TOOL_CALLS, "max_file_read_calls": MAX_FILE_READ_CALLS, "max_open_source_file_reads": MAX_OPEN_SOURCE_FILE_READS, "max_search_calls": MAX_SEARCH_CALLS, "max_repo_inspections": MAX_REPO_INSPECTIONS,
               "max_writes": MAX_WRITES, "max_total_write_bytes": MAX_TOTAL_WRITTEN, "max_context_bytes": MAX_TOTAL_CONTEXT,
               "max_completion_tokens_per_call": MAX_COMPLETION_TOKENS, "prompt_tool_cycles_kept": MAX_PROMPT_TOOL_CYCLES}}
     if resumed_report is not None:
@@ -834,7 +835,7 @@ def main() -> int:
                         if output["path"] not in report["changed"]:
                             report["changed"].append(output["path"])
                     elif name == "run_check":
-                        output = run_check(args)
+                        output = run_check(args, report)
                     elif name == "finish":
                         output = finish(args, report)
                         report["status"] = "finished"
