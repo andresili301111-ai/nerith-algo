@@ -11,7 +11,7 @@
     "check:bundle": "node scripts/check-bundle-size.mjs",
     "tauri": "tauri",
     "desktop:dev": "tauri dev",
-    "desktop:icons": "tauri icon src-tauri/icons/icon.png",
+    "desktop:icons": "tauri icon src-tauri/icons/icon.svg",
     "desktop:build": "tauri build",
     "doctor": "node scripts/doctor.mjs"
   },
