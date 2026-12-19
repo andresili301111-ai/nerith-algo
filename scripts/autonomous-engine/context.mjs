@@ -32,7 +32,7 @@ const SECRET_CONTENT_PATTERNS = [
   /\bgithub_pat_[A-Za-z0-9_]{30,}\b/,
   /\bgh[pousr]_[A-Za-z0-9]{20,}\b/,
   /\bsk-[A-Za-z0-9_-]{24,}\b/,
-  /\b(?:api[_-]?key|access[_-]?token|client[_-]?secret|password)\s*[:=]\s*["']?[^\s"'\x60]{16,}/i,
+  /["']?(?:api[_-]?key|access[_-]?token|client[_-]?secret|password|secret|token)["']?\s*[:=]\s*["']?[^\s"'\x60]{16,}/i,
 ];
 
 function validateLimits(options) {
