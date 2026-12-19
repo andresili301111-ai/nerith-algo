@@ -37,6 +37,7 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         agent.CHECK_RESULTS.clear()
         self.original_usage_ledger = agent.USAGE_LEDGER
         self.original_token_usage = agent.TOKEN_USAGE
+        self.original_daily_budget = agent.DAILY_NEURON_BUDGET
         agent.USAGE_LEDGER = Path(self.temp_dir.name) / "usage-ledger.json"
         agent.TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0,
                              "estimated_prompt_tokens": 0, "estimated_neurons": 0.0,
@@ -46,6 +47,7 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         agent.ROOT = self.original_root
         agent.USAGE_LEDGER = self.original_usage_ledger
         agent.TOKEN_USAGE = self.original_token_usage
+        agent.DAILY_NEURON_BUDGET = self.original_daily_budget
         self.temp_dir.cleanup()
 
 
