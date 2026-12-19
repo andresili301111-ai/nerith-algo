@@ -108,7 +108,7 @@ async function readBoundedBuffer(handle, maxFileBytes, remainingBytes) {
 function decodeTextBuffer(buffer) {
   if (buffer.includes(0)) return null;
   const source = buffer.toString("utf8");
-  return source.includes("\\uFFFD") ? null : source;
+  return source.includes("\uFFFD") ? null : source;
 }
 
 function createIncludedContentResult(source, maxFileBytes, remainingBytes) {
