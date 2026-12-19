@@ -29,6 +29,7 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         agent.FILE_READ_CALLS = 0
         agent.OPEN_SOURCE_FILE_READS = 0
         agent.TOOL_HISTORY.clear()
+        agent.LIST_FILES_CALLED = False
         agent.RESEARCH_CALLS = 0
         agent.INSPECTED_REPOS.clear()
         agent.CHECK_RESULTS.clear()
@@ -36,6 +37,12 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
     def tearDown(self) -> None:
         agent.ROOT = self.original_root
         self.temp_dir.cleanup()
+
+
+    def test_file_listing_is_bounded_to_one_call(self) -> None:
+        agent.list_files({})
+        with self.assertRaises(ValueError):
+            agent.list_files({})
 
     def test_path_traversal_and_protected_roots_are_rejected(self) -> None:
         with self.assertRaises(ValueError):
