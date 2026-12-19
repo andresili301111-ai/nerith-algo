@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import tempfile
 import time
@@ -33,7 +34,8 @@ def parse_retry_after(value: str | None, *, now: float | None = None) -> float |
     if not raw:
         return None
     try:
-        return max(0.0, float(raw))
+        seconds = float(raw)
+        return max(0.0, seconds) if math.isfinite(seconds) else None
     except (TypeError, ValueError, OverflowError):
         pass
     try:
@@ -49,8 +51,10 @@ def parse_retry_after(value: str | None, *, now: float | None = None) -> float |
 def retry_delay(attempt: int, retry_after: str | None = None, *,
                 base_seconds: float = 2.0, max_seconds: float = 300.0) -> float:
     """Return bounded exponential backoff, honoring a valid provider Retry-After."""
-    if attempt < 0 or base_seconds < 0 or max_seconds < 0:
-        raise ValueError("retry bounds must be non-negative")
+    if (isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 0
+            or not math.isfinite(float(base_seconds)) or not math.isfinite(float(max_seconds))
+            or base_seconds < 0 or max_seconds < 0):
+        raise ValueError("retry bounds must be finite and non-negative")
     explicit = parse_retry_after(retry_after)
     if explicit is not None:
         # Never retry earlier than the provider explicitly requested. The caller
@@ -122,12 +126,32 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
     report = payload.get("report")
     if not isinstance(messages, list) or not isinstance(report, dict):
         raise ValueError("Autopilot checkpoint is malformed; refusing unsafe resume")
-    if not messages or not isinstance(messages[0], dict) or messages[0].get("role") != "system":
+    if not 2 <= len(messages) <= 512:
+        raise ValueError("Autopilot checkpoint message count is outside safe bounds")
+    if not isinstance(messages[0], dict) or messages[0].get("role") != "system":
         raise ValueError("Autopilot checkpoint conversation is invalid")
+    if not isinstance(messages[1], dict) or messages[1].get("role") not in {"user", "assistant"}:
+        raise ValueError("Autopilot checkpoint is missing its initial task message")
     allowed_roles = {"system", "user", "assistant", "tool"}
-    if any(not isinstance(message, dict) or message.get("role") not in allowed_roles
-           for message in messages):
-        raise ValueError("Autopilot checkpoint contains an invalid message role")
+    for message in messages:
+        if not isinstance(message, dict) or message.get("role") not in allowed_roles:
+            raise ValueError("Autopilot checkpoint contains an invalid message role")
+        if "content" in message and message["content"] is not None and not isinstance(message["content"], str):
+            raise ValueError("Autopilot checkpoint message content must be text")
+        if message.get("role") == "tool" and (not isinstance(message.get("tool_call_id"), str) or not message["tool_call_id"]):
+            raise ValueError("Autopilot checkpoint tool message has no tool_call_id")
+        if message.get("role") == "assistant" and "tool_calls" in message:
+            calls = message["tool_calls"]
+            if not isinstance(calls, list) or any(
+                not isinstance(call, dict) or not isinstance(call.get("id"), str)
+                or not isinstance(call.get("function"), dict)
+                or not isinstance(call["function"].get("name"), str)
+                or not isinstance(call["function"].get("arguments"), str)
+                for call in calls
+            ):
+                raise ValueError("Autopilot checkpoint contains malformed assistant tool calls")
+    if len(json.dumps(report, ensure_ascii=False)) > 1_000_000:
+        raise ValueError("Autopilot checkpoint report exceeds the safe size limit")
     phase_state = report.get("phase_state")
     if phase_state is not None and (
         not isinstance(phase_state, dict)
@@ -162,6 +186,8 @@ PHASE_TRANSITIONS = {
 
 def transition_phase(state: dict[str, Any] | None, target: str, reason: str) -> dict[str, Any]:
     """Apply a validated, auditable state-machine transition."""
+    if state is not None and not isinstance(state, dict):
+        raise ValueError("Autopilot phase state must be an object")
     current_state = dict(state or {})
     current = current_state.get("phase", "planning")
     if current not in PHASE_TRANSITIONS or target not in PHASE_TRANSITIONS:
@@ -170,8 +196,14 @@ def transition_phase(state: dict[str, Any] | None, target: str, reason: str) -> 
         return current_state or {"phase": current, "sequence": 0, "history": []}
     if target not in PHASE_TRANSITIONS[current]:
         raise ValueError(f"Invalid Autopilot phase transition: {current} -> {target}")
-    history = list(current_state.get("history") or [])
-    sequence = int(current_state.get("sequence", 0)) + 1
+    raw_history = current_state.get("history", [])
+    raw_sequence = current_state.get("sequence", 0)
+    if not isinstance(raw_history, list) or any(not isinstance(item, dict) for item in raw_history):
+        raise ValueError("Autopilot phase history must be a list of objects")
+    if isinstance(raw_sequence, bool) or not isinstance(raw_sequence, int) or raw_sequence < 0:
+        raise ValueError("Autopilot phase sequence must be a non-negative integer")
+    history = list(raw_history)
+    sequence = raw_sequence + 1
     history.append({
         "sequence": sequence,
         "from": current,
@@ -227,7 +259,7 @@ def validate_plan_update(existing: Any, proposed: Any) -> list[dict[str, Any]]:
             raise ValueError("Plan task IDs must be unique")
         if not isinstance(description, str) or not description.strip() or len(description) > 240:
             raise ValueError("Plan task descriptions must contain 1-240 characters")
-        if status not in PLAN_STATUSES:
+        if not isinstance(status, str) or status not in PLAN_STATUSES:
             raise ValueError("Invalid plan task status")
         if not isinstance(dependencies, list) or len(dependencies) > 10 or any(not isinstance(dep, str) for dep in dependencies):
             raise ValueError("Plan dependencies must be a list of at most 10 task IDs")
@@ -261,7 +293,11 @@ def validate_plan_update(existing: Any, proposed: Any) -> list[dict[str, Any]]:
     for task_id in by_id:
         visit(task_id)
     old_items = existing if isinstance(existing, list) else []
-    old_by_id = {item.get("id"): item for item in old_items if isinstance(item, dict)}
+    old_by_id = {}
+    for item in old_items:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str) or item["id"] in old_by_id:
+            raise ValueError("Stored engineering plan is malformed or has duplicate task IDs")
+        old_by_id[item["id"]] = item
     if old_by_id and set(old_by_id) != set(by_id):
         raise ValueError("Committed plan tasks cannot be added, removed, or renumbered")
     for task_id, old in old_by_id.items():
@@ -290,8 +326,13 @@ def incomplete_plan_tasks(plan: Any) -> list[str]:
     """Return unfinished task IDs for the independent finish gate."""
     if not isinstance(plan, list) or not plan:
         return ["plan"]
-    return [item.get("id", "unknown") for item in plan
-            if not isinstance(item, dict) or item.get("status") != "done"]
+    unfinished = []
+    for item in plan:
+        if not isinstance(item, dict):
+            unfinished.append("unknown")
+        elif item.get("status") != "done":
+            unfinished.append(str(item.get("id", "unknown")))
+    return unfinished
 
 def missing_required_checks(checks: list[dict[str, Any]], has_changes: bool) -> list[str]:
     """Keep operator-required checks immutable and independent from model claims."""
@@ -348,7 +389,9 @@ def extract_provider_error_detail(body: str, *, limit: int = 1800) -> str:
 
     if payload is not None:
         visit(payload)
-    detail = "; ".join(fragments) if fragments else raw
+    # Never persist an unparsed provider body: malformed payloads can contain
+    # arbitrary credentials, URLs, or echoed request data.
+    detail = "; ".join(fragments) if fragments else "Provider returned an unstructured error response"
     detail = detail.replace("\\n", " ").replace("\n", " ")[:limit]
     # Provider error payloads should not echo bearer/API credentials, but redact
     # common token forms defensively before the data reaches a workflow artifact.
