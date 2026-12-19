@@ -168,8 +168,10 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
             continue
         if role == "assistant" and "tool_calls" in message:
             calls = message["tool_calls"]
-            if not isinstance(calls, list) or not calls:
-                raise ValueError("Autopilot checkpoint contains an empty or malformed tool-call list")
+            if calls is None:
+                calls = []
+            if not isinstance(calls, list):
+                raise ValueError("Autopilot checkpoint contains a malformed tool-call list")
             if pending_calls:
                 raise ValueError("Autopilot checkpoint contains an unfinished previous tool-call cycle")
             for call in calls:
@@ -208,11 +210,12 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
                     or not isinstance(item.get("success"), bool)):
                 raise ValueError(f"Autopilot checkpoint {field} entry is malformed")
     changed = report.get("changed") or []
-    if len(changed) > 500 or any(not isinstance(path, str) or not path
-                                  or Path(path).is_absolute()
-                                  or ".." in Path(path).parts
-                                  or Path(path).parts[0] not in {"src", "tests", "docs"}
-                                  for path in changed):
+    if len(changed) > 500 or any(
+        not isinstance(path, str) or not path or "\\" in path or "\x00" in path
+        or Path(path).is_absolute() or len(Path(path).parts) < 2
+        or ".." in Path(path).parts or Path(path).parts[0] not in {"src", "tests", "docs"}
+        for path in changed
+    ):
         raise ValueError("Autopilot checkpoint changed paths are invalid")
     if len(set(changed)) != len(changed):
         raise ValueError("Autopilot checkpoint contains duplicate changed paths")
@@ -243,14 +246,18 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
         if not isinstance(history, list) or len(history) > 32:
             raise ValueError("Autopilot checkpoint phase history is invalid")
         for entry in history:
-            if (not isinstance(entry, dict) or entry.get("from") not in phases
-                    or entry.get("to") not in phases
+            if (not isinstance(entry, dict)
+                    or not isinstance(entry.get("from"), str) or entry.get("from") not in phases
+                    or not isinstance(entry.get("to"), str) or entry.get("to") not in phases
                     or not isinstance(entry.get("sequence"), int)
                     or isinstance(entry.get("sequence"), bool)
                     or not isinstance(entry.get("reason"), str)
                     or not isinstance(entry.get("timestamp"), str)):
                 raise ValueError("Autopilot checkpoint phase history entry is malformed")
-        if history and history[-1].get("sequence") != sequence:
+        if history and (
+            history[-1].get("sequence") != sequence
+            or history[-1].get("to") != phase_state["phase"]
+        ):
             raise ValueError("Autopilot checkpoint phase history sequence is inconsistent")
 
     plan = report.get("plan", [])
@@ -527,14 +534,27 @@ def extract_provider_error_detail(body: str, *, limit: int = 1800) -> str:
     # arbitrary credentials, URLs, or echoed request data.
     detail = "; ".join(fragments) if fragments else "Provider returned an unstructured error response"
     detail = detail.replace("\\n", " ").replace("\n", " ")[:limit]
-    # Provider error payloads should not echo bearer/API credentials, but redact
-    # common token forms defensively before the data reaches a workflow artifact.
+    # Redact credentials in structured error messages and echoed URLs.
     import re
     detail = re.sub(r"(?i)(bearer\s+)[A-Za-z0-9._~+/-]+=*", r"\1[REDACTED]", detail)
-    detail = re.sub(r"(?i)(api[_-]?key|token|secret|password)(\s*[=:]\s*)[^,;\s]+",
+    detail = re.sub(
+        r"(?i)((?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password|signature|client_secret)"
+        r"\s*[=:]\s*)[^\s,;&]+", r"\1[REDACTED]", detail,
+    )
+    detail = re.sub(
+        r"(?i)([?&](?:key|api_key|access_token|refresh_token|token|secret|password|signature|sig)=)[^&#\s]+",
+        r"\1[REDACTED]", detail,
+    )
+    detail = re.sub(r"(?i)(authorization|x-api-key)(\s*[:=]\s*)[^,;\s]+",
                     r"\1\2[REDACTED]", detail)
-    detail = re.sub(r"(?<![A-Za-z0-9])(?:sk-|ghp_|github_pat_)[A-Za-z0-9_./+-]{16,}",
-                    "[REDACTED]", detail)
+    detail = re.sub(
+        r"(?<![A-Za-z0-9])(?:sk-|ghp_|github_pat_|xox[baprs]-)[A-Za-z0-9_./+-]{16,}",
+        "[REDACTED]", detail,
+    )
+    detail = re.sub(
+        r"(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",
+        "[REDACTED_JWT]", detail,
+    )
     return detail[:limit]
 
 
