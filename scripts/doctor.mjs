@@ -126,6 +126,14 @@ const nativeChecks = [
     timeout: 20 * 60 * 1000,
   },
   {
+    name: "Rust type and dependency check",
+    command: "cargo",
+    args: ["check", "--locked", "--manifest-path", "src-tauri/Cargo.toml", "--all-targets", "--all-features"],
+    hint: "Resolve native Rust compilation and feature-configuration errors.",
+    optional: true,
+    timeout: 20 * 60 * 1000,
+  },
+  {
     name: "Rust static analysis (Clippy)",
     command: "cargo",
     args: ["clippy", "--locked", "--manifest-path", "src-tauri/Cargo.toml", "--all-targets", "--all-features", "--", "-D", "warnings"],
