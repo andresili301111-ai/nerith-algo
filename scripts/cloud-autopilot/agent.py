@@ -242,11 +242,6 @@ def read_file(args: dict) -> dict:
     except FileNotFoundError as error:
         raise ValueError("File disappeared before it could be read") from error
     FILE_READ_CALLS += 1
-    try:
-        if path.stat().st_size > MAX_FILE_BYTES:
-            raise ValueError("File is too large or binary")
-    except FileNotFoundError as error:
-        raise ValueError("File disappeared before it could be read") from error
     data = path.read_bytes()
     if len(data) > MAX_FILE_BYTES or b"\0" in data:
         raise ValueError("File is too large or binary")
