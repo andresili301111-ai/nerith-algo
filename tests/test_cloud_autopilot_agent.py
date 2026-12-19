@@ -89,6 +89,17 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         with self.assertRaises(agent.QuotaBudgetReached):
             agent.completion_budget(1000)
 
+    def test_completion_budget_defaults_to_provider_quota(self) -> None:
+        agent.DAILY_NEURON_BUDGET = 0
+        agent.TOKEN_USAGE["estimated_neurons"] = 1_000_000.0
+        self.assertEqual(agent.completion_budget(1000), agent.MAX_COMPLETION_TOKENS)
+
+    def test_resumed_turn_limit_is_reported_correctly(self) -> None:
+        report = {"status": "resumed", "summary": "old"}
+        agent.mark_turn_limit(report)
+        self.assertEqual(report["status"], "turn_limit")
+        self.assertIn("bounded model-turn", report["summary"])
+
     def test_call_model_uses_adaptive_completion_limit_and_provider_usage(self) -> None:
         class FakeResponse:
             def __enter__(self):
