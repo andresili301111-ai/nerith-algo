@@ -870,5 +870,33 @@ class DurableAutopilotStateTests(unittest.TestCase):
         finally:
             agent.ACCOUNT, agent.TOKEN, agent.CHECKPOINT, agent.REPORT, agent.USAGE_LEDGER = original
 
+    def test_read_file_rejects_invalid_utf8_without_spending_budget(self) -> None:
+        path = agent.ROOT / "src" / "invalid-utf8.txt"
+        path.write_bytes(b"\xff\xfe")
+        before = agent.FILE_READ_CALLS
+        with self.assertRaisesRegex(ValueError, "valid UTF-8"):
+            agent.read_file({"path": "src/invalid-utf8.txt"})
+        self.assertEqual(agent.FILE_READ_CALLS, before)
+
+    def test_read_open_source_file_rejects_invalid_utf8(self) -> None:
+        agent.INSPECTED_REPOS["owner/repo"] = {"license": "MIT", "branch": "main"}
+        with mock.patch.object(agent, "github_get", return_value={
+            "type": "file", "encoding": "base64",
+            "content": base64.b64encode(b"\xff").decode("ascii"),
+        }):
+            with self.assertRaisesRegex(ValueError, "valid UTF-8"):
+                agent.read_open_source_file({"full_name": "owner/repo", "path": "src/index.ts"})
+
+    def test_checkpoint_directory_is_rejected_as_non_file(self) -> None:
+        original = agent.CHECKPOINT
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                agent.CHECKPOINT = Path(temp) / "checkpoint.json"
+                agent.CHECKPOINT.mkdir()
+                with self.assertRaisesRegex(RuntimeError, "not a regular file"):
+                    agent.load_checkpoint()
+        finally:
+            agent.CHECKPOINT = original
+
 if __name__ == "__main__":
     unittest.main()
