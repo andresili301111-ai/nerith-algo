@@ -90,6 +90,8 @@ def list_files(_args: dict) -> dict:
             if not path.is_file() or path.is_symlink():
                 continue
             rel = path.relative_to(ROOT)
+            if len(rel.parts) > 10:
+                continue
             if any(part.lower() in EXCLUDED or part.lower().startswith(".env") for part in rel.parts):
                 continue
             try:
@@ -148,7 +150,9 @@ def run_check(args: dict) -> dict:
     }
     if name not in commands:
         raise ValueError("Only the named fixed checks are available")
-    result = subprocess.run(commands[name], cwd=ROOT, text=True,
+    safe_env = {key: value for key, value in os.environ.items()
+                if key not in ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID")}
+    result = subprocess.run(commands[name], cwd=ROOT, env=safe_env, text=True,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             timeout=360, check=False)
     output = result.stdout[-12000:]
