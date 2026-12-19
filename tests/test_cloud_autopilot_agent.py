@@ -347,6 +347,28 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
 
 
 
+    def test_read_files_batches_multiple_paths_in_one_tool_call(self) -> None:
+        (agent.ROOT / "src" / "one.ts").write_text("export const one = 1;\\n", encoding="utf-8")
+        (agent.ROOT / "src" / "two.ts").write_text("export const two = 2;\\n", encoding="utf-8")
+        result = agent.read_files({"paths": ["src/one.ts", "src/two.ts"]})
+        self.assertEqual(len(result["files"]), 2)
+        self.assertIn("one = 1", result["files"][0]["content"])
+        self.assertIn("two = 2", result["files"][1]["content"])
+        self.assertEqual(agent.FILE_READ_CALLS, 2)
+
+    def test_read_files_returns_per_file_errors_without_spending_budget(self) -> None:
+        result = agent.read_files({"paths": ["src/missing.ts", "../outside.ts"]})
+        self.assertEqual(len(result["files"]), 2)
+        self.assertIn("error", result["files"][0])
+        self.assertIn("error", result["files"][1])
+        self.assertEqual(agent.FILE_READ_CALLS, 0)
+
+    def test_open_source_research_limits_are_bounded(self) -> None:
+        self.assertEqual(agent.MAX_SEARCH_CALLS, 1)
+        self.assertEqual(agent.MAX_REPO_INSPECTIONS, 2)
+        self.assertEqual(agent.MAX_OPEN_SOURCE_FILE_READS, 3)
+        self.assertEqual(agent.MAX_RESEARCH_CALLS, 6)
+
     def test_read_file_caches_unchanged_files_without_spending_budget(self) -> None:
         path = agent.ROOT / "src" / "cached.ts"
         path.write_text("export const cached = true;\n", encoding="utf-8")
