@@ -36,36 +36,49 @@ function isSafeRelativePath(value) {
   return value.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 }
 
-export function validateTask(task) {
-  const errors = [];
-  if (!isRecord(task)) return { valid: false, errors: ["Task must be an object."] };
+function validateTaskIdentity(task, errors) {
   if (!hasOnlyKeys(task, TASK_KEYS)) errors.push("Task contains unsupported properties.");
-
   if (task.schemaVersion !== 1) errors.push("schemaVersion must equal 1.");
   if (typeof task.id !== "string" || !TASK_ID.test(task.id)) errors.push("id must be a 3–64 character lowercase slug.");
   if (typeof task.objective !== "string" || task.objective.trim().length < 12 || task.objective.length > 2000) {
     errors.push("objective must contain 12–2000 characters.");
   }
-  if (!Array.isArray(task.allowedPaths) || task.allowedPaths.length === 0 ||
-      !task.allowedPaths.every(isSafeRelativePath)) {
-    errors.push("allowedPaths must contain one or more safe POSIX relative paths.");
-  }
-  if (!Array.isArray(task.forbiddenPaths) || !task.forbiddenPaths.every(isSafeRelativePath)) {
-    errors.push("forbiddenPaths must be an array of safe POSIX relative paths.");
-  }
+}
+
+function hasOverlappingPaths(allowedPaths, forbiddenPaths) {
+  return allowedPaths.some((allowed) =>
+    forbiddenPaths.some((forbidden) => overlapsPath(allowed, forbidden))
+  );
+}
+
+function validateTaskPaths(task, errors) {
+  const allowedValid = Array.isArray(task.allowedPaths) &&
+    task.allowedPaths.length > 0 &&
+    task.allowedPaths.every(isSafeRelativePath);
+  const forbiddenValid = Array.isArray(task.forbiddenPaths) &&
+    task.forbiddenPaths.every(isSafeRelativePath);
+
+  if (!allowedValid) errors.push("allowedPaths must contain one or more safe POSIX relative paths.");
+  if (!forbiddenValid) errors.push("forbiddenPaths must be an array of safe POSIX relative paths.");
   if (Array.isArray(task.allowedPaths) && task.allowedPaths.some(includesProtectedSegment)) {
     errors.push("allowedPaths must not include protected repository paths.");
   }
   if (Array.isArray(task.allowedPaths) && Array.isArray(task.forbiddenPaths) &&
-      task.allowedPaths.some((allowed) => task.forbiddenPaths.some((forbidden) =>
-        overlapsPath(allowed, forbidden)
-      ))) {
+      hasOverlappingPaths(task.allowedPaths, task.forbiddenPaths)) {
     errors.push("allowedPaths must not overlap forbiddenPaths.");
   }
-  if (!Array.isArray(task.acceptanceCriteria) || task.acceptanceCriteria.length === 0 ||
-      !task.acceptanceCriteria.every((item) => typeof item === "string" && item.trim().length >= 5 && item.length <= 500)) {
-    errors.push("acceptanceCriteria must contain non-empty, bounded strings.");
-  }
+}
+
+function validateTaskCriteria(task, errors) {
+  const validCriteria = Array.isArray(task.acceptanceCriteria) &&
+    task.acceptanceCriteria.length > 0 &&
+    task.acceptanceCriteria.every((item) =>
+      typeof item === "string" && item.trim().length >= 5 && item.length <= 500
+    );
+  if (!validCriteria) errors.push("acceptanceCriteria must contain non-empty, bounded strings.");
+}
+
+function validateTaskLimits(task, errors) {
   if (!RISKS.has(task.riskLevel)) errors.push("riskLevel must be low, medium, or high.");
   if (!Number.isInteger(task.maxAttempts) || task.maxAttempts < 1 || task.maxAttempts > 3) {
     errors.push("maxAttempts must be an integer from 1 to 3.");
@@ -75,6 +88,16 @@ export function validateTask(task) {
   }
   if (!STATUSES.has(task.status)) errors.push("status is not supported.");
   if (task.attemptCount > task.maxAttempts) errors.push("attemptCount cannot exceed maxAttempts.");
+}
+
+export function validateTask(task) {
+  if (!isRecord(task)) return { valid: false, errors: ["Task must be an object."] };
+
+  const errors = [];
+  validateTaskIdentity(task, errors);
+  validateTaskPaths(task, errors);
+  validateTaskCriteria(task, errors);
+  validateTaskLimits(task, errors);
 
   return { valid: errors.length === 0, errors };
 }
