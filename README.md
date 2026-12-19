@@ -1,57 +1,76 @@
 # NERITH ALGO
 
-**A desktop-first platform for creating, importing, testing, running, protecting, and managing trading systems.**
+**A native desktop platform for creating, importing, testing, running, protecting, and managing trading systems.**
 
 > Status: foundation scaffold. The current dashboard is a UI prototype with clearly labelled sample data. No exchange is connected and no real orders can be placed.
 
 ## Stack
 
-- Tauri 2 + Rust — native desktop shell and future local execution services.
-- React 19 + TypeScript + Vite — desktop UI and development preview.
+- Tauri 2 + Rust — native desktop shell and local execution services.
+- React 19 + TypeScript + Vite — desktop interface.
 - Recharts — portfolio and performance visualisations.
 - Lucide React — interface icons.
-- Zustand — planned application state layer; add stores as real modules are implemented.
-- Playwright — browser-level regression tests.
+- Zustand — application state layer.
+- Playwright — frontend regression tests.
 
-## Run in GitHub Codespaces
+## Run the desktop app
+
+Install Node.js (LTS), Rust stable, and the platform prerequisites listed in the [Tauri prerequisites guide](https://v2.tauri.app/start/prerequisites/).
 
 ```bash
-npm install
-npm run dev
+npm ci
+npm run desktop:dev
 ```
 
-Open forwarded port **5173** to preview the interface.
+## Build installers locally
+
+Generate the platform icons from the checked-in 1024×1024 SVG source icon, then build for the current operating system:
+
+```bash
+npm ci
+npm run desktop:icons
+npm run desktop:build
+```
+
+- macOS produces a universal `.dmg` installer for Apple Silicon and Intel Macs.
+- Windows produces an x64 NSIS `-setup.exe` installer.
+
+The installers are platform-specific. Build macOS packages on macOS and Windows packages on Windows. The GitHub Actions desktop workflow builds both platforms independently and stores the installers as downloadable workflow artifacts.
+
+### Windows WebView2 prerequisite
+
+The NSIS installer uses the WebView2 download bootstrapper when the Microsoft Edge WebView2 Runtime is not already present. The target computer therefore needs an internet connection during that prerequisite installation. The app does not bundle a private Chromium runtime.
+
+### Release readiness
+
+The CI installer build confirms that the packages compile and bundle; it is not a substitute for installing and launching each package on a clean Windows/macOS machine. Before a public release:
+
+- Install and launch the Windows installer on a clean Windows 10/11 machine.
+- Install and launch the macOS universal DMG on Apple Silicon and Intel hardware where available.
+- Verify workspace open/save, terminal lifecycle, and application restart.
+- Configure Windows code signing and Apple Developer ID signing/notarization when release certificates and accounts are available.
+
+Unsigned development artifacts may trigger operating-system security warnings.
 
 ## Local validation
 
-Install dependencies and the Chromium browser once, then run the full project check:
-
 ```bash
-npm install
+npm ci
 npx playwright install chromium
 npm run doctor
 ```
 
-`doctor` runs the TypeScript + production build, compressed bundle budget, Playwright browser regression suite, and npm high/critical vulnerability audit. It prints a pass/fail report and exits with a non-zero code if any check fails. The audit needs network access. The command reports problems; it does not automatically rewrite code or apply risky fixes.
+`doctor` runs the TypeScript + frontend build, compressed bundle budget, Playwright regression suite, and npm high/critical vulnerability audit. It does not replace native installer builds or manual desktop testing.
 
 ## Automated engineering
 
-GitHub Actions runs the production build, Chromium smoke tests and compressed
-asset-size budget on pull requests and pushes to `main`. Test evidence and the
-production build are retained as workflow artifacts.
+GitHub Actions runs frontend validation, Rust workspace checks, and native installer builds for macOS and Windows on pull requests and pushes to `main`.
 
-Additional automation includes:
-- Cloudflare Pages preview deployments for pull requests and production deploys from `main`.
+- macOS artifact: universal `.dmg` (Apple Silicon + Intel).
+- Windows artifact: x64 NSIS `-setup.exe`.
 - Gitleaks secret scanning and npm vulnerability audits.
 - Dependabot updates for npm packages and GitHub Actions.
 - Automatically maintained draft release notes.
-- A pull request checklist for tests, security, and product-safety disclosures.
-
-See [DEPLOYMENT.md](./DEPLOYMENT.md) for Cloudflare setup and workflow details.
-
-## Desktop build
-
-The Tauri shell is scaffolded in `src-tauri/`. Native packaging is intentionally disabled in the initial Codespaces setup; desktop packaging and platform-specific dependencies will be configured and tested separately for macOS, Windows, and Linux.
 
 ## Product principles
 
@@ -72,12 +91,11 @@ src/
   main.tsx         # React entry point
   styles.css       # dark design system
 src-tauri/
-  src/
-    lib.rs         # Tauri application entry point
-    main.rs        # desktop binary entry point
+  src/             # native Rust backend
   capabilities/    # Tauri permission boundaries
-  tauri.conf.json  # desktop window and build configuration
-tests/             # Playwright browser smoke tests
+  icons/           # source and generated desktop icons
+  tauri.conf.json  # desktop window and installer configuration
+tests/             # Playwright regression tests
 scripts/           # build and bundle validation scripts
 ATTRIBUTION.md     # open-source references and acknowledgements
 ```
@@ -93,7 +111,6 @@ ATTRIBUTION.md     # open-source references and acknowledgements
 ## Open-source acknowledgements
 
 See [ATTRIBUTION.md](./ATTRIBUTION.md) for projects and licenses reviewed during the initial design. Third-party dependencies retain their respective licenses.
-
 
 ## Strategy Lab 0.2
 

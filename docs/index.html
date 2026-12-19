@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090a0d">
+  <meta name="description" content="Download NERITH ALGO for macOS and Windows. A desktop workspace for building, testing and managing algorithmic trading systems.">
+  <meta property="og:title" content="NERITH ALGO — Desktop Trading Workspace">
+  <meta property="og:description" content="A focused desktop workspace for algorithmic trading research and strategy development.">
+  <meta property="og:type" content="website">
+  <title>NERITH ALGO — Desktop</title>
+  <style>
+    :root{color-scheme:dark;--bg:#08090c;--panel:#101218;--panel2:#141720;--line:#252a35;--muted:#9299a8;--soft:#c3c8d2;--white:#f5f6f8;--red:#f04452;--red2:#ff7882;--green:#78d6a0;--max:1120px}
+    *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:radial-gradient(ellipse at 50% -18%,#35131c 0,transparent 42%),var(--bg);color:var(--white);font:15px/1.6 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+    a{color:inherit;text-decoration:none}button{font:inherit}.wrap{width:min(var(--max),calc(100% - 44px));margin:auto}
+    .topbar{height:78px;border-bottom:1px solid #ffffff10;display:flex;align-items:center;justify-content:space-between}
+    .brand{font-size:19px;font-weight:900;letter-spacing:.2em}.brand span{color:var(--red)}.nav{display:flex;gap:28px;color:var(--muted);font-size:12px;letter-spacing:.08em;text-transform:uppercase}.nav a:hover{color:white}
+    .hero{padding:105px 0 74px}.eyebrow{display:flex;align-items:center;gap:10px;color:var(--red2);font-size:11px;font-weight:800;letter-spacing:.2em;text-transform:uppercase}.dot{width:7px;height:7px;border-radius:50%;background:var(--red);box-shadow:0 0 18px var(--red)}
+    h1{max-width:850px;margin:22px 0 20px;font-size:clamp(50px,8vw,94px);line-height:.98;letter-spacing:-.075em;font-weight:820}h1 em{font-style:normal;color:var(--red)}
+    .lead{max-width:620px;color:#aab0bc;font-size:18px;line-height:1.7}.hero-actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:30px}
+    .btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:48px;padding:0 19px;border-radius:9px;font-size:13px;font-weight:800;transition:.2s}
+    .btn-primary{background:var(--red);color:white}.btn-primary:hover{background:#ff5966;transform:translateY(-2px)}.btn-secondary{border:1px solid #343946;color:#d9dce3}.btn-secondary:hover{border-color:#777f90}
+    .downloads{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:48px;max-width:850px}
+    .download-card{padding:25px;border:1px solid var(--line);border-radius:15px;background:linear-gradient(145deg,#171a22,#0e1015);display:flex;flex-direction:column;min-height:220px;transition:.2s}
+    .download-card:hover{border-color:#71313a;transform:translateY(-3px)}.platform{color:var(--muted);font-size:11px;font-weight:800;letter-spacing:.16em;text-transform:uppercase}.system{font-size:29px;font-weight:760;letter-spacing:-.05em;margin-top:6px}.spec{font-size:13px;color:var(--muted)}
+    .download-link{margin-top:auto;padding-top:22px;display:flex;align-items:center;justify-content:space-between;font-size:14px;font-weight:800}.download-link .arrow{color:var(--red2);font-size:20px}.download-link[aria-disabled=true]{color:#747b88;cursor:not-allowed}.download-link[aria-disabled=true] .arrow{color:#626875}
+    .release-note{margin-top:15px;color:#838a98;font-size:12px;max-width:850px}.status{display:inline-flex;align-items:center;gap:7px}.status:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--green)}
+    .section{padding:74px 0;border-top:1px solid #ffffff10}.section-head{max-width:650px;margin-bottom:28px}.kicker{color:var(--red2);font-size:10px;font-weight:850;letter-spacing:.2em;text-transform:uppercase}h2{font-size:clamp(29px,4vw,43px);line-height:1.1;letter-spacing:-.05em;margin:10px 0 12px}.section-copy{color:var(--muted);margin:0}
+    .feature-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.feature{padding:22px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}.feature-num{color:var(--red2);font-size:11px;font-weight:850;letter-spacing:.12em}.feature h3{margin:13px 0 7px;font-size:17px}.feature p{margin:0;color:var(--muted);font-size:13px}
+    .requirements{display:grid;grid-template-columns:1fr 1fr;gap:14px}.requirement{padding:20px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}.requirement strong{display:block;margin-bottom:6px}.requirement p{margin:0;color:var(--muted);font-size:13px}
+    .notice{margin-top:18px;padding:15px 17px;border:1px solid #5b3038;background:#1a1116;border-radius:10px;color:#c6aeb2;font-size:12px}
+    .faq{max-width:850px}.faq details{border-bottom:1px solid var(--line);padding:17px 0}.faq summary{cursor:pointer;font-weight:700}.faq p{color:var(--muted);font-size:13px;margin:10px 0 0}
+    footer{border-top:1px solid #ffffff10;padding:25px 0;color:#747b88;font-size:12px}.footer-inner{display:flex;justify-content:space-between;gap:18px;flex-wrap:wrap}.footer-links{display:flex;gap:18px}.footer-links a:hover{color:white}
+    .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+    @media(max-width:720px){.nav{gap:14px}.hero{padding:75px 0 55px}.downloads,.requirements{grid-template-columns:1fr}.feature-grid{grid-template-columns:1fr}.download-card{min-height:190px}}
+    @media(max-width:460px){.wrap{width:min(var(--max),calc(100% - 30px))}.nav a:first-child{display:none}.topbar{height:68px}h1{font-size:52px}.lead{font-size:16px}.hero-actions .btn{width:100%}}
+  </style>
+</head>
+<body>
+  <header class="topbar wrap">
+    <a class="brand" href="#" aria-label="NERITH ALGO home">NERITH<span>.</span></a>
+    <nav class="nav" aria-label="Main navigation"><a href="#downloads">Downloads</a><a href="#features">Platform</a><a href="#requirements">Requirements</a></nav>
+  </header>
+  <main>
+    <section class="hero wrap">
+      <div class="eyebrow"><span class="dot"></span> NERITH ALGO / DESKTOP SOFTWARE</div>
+      <h1>Think in systems.<br><em>Build with precision.</em></h1>
+      <p class="lead">A desktop workspace for algorithmic trading research — bring strategy development, code, testing and project files into one focused environment.</p>
+      <div class="hero-actions"><a class="btn btn-primary" href="#downloads">Get the desktop app <span aria-hidden="true">↓</span></a><a class="btn btn-secondary" href="https://github.com/andresili301111-ai/nerith-algo" target="_blank" rel="noopener noreferrer">View on GitHub ↗</a></div>
+      <section class="downloads" id="downloads" aria-label="Download NERITH ALGO">
+        <article class="download-card">
+          <div><div class="platform">For Mac</div><div class="system">macOS</div><div class="spec">Universal · Apple Silicon & Intel · DMG</div></div>
+          <a class="download-link" id="mac-download" href="https://github.com/andresili301111-ai/nerith-algo/releases" aria-disabled="true"><span class="download-label">Checking latest release…</span><span class="arrow" aria-hidden="true">↗</span></a>
+        </article>
+        <article class="download-card">
+          <div><div class="platform">For PC</div><div class="system">Windows</div><div class="spec">64-bit · NSIS installer · EXE</div></div>
+          <a class="download-link" id="win-download" href="https://github.com/andresili301111-ai/nerith-algo/releases" aria-disabled="true"><span class="download-label">Checking latest release…</span><span class="arrow" aria-hidden="true">↗</span></a>
+        </article>
+      </section>
+      <p class="release-note" id="release-status" role="status" aria-live="polite">Checking the official release channel…</p>
+    </section>
+    <section class="section" id="features">
+      <div class="wrap">
+        <div class="section-head"><div class="kicker">The workspace</div><h2>One desktop. A clearer workflow.</h2><p class="section-copy">A native desktop shell with tools for working on trading-system ideas and local projects.</p></div>
+        <div class="feature-grid">
+          <article class="feature"><div class="feature-num">01 / DEVELOP</div><h3>Code workspace</h3><p>Work with project files and an integrated code editor in a dedicated desktop environment.</p></article>
+          <article class="feature"><div class="feature-num">02 / RESEARCH</div><h3>Strategy experiments</h3><p>Explore strategy structures and run the currently supported local CSV backtesting workflow.</p></article>
+          <article class="feature"><div class="feature-num">03 / ORGANIZE</div><h3>Local projects</h3><p>Keep workspace files and development tools together on your computer.</p></article>
+        </div>
+      </div>
+    </section>
+    <section class="section" id="requirements">
+      <div class="wrap">
+        <div class="section-head"><div class="kicker">Before installing</div><h2>System requirements</h2><p class="section-copy">Choose the installer for your operating system. The installers are separate native builds.</p></div>
+        <div class="requirements">
+          <article class="requirement"><strong>macOS</strong><p>Universal DMG for Apple Silicon and Intel Macs. On first launch, macOS may display a warning because the current build is not notarized.</p></article>
+          <article class="requirement"><strong>Windows 10 / 11 · 64-bit</strong><p>EXE installer. Microsoft Edge WebView2 Runtime is required; if it is missing, the installer bootstrapper downloads it, so an internet connection is needed.</p></article>
+        </div>
+        <div class="notice">Security note: current installers are not code-signed / notarized. Your operating system may show a security warning. Only download installers from this official repository release page.</div>
+      </div>
+    </section>
+    <section class="section">
+      <div class="wrap faq">
+        <div class="section-head"><div class="kicker">Good to know</div><h2>Frequently asked questions</h2></div>
+        <details><summary>Are these installers the same as a website or PWA?</summary><p>No. NERITH ALGO is packaged as a native desktop application using Tauri. The download page is only the distribution website.</p></details>
+        <details><summary>Does the current app place real trades?</summary><p>No. The current project is a foundation and research prototype. Exchange connections and live order execution are not implemented. Backtesting is a local simulation with documented limitations.</p></details>
+        <details><summary>Why does the installer need WebView2?</summary><p>The Windows desktop shell uses the Microsoft Edge WebView2 runtime supplied by Windows or installed through the bootstrapper. NERITH does not bundle a separate Chromium browser.</p></details>
+        <details><summary>Where do I find previous versions?</summary><p>All published versions and their release notes are available on the <a href="https://github.com/andresili301111-ai/nerith-algo/releases">GitHub Releases page</a>.</p></details>
+      </div>
+    </section>
+  </main>
+  <footer><div class="wrap footer-inner"><span>© <span id="year"></span> NERITH ALGO</span><div class="footer-links"><a href="https://github.com/andresili301111-ai/nerith-algo">GitHub</a><a href="https://github.com/andresili301111-ai/nerith-algo/releases">Releases</a><a href="https://github.com/andresili301111-ai/nerith-algo/issues">Support</a></div></div></footer>
+  <script>
+    "use strict";
+    const REPOSITORY = "andresili301111-ai/nerith-algo";
+    const RELEASES_URL = "https://github.com/" + REPOSITORY + "/releases";
+    document.getElementById("year").textContent = String(new Date().getFullYear());
+    const status = document.getElementById("release-status");
+    const links = [
+      { id: "mac-download", extension: ".dmg", label: "Download for macOS" },
+      { id: "win-download", extension: ".exe", label: "Download for Windows" }
+    ];
+    function showUnavailable(message) {
+      for (const item of links) {
+        const link = document.getElementById(item.id);
+        link.href = RELEASES_URL;
+        link.setAttribute("aria-disabled", "true");
+        link.querySelector(".download-label").textContent = "View release status";
+      }
+      status.textContent = message + " Visit GitHub Releases for publication updates.";
+    }
+    async function loadRelease() {
+      try {
+        const response = await fetch("https://api.github.com/repos/" + REPOSITORY + "/releases/latest", {
+          headers: { Accept: "application/vnd.github+json" }
+        });
+        if (response.status === 404) {
+          showUnavailable("The first public release has not been published yet.");
+          return;
+        }
+        if (!response.ok) throw new Error("Release service returned " + response.status);
+        const release = await response.json();
+        const assets = Array.isArray(release.assets) ? release.assets : [];
+        let available = 0;
+        for (const item of links) {
+          const asset = assets.find(file => typeof file.name === "string" && file.name.toLowerCase().endsWith(item.extension));
+          const link = document.getElementById(item.id);
+          if (!asset || !asset.browser_download_url) {
+            link.href = RELEASES_URL;
+            link.setAttribute("aria-disabled", "true");
+            link.querySelector(".download-label").textContent = "Not in this release";
+            continue;
+          }
+          link.href = asset.browser_download_url;
+          link.removeAttribute("aria-disabled");
+          link.querySelector(".download-label").textContent = item.label + " · " + (asset.size / 1048576).toFixed(1) + " MB";
+          available++;
+        }
+        const version = release.tag_name || release.name || "Latest";
+        status.textContent = available === 2
+          ? "Latest published version: " + version + " · Both installers are available."
+          : "Latest published version: " + version + " · Some platform installers are not attached yet.";
+      } catch (error) {
+        showUnavailable("Release information could not be loaded right now.");
+      }
+    }
+    loadRelease();
+  </script>
+</body>
+</html>

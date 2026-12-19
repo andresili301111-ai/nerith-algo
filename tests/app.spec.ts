@@ -59,6 +59,17 @@ test("Code Editor migrates previously saved local source files", async ({ page }
 });
 
 
+test("Code Editor toggles the bottom panel with Ctrl+Backquote", async ({ page }) => {
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Strategies", exact: true }).click();
+  await page.getByRole("tab", { name: "Code editor" }).click();
+  const panel = page.locator(".ide-bottom-panel");
+  await expect(panel).not.toHaveClass(/is-hidden/);
+  await page.keyboard.press("Control+Backquote");
+  await expect(panel).toHaveClass(/is-hidden/);
+  await page.keyboard.press("Control+Backquote");
+  await expect(panel).not.toHaveClass(/is-hidden/);
+});
+
 test("browser preview never pretends to provide a native terminal", async ({ page }) => {
   await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Strategies", exact: true }).click();
   await page.getByRole("tab", { name: "Code editor" }).click();

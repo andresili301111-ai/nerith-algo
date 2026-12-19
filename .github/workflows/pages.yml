@@ -1,0 +1,93 @@
+name: Deploy NERITH download site
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - ".github/workflows/pages.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-pages-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Build and deploy web app
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Validate website structure and download wiring
+        run: |
+          python - <<'PY'
+          from html.parser import HTMLParser
+          from pathlib import Path
+
+          path = Path("docs/index.html")
+          source = path.read_text(encoding="utf-8")
+
+          class PageValidator(HTMLParser):
+              def __init__(self):
+                  super().__init__(convert_charrefs=True)
+                  self.ids = []
+                  self.errors = []
+              def handle_starttag(self, tag, attrs):
+                  attrs = dict(attrs)
+                  if "id" in attrs:
+                      self.ids.append(attrs["id"])
+                  if tag == "script" and attrs.get("src"):
+                      self.errors.append("Unexpected external script dependency: " + attrs["src"])
+
+          parser = PageValidator()
+          parser.feed(source)
+          parser.close()
+
+          duplicates = sorted({value for value in parser.ids if parser.ids.count(value) > 1})
+          required = {"mac-download", "win-download", "release-status", "year", "downloads"}
+          missing = sorted(required - set(parser.ids))
+          if duplicates:
+              parser.errors.append("Duplicate IDs: " + ", ".join(duplicates))
+          if missing:
+              parser.errors.append("Missing required IDs: " + ", ".join(missing))
+          for token in ("api.github.com/repos/", "releases/latest", "browser_download_url", ".dmg", ".exe"):
+              if token not in source:
+                  parser.errors.append("Missing release integration token: " + token)
+          if parser.errors:
+              raise SystemExit("\\n".join(parser.errors))
+          print("Download website structure and release integration checks passed.")
+          PY
+
+  deploy:
+    name: Publish GitHub Pages
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+      - name: Upload website
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: docs
+      - name: Deploy website
+        id: deployment
+        uses: actions/deploy-pages@v4
