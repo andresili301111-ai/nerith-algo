@@ -80,46 +80,81 @@ function redactContent(source) {
   return { content: lines.join("\n"), redactedCount };
 }
 
+function emptyContentResult(status) {
+  return { status, content: null, bytes: 0, redactedCount: 0 };
+}
+
+function fileSizeStatus(size, maxFileBytes, remainingBytes) {
+  if (size > maxFileBytes) return "too_large";
+  if (size > remainingBytes) return "budget_exhausted";
+  return null;
+}
+
+async function readBoundedBuffer(handle, maxFileBytes, remainingBytes) {
+  const readLimit = Math.min(maxFileBytes, remainingBytes) + 1;
+  const buffer = Buffer.alloc(readLimit);
+  let bytesRead = 0;
+  while (bytesRead < readLimit) {
+    const result = await handle.read(buffer, bytesRead, readLimit - bytesRead, bytesRead);
+    if (result.bytesRead === 0) break;
+    bytesRead += result.bytesRead;
+  }
+  const status = fileSizeStatus(bytesRead, maxFileBytes, remainingBytes);
+  return status
+    ? { status, buffer: null }
+    : { status: "ok", buffer: buffer.subarray(0, bytesRead) };
+}
+
+function decodeTextBuffer(buffer) {
+  if (buffer.includes(0)) return null;
+  const source = buffer.toString("utf8");
+  return source.includes("\\uFFFD") ? null : source;
+}
+
+function createIncludedContentResult(source, maxFileBytes, remainingBytes) {
+  const redacted = redactContent(source);
+  const bytes = Buffer.byteLength(redacted.content, "utf8");
+  const status = fileSizeStatus(bytes, maxFileBytes, remainingBytes);
+  return status
+    ? emptyContentResult(status)
+    : {
+        status: "included",
+        content: redacted.content,
+        bytes,
+        redactedCount: redacted.redactedCount,
+      };
+}
+
 async function readTextFile(root, absolutePath, maxFileBytes, remainingBytes) {
   const before = await lstat(absolutePath);
-  if (!before.isFile() || before.isSymbolicLink()) return { status: "unreadable", content: null, bytes: 0, redactedCount: 0 };
-  if (before.size > maxFileBytes) return { status: "too_large", content: null, bytes: 0, redactedCount: 0 };
-  if (before.size > remainingBytes) return { status: "budget_exhausted", content: null, bytes: 0, redactedCount: 0 };
+  if (!before.isFile() || before.isSymbolicLink()) return emptyContentResult("unreadable");
+  const initialStatus = fileSizeStatus(before.size, maxFileBytes, remainingBytes);
+  if (initialStatus) return emptyContentResult(initialStatus);
 
   const resolved = await realpath(absolutePath);
-  if (!isWithinRoot(root, resolved)) return { status: "unreadable", content: null, bytes: 0, redactedCount: 0 };
+  if (!isWithinRoot(root, resolved)) return emptyContentResult("unreadable");
 
-  const noFollow = constants.O_NOFOLLOW ?? 0;
-  const handle = await open(absolutePath, constants.O_RDONLY | noFollow);
+  const handle = await open(absolutePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
     const current = await handle.stat();
-    if (!current.isFile() || current.size > maxFileBytes || current.size > remainingBytes) {
-      return { status: current.size > maxFileBytes ? "too_large" : "budget_exhausted", content: null, bytes: 0, redactedCount: 0 };
+    const afterOpen = await lstat(absolutePath);
+    if (
+      !current.isFile() ||
+      !afterOpen.isFile() ||
+      afterOpen.isSymbolicLink() ||
+      current.dev !== afterOpen.dev ||
+      current.ino !== afterOpen.ino
+    ) {
+      return emptyContentResult("unreadable");
     }
-    const readLimit = Math.min(maxFileBytes, remainingBytes) + 1;
-    const buffer = Buffer.alloc(readLimit);
-    let bytesRead = 0;
-    while (bytesRead < readLimit) {
-      const result = await handle.read(buffer, bytesRead, readLimit - bytesRead, bytesRead);
-      if (result.bytesRead === 0) break;
-      bytesRead += result.bytesRead;
-    }
-    if (bytesRead > maxFileBytes) return { status: "too_large", content: null, bytes: 0, redactedCount: 0 };
-    if (bytesRead > remainingBytes) return { status: "budget_exhausted", content: null, bytes: 0, redactedCount: 0 };
-    const contentBuffer = buffer.subarray(0, bytesRead);
-    if (contentBuffer.includes(0)) return { status: "binary", content: null, bytes: 0, redactedCount: 0 };
-    const source = contentBuffer.toString("utf8");
-    if (source.includes("\uFFFD")) return { status: "binary", content: null, bytes: 0, redactedCount: 0 };
-    const redacted = redactContent(source);
-    const outputBytes = Buffer.byteLength(redacted.content, "utf8");
-    if (outputBytes > maxFileBytes) return { status: "too_large", content: null, bytes: 0, redactedCount: 0 };
-    if (outputBytes > remainingBytes) return { status: "budget_exhausted", content: null, bytes: 0, redactedCount: 0 };
-    return {
-      status: "included",
-      content: redacted.content,
-      bytes: outputBytes,
-      redactedCount: redacted.redactedCount,
-    };
+    const currentStatus = fileSizeStatus(current.size, maxFileBytes, remainingBytes);
+    if (currentStatus) return emptyContentResult(currentStatus);
+
+    const readResult = await readBoundedBuffer(handle, maxFileBytes, remainingBytes);
+    if (readResult.status !== "ok") return emptyContentResult(readResult.status);
+    const source = decodeTextBuffer(readResult.buffer);
+    if (source === null) return emptyContentResult("binary");
+    return createIncludedContentResult(source, maxFileBytes, remainingBytes);
   } finally {
     await handle.close();
   }
