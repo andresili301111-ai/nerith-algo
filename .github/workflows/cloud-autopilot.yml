@@ -102,6 +102,10 @@ jobs:
             echo "The explicitly selected run has no downloadable checkpoint artifact."
             exit 1
           fi
+          if find "$RUNNER_TEMP/nerith-resume" -type l -print -quit | grep -q .; then
+            echo "Checkpoint artifacts must not contain symbolic links."
+            exit 1
+          fi
           if [ ! -s "$RUNNER_TEMP/nerith-resume/checkpoint.json" ]; then
             if [ -z "$EXPLICIT_RESUME_RUN_ID" ]; then
               echo "No unconsumed checkpoint exists; starting a fresh engineering cycle."
