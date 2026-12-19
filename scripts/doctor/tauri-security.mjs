@@ -31,7 +31,7 @@ export function inspectTauriSecurity(config, capabilityFiles) {
     if (/\bunsafe-eval\b/i.test(csp)) {
       findings.push({ severity: "error", code: "csp-unsafe-eval", message: "CSP enables unsafe-eval." });
     }
-    if (csp.split(";").some((part) => part.trim().split(/\s+/).slice(1).includes("*"))) {
+    if (csp.split(";").some((part) => part.trim().split(/\s+/).slice(1).some((source) => source.includes("*"))) {
       findings.push({ severity: "error", code: "csp-wildcard", message: "CSP contains a wildcard source." });
     }
   }
