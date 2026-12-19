@@ -117,13 +117,17 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
             agent.read_file({"path": "src/not-read.ts"})
 
     def test_total_read_context_budget_is_enforced(self) -> None:
-        for index in range(3):
-            (agent.ROOT / "src" / f"part{index}.txt").write_text("a" * 80_000, encoding="utf-8")
+        for index in range(5):
+            (agent.ROOT / "src" / f"part{index}.txt").write_text(
+                "a" * agent.MAX_FILE_BYTES, encoding="utf-8"
+            )
 
-        agent.read_file({"path": "src/part0.txt"})
-        agent.read_file({"path": "src/part1.txt"})
-        with self.assertRaises(ValueError):
-            agent.read_file({"path": "src/part2.txt"})
+        for index in range(4):
+            agent.read_file({"path": f"src/part{index}.txt"})
+
+        self.assertEqual(agent.READ_BYTES, agent.MAX_FILE_BYTES * 4)
+        with self.assertRaisesRegex(ValueError, "read-context budget exhausted"):
+            agent.read_file({"path": "src/part4.txt"})
 
 
     def test_open_source_code_requires_allowlisted_license(self) -> None:
