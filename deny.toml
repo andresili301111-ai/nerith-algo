@@ -1,5 +1,6 @@
-[advisories]
 version = 2
+
+[advisories]
 vulnerability = "deny"
 unmaintained = "warn"
 yanked = "deny"
@@ -11,7 +12,6 @@ wildcards = "deny"
 highlight = "all"
 
 [licenses]
-version = 2
 confidence-threshold = 0.93
 allow = [
   "MIT",
