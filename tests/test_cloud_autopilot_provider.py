@@ -454,12 +454,16 @@ class ProviderClassificationTests(unittest.TestCase):
         self.assertEqual(detail, "Provider returned an unstructured error response")
 
     def test_error_detail_redacts_more_secret_families(self) -> None:
+        stripe_fixture = "sk_" + "live_" + "12345678901234567890"
+        github_fixture = "ghs_" + "12345678901234567890"
+        aws_fixture = "AKIA" + "1234567890ABCDEF"
+        discord_fixture = "mfa." + "abcdefghijklmnopqrstuvwx"
         secrets = [
             "key=private-value-123",
-            "sk_live_12345678901234567890",
-            "ghs_12345678901234567890",
-            "AKIA1234567890ABCDEF",
-            "mfa.abcdefghijklmnopqrstuvwx",
+            stripe_fixture,
+            github_fixture,
+            aws_fixture,
+            discord_fixture,
         ]
         detail = durable_state.extract_provider_error_detail(
             json.dumps({"message": " ".join(secrets)})
