@@ -16,8 +16,78 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  detect-desktop-changes:
+    name: Detect desktop build requirements
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build_required: ${{ steps.detect.outputs.build_required }}
+    steps:
+      - name: Checkout history for change detection
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect whether native installers need rebuilding
+        id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PUSH_HEAD_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Releases and an explicit manual run always build both platforms.
+          if [[ "$EVENT_NAME" == "workflow_dispatch" || "$REF_NAME" == refs/tags/v* ]]; then
+            echo "build_required=true" >> "$GITHUB_OUTPUT"
+            echo "Desktop builds required: release tag or manual dispatch."
+            exit 0
+          fi
+
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            base="$PR_BASE_SHA"
+            head="$PR_HEAD_SHA"
+          else
+            base="$PUSH_BEFORE_SHA"
+            head="$PUSH_HEAD_SHA"
+          fi
+
+          # Fail safe: if Git cannot calculate the diff, do not silently skip builds.
+          if [[ -z "$base" || -z "$head" || "$base" =~ ^0+$ ]]; then
+            echo "build_required=true" >> "$GITHUB_OUTPUT"
+            echo "Desktop builds required: missing/initial comparison commit."
+            exit 0
+          fi
+
+          if ! changed_files="$(git diff --name-only "$base" "$head")"; then
+            echo "build_required=true" >> "$GITHUB_OUTPUT"
+            echo "Desktop builds required: diff calculation failed; using safe fallback."
+            exit 0
+          fi
+
+          printf '%s\n' "$changed_files"
+          while IFS= read -r file; do
+            case "$file" in
+              src-tauri/*|package.json|package-lock.json|vite.config.*|tsconfig*.json|index.html|public/*|assets/*|scripts/desktop-*|scripts/*icon*|.github/workflows/desktop-build.yml)
+                echo "build_required=true" >> "$GITHUB_OUTPUT"
+                echo "Desktop builds required because '$file' affects native packaging."
+                exit 0
+                ;;
+            esac
+          done <<< "$changed_files"
+
+          echo "build_required=false" >> "$GITHUB_OUTPUT"
+          echo "No native packaging inputs changed; macOS and Windows builds will be skipped."
+
   build-installer:
     name: Build ${{ matrix.label }}
+    needs: detect-desktop-changes
+    # If detection itself fails, build anyway rather than risk a false green.
+    if: ${{ always() && (needs.detect-desktop-changes.outputs.build_required == 'true' || needs.detect-desktop-changes.result != 'success') }}
     strategy:
       fail-fast: false
       matrix:
