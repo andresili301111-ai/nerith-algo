@@ -111,9 +111,6 @@ jobs:
             exit 1
           fi
           test -f "$RUNNER_TEMP/nerith-resume/changes.patch"
-          if [ ! -f "$RUNNER_TEMP/nerith-resume/full-branch.patch" ]; then
-            cp "$RUNNER_TEMP/nerith-resume/changes.patch" "$RUNNER_TEMP/nerith-resume/full-branch.patch"
-          fi
           python - "$RUNNER_TEMP/nerith-resume/changes.patch" "$RUNNER_TEMP/nerith-resume/full-branch.patch" <<'PY'
           from pathlib import PurePosixPath
           import re
@@ -196,7 +193,7 @@ jobs:
             BRANCH="nerith-autopilot/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
             if [ -n "$RESUME_HEAD_SHA" ] && git merge-base --is-ancestor "$RESUME_HEAD_SHA" origin/main; then
               RESUME_PATCH="$RUNNER_TEMP/nerith-resume/changes.patch"
-            elif [ "$HAS_FULL_BRANCH_PATCH" != "true" ] && [ -n "$RESUME_HEAD_SHA" ]; then
+            elif [ "$HAS_FULL_BRANCH_PATCH" != "true" ]; then
               echo "Checkpoint branch is missing and its full-branch patch is unavailable; refusing a lossy resume."
               exit 1
             fi
