@@ -27,6 +27,7 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         agent.WRITTEN_BYTES = 0
         agent.READ_BYTES = 0
         agent.FILE_READ_CALLS = 0
+        agent.READ_FILE_CACHE.clear()
         agent.OPEN_SOURCE_FILE_READS = 0
         agent.TOOL_HISTORY.clear()
         agent.LIST_FILES_CALLED = False
@@ -220,10 +221,10 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         (agent.ROOT / "tests").mkdir()
         fixture = agent.ROOT / "tests" / "safe_fixture.py"
         fixture.write_text(
-            "def helper(agent):\\n"
-            "    return agent.looks_secret\\n"
-            "def looks_secret(content):\\n"
-            "    return False\\n",
+            "def helper(agent):\n"
+            "    return agent.looks_secret\n"
+            "def looks_secret(content):\n"
+            "    return False\n",
             encoding="utf-8",
         )
         result = agent.read_file({"path": "tests/safe_fixture.py"})
@@ -348,7 +349,7 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
 
     def test_read_file_caches_unchanged_files_without_spending_budget(self) -> None:
         path = agent.ROOT / "src" / "cached.ts"
-        path.write_text("export const cached = true;\\n", encoding="utf-8")
+        path.write_text("export const cached = true;\n", encoding="utf-8")
         first = agent.read_file({"path": "src/cached.ts"})
         self.assertEqual(agent.FILE_READ_CALLS, 1)
         agent.FILE_READ_CALLS = agent.MAX_FILE_READ_CALLS
@@ -358,11 +359,11 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
 
     def test_write_invalidates_cached_file_content(self) -> None:
         path = agent.ROOT / "src" / "cached.ts"
-        path.write_text("export const value = 1;\\n", encoding="utf-8")
+        path.write_text("export const value = 1;\n", encoding="utf-8")
         first = agent.read_file({"path": "src/cached.ts"})
         agent.write_file({
             "path": "src/cached.ts",
-            "content": "export const value = 2;\\n",
+            "content": "export const value = 2;\n",
             "expected_sha256": first["sha256"],
         })
         second = agent.read_file({"path": "src/cached.ts"})
@@ -375,7 +376,9 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         ))
 
     def test_secret_scanner_detects_token_shaped_secret_not_generic_sk_hyphen(self) -> None:
-        self.assertTrue(agent.looks_secret("credential = sk-" + "A" * 24))
+        self.assertTrue(agent.looks_secret("value = sk-" + "A" * 24))
         self.assertFalse(agent.looks_secret("risk-based position sizing"))
-\n\nif __name__ == "__main__":
+
+
+if __name__ == "__main__":
     unittest.main()
