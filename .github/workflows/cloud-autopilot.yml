@@ -102,6 +102,15 @@ jobs:
           npm run doctor
           git diff --cached --check
 
+      - name: Ensure tests did not mutate staged source
+        if: success()
+        run: |
+          git diff --exit-code -- src tests docs
+          if [ -n "$(git ls-files --others --exclude-standard -- src tests docs)" ]; then
+            echo "Tests created unexpected untracked source files."
+            exit 1
+          fi
+
       - name: Detect source changes
         id: changes
         run: |
