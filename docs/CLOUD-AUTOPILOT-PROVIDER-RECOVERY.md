@@ -46,3 +46,7 @@ No third-party source code was copied into NERITH by this change. The implementa
 - Explicit daily quota evidence still stops the run and preserves the checkpoint; it does not retry repeatedly or bypass the provider allowance.
 - This update cannot guarantee Cloudflare availability. If the account has actually exhausted its shared daily allowance, a new run will remain blocked until Cloudflare restores capacity. If the 429 is a short-lived request/concurrency limit, the new classification, bounded retry, and enforced resume delay give the next attempt a materially better chance of starting.
 - The exact response headers/body from the earlier failed run were not available in its compact report, so the original 429 cannot retrospectively be classified more precisely than the evidence permits.
+
+## Regression evidence from the first post-change observation
+
+The manual Cloud Autopilot run 50517134986 was started from `main` before this recovery change was merged. Its logs show five HTTP 429 responses ending in the old terminal error `Temporary Cloudflare AI rate limit persisted after bounded retries`, with zero completed iterations and no source changes. This run therefore does not exercise the implementation in this pull request. The provider regression tests in `tests/test_cloud_autopilot_provider.py` cover repeated transient 429 responses, checkpointing the not-before timestamp, honoring `Retry-After`, and successful recovery after a short wait. The fix must be merged before a new Autopilot run can validate it end to end.
