@@ -791,5 +791,16 @@ class DurableAutopilotStateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "safe bounds"):
             agent.estimate_neurons(True, 1)
 
+    def test_workflow_resume_is_queued_validated_and_lossless(self) -> None:
+        workflow = (Path(__file__).resolve().parents[1] / ".github" / "workflows" /
+                    "cloud-autopilot.yml").read_text(encoding="utf-8")
+        self.assertIn("queue: max", workflow)
+        self.assertIn("CURRENT_WORKFLOW_ID", workflow)
+        self.assertIn("SELECTED_WORKFLOW_ID", workflow)
+        self.assertIn("git merge-base --is-ancestor", workflow)
+        self.assertIn("GIT binary patch", workflow)
+        self.assertIn("120000|160000", workflow)
+        self.assertNotIn('cp "$RUNNER_TEMP/nerith-resume/changes.patch" "$RUNNER_TEMP/nerith-resume/full-branch.patch"', workflow)
+
 if __name__ == "__main__":
     unittest.main()
