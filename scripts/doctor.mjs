@@ -175,7 +175,7 @@ const nativeChecks = [
     command: process.execPath,
     args: ["scripts/doctor/tauri-security.mjs"],
     hint: "Review CSP warnings; sensitive Tauri capabilities and unsafe CSP directives are blocking.",
-    advisoryExitCodes: [1],
+    advisoryExitCodes: [10],
   },
   {
     name: "Doctor Tauri security rule tests",
