@@ -82,7 +82,7 @@ async function main() {
   const errors = findings.filter((finding) => finding.severity === "error");
   console.log("Findings: " + findings.length + " · Errors: " + errors.length);
   if (errors.length > 0) process.exitCode = 2;
-  else process.exitCode = 1;
+  else process.exitCode = 10;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
