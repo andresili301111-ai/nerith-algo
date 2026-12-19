@@ -18,6 +18,13 @@ test("visual strategy builder adds and persists nodes", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Saved locally" })).toBeVisible();
 });
 
+test("builder will not save a crossover condition with missing inputs", async ({ page }) => {
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Builder", exact: true }).click();
+  await page.getByRole("button", { name: "Condition", exact: true }).click();
+  await page.getByRole("button", { name: "Save flow" }).click();
+  await expect(page.getByRole("alert")).toContainText("Connect both inputs");
+});
+
 test("CSV candles can be imported and simulated locally", async ({ page }) => {
   await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Backtesting", exact: true }).click();
   const closes = [10,10,10,10,10,11,12,13,14,15,14,13,12,11,10,9,8,7,6,5];
