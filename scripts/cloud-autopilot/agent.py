@@ -793,8 +793,17 @@ def call_model(messages: list, report: dict) -> dict:
                         f"Cloudflare Workers AI {category.replace('_', ' ')} rejected inference: {detail[:1000]}"
                     )
                 if category == "transient":
-                    delay = min(PROVIDER_RETRY_MAX_SECONDS,
-                                PROVIDER_RETRY_BASE_SECONDS * (2 ** min(attempt, 6)))
+                    provider_hint = provider_retry_after(response.headers)
+                    delay = (
+                        provider_hint if provider_hint is not None else min(
+                            PROVIDER_RETRY_MAX_SECONDS,
+                            PROVIDER_RETRY_BASE_SECONDS * (2 ** min(attempt, 6)),
+                        )
+                    )
+                    if delay > PROVIDER_RETRY_MAX_SECONDS:
+                        record_provider_failure(report, diagnostic, delay)
+                        save_checkpoint(messages, report, event_kind="provider_retry_deferred")
+                        raise ProviderBackoffDeferred(delay, diagnostic)
                     if attempt == MAX_PROVIDER_ATTEMPTS - 1:
                         deferred_delay = max(60.0, delay)
                         record_provider_failure(report, diagnostic, deferred_delay)
