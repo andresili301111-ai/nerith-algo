@@ -71,3 +71,37 @@ jobs:
           path: doctor-native-report.json
           if-no-files-found: ignore
           retention-days: 7
+
+  commit-resolved-lockfile:
+    name: Commit generated lockfile on agent PR branch
+    needs: native-backend
+    if: always() && needs.native-backend.result != 'cancelled' && github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'ai/embedded-agent-runtime-clean' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout the feature branch
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          persist-credentials: true
+      - name: Download generated Rust artifacts
+        uses: actions/download-artifact@v7
+        with:
+          name: nerith-resolved-cargo-lockfile
+          path: .nerith-generated
+      - name: Commit lockfile and formatted Rust source
+        env:
+          GITHUB_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          cp .nerith-generated/Cargo.lock src-tauri/Cargo.lock
+          cp .nerith-generated/src/agent.rs src-tauri/src/agent.rs
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src-tauri/Cargo.lock src-tauri/src/agent.rs
+          if git diff --cached --quiet; then
+            echo "Generated Rust artifacts already match the branch."
+            exit 0
+          fi
+          git commit -m "chore(ai): commit resolved Rust lockfile and formatting"
+          git push origin "HEAD:${GITHUB_HEAD_REF}"
