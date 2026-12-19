@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   validate:
-    name: Validate download website
+    name: Build and deploy web app
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
