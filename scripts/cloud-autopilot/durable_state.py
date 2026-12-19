@@ -126,12 +126,10 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
     report = payload.get("report")
     if not isinstance(messages, list) or not isinstance(report, dict):
         raise ValueError("Autopilot checkpoint is malformed; refusing unsafe resume")
-    if not 2 <= len(messages) <= 512:
+    if not 1 <= len(messages) <= 512:
         raise ValueError("Autopilot checkpoint message count is outside safe bounds")
     if not isinstance(messages[0], dict) or messages[0].get("role") != "system":
         raise ValueError("Autopilot checkpoint conversation is invalid")
-    if not isinstance(messages[1], dict) or messages[1].get("role") not in {"user", "assistant"}:
-        raise ValueError("Autopilot checkpoint is missing its initial task message")
     allowed_roles = {"system", "user", "assistant", "tool"}
     for message in messages:
         if not isinstance(message, dict) or message.get("role") not in allowed_roles:
@@ -185,6 +183,8 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
         or phase_state.get("phase") not in {"planning", "discovery", "implementation", "verification", "repair", "blocked", "completed"}
     ):
         raise ValueError("Autopilot checkpoint contains an invalid lifecycle phase")
+    if len(messages) < 2 or not isinstance(messages[1], dict) or messages[1].get("role") not in {"user", "assistant"}:
+        raise ValueError("Autopilot checkpoint is missing its initial task message")
     return messages, report
 
 
