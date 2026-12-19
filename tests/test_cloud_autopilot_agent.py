@@ -129,6 +129,8 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
     def test_daily_quota_detection_distinguishes_temporary_rate_limits(self) -> None:
         self.assertTrue(agent.is_daily_quota_error(429, "Daily Workers AI quota exceeded: neurons limit"))
         self.assertTrue(agent.is_daily_quota_error(400, "insufficient credits for this account"))
+        self.assertTrue(agent.is_daily_quota_error(429, "Daily neuron allowance exhausted"))
+        self.assertFalse(agent.is_daily_quota_error(400, "This model uses neurons internally"))
         self.assertFalse(agent.is_daily_quota_error(429, "rate limit exceeded; retry after 5 seconds"))
 
     def test_prompt_compaction_keeps_system_task_and_recent_tool_cycles(self) -> None:
