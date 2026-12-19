@@ -163,7 +163,6 @@ jobs:
 
       - name: Run independent final validation
         if: success() && steps.agent.outputs.quota_exhausted != 'true'
-        if: success()
         run: |
           npm run doctor
           git diff --cached --check
@@ -190,7 +189,6 @@ jobs:
 
       - name: Commit and open a reviewable pull request
         if: success() && steps.agent.outputs.quota_exhausted != 'true' && steps.changes.outputs.changed == 'true'
-        if: steps.changes.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPORT_PATH: ${{ runner.temp }}/nerith-autopilot-report.json
