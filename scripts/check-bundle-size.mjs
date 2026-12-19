@@ -33,7 +33,7 @@ try {
   for (const file of files) {
     const compressed = gzipSync(await readFile(file)).byteLength;
     const name = basename(file);
-    const group = /^index-[^.]+\\.(?:js|css)$/.test(name) ? "initial" : "deferred";
+    const group = /^index-[^.]+\.(?:js|css)$/.test(name) ? "initial" : "deferred";
     totals[group] += compressed;
     console.log(`[${group}] ${file}: ${format(compressed)} gzip`);
   }
