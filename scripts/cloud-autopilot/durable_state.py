@@ -109,16 +109,27 @@ def atomic_write_json(path: str | Path, payload: dict[str, Any]) -> None:
                 pass
 
 
+MAX_EVENT_LOG_BYTES = 2_000_000
+
+
 def append_jsonl(path: str | Path, event: dict[str, Any]) -> None:
-    """Append and fsync one structured lifecycle event; never rewrite prior events."""
+    """Append and fsync one bounded structured lifecycle event."""
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
+    if target.is_symlink():
+        raise ValueError("Event journal symlinks are not permitted")
     record = dict(event)
     record.setdefault("event_id", uuid.uuid4().hex)
     record.setdefault("timestamp", datetime.now(timezone.utc).isoformat())
     encoded = (json.dumps(record, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n").encode("utf-8")
-    descriptor = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    if len(encoded) > MAX_EVENT_LOG_BYTES:
+        raise ValueError("Event journal record exceeds the 2 MiB journal limit")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(str(target), flags, 0o600)
     try:
+        current_size = os.fstat(descriptor).st_size
+        if current_size + len(encoded) > MAX_EVENT_LOG_BYTES:
+            raise ValueError("Event journal reached its 2 MiB retention limit")
         with os.fdopen(descriptor, "ab", closefd=False) as handle:
             handle.write(encoded)
             handle.flush()
