@@ -347,9 +347,9 @@ export default function CodeEditorPage() {
 
   const visible = tree.filter((entry) => entry.path.split("/").slice(0, -1).every((_, index, parents) => expanded.has(parents.slice(0, index + 1).join("/"))));
 
-  return <section className="code-editor-page nerith-ide" aria-label="NERITH development environment">
+  return <section className="code-editor-page nerith-ide" aria-label="Code editor workspace">
     <div className="code-editor-heading">
-      <div><div className="eyebrow"><Code2 size={13} /> DEVELOPMENT ENVIRONMENT</div><h1>Code Editor<span className="heading-period">.</span></h1><p className="page-description">A project workspace for building and validating NERITH strategies.</p></div>
+      <div><div className="eyebrow"><Code2 size={13} /> CODE WORKSPACE</div><h1>Code Editor</h1><p className="page-description">A project workspace for building and validating NERITH strategies.</p></div>
       <div className="code-editor-actions">
         <button className="secondary-button" onClick={openFolder}><FolderOpen size={14} /> Open Folder</button>
         <button className="secondary-button" onClick={() => fileInput.current?.click()}><Upload size={14} /> Import</button>
