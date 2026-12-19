@@ -123,18 +123,20 @@ def looks_secret(content: str) -> bool:
         # Match standalone environment/config assignments and named code declarations.
         # Anchoring avoids matching test fixtures, function names, comments and string literals.
         assignment = re.match(
-            r"""^(?:export\\s+)?["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?\\s*[:=]""",
+            r"""^(?:export\s+)?["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?\s*[:=]""",
             stripped,
         )
         declaration = re.search(
-            r"\\b(?:const|let|var)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=",
+            r"\b(?:const|let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=",
             stripped,
         )
         names = [match.group(1) for match in (assignment, declaration) if match]
         if any(secret_key.search(name) for name in names):
             return True
 
-        if any(marker in line for marker in ("ghp_", "github_pat_", "sk-", "xoxb_", "xoxp_")):
+        if any(marker in line for marker in (
+            "ghp_", "github_pat_", "sk-", "xoxb_", "xoxp_", "xoxb-", "xoxp-"
+        )):
             return True
     return False
 
