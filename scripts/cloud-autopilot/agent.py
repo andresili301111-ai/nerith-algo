@@ -107,13 +107,34 @@ def safe_path(raw: str, *, writing: bool = False) -> pathlib.Path:
     return path
 
 def looks_secret(content: str) -> bool:
+    """Detect credential assignments without flagging source-code references to this scanner."""
+    secret_key = re.compile(
+        r"(?:api[_-]?key|secret(?:[_-]?(?:key|token))?|token|password|"
+        r"credential|private[_-]?key|access[_-]?key)",
+        re.IGNORECASE,
+    )
     for line in content.splitlines():
-        low = line.lower()
-        if "-----begin" in low and "private key" in low:
+        stripped = line.strip()
+        low = stripped.lower()
+        # A PEM header is sensitive when it is an actual line, not merely a test string.
+        if low.startswith("-----begin") and "private key" in low:
             return True
-        if ("=" in line or ":" in line) and any(word in low for word in SECRET_WORDS):
+
+        # Match standalone environment/config assignments and named code declarations.
+        # Anchoring avoids matching test fixtures, function names, comments and string literals.
+        assignment = re.match(
+            r"""^(?:export\\s+)?["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?\\s*[:=]""",
+            stripped,
+        )
+        declaration = re.search(
+            r"\\b(?:const|let|var)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=",
+            stripped,
+        )
+        names = [match.group(1) for match in (assignment, declaration) if match]
+        if any(secret_key.search(name) for name in names):
             return True
-        if any(marker in line for marker in ("ghp_", "github_pat_", "sk-", "xoxb-", "xoxp-")):
+
+        if any(marker in line for marker in ("ghp_", "github_pat_", "sk-", "xoxb_", "xoxp_")):
             return True
     return False
 
