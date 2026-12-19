@@ -27,7 +27,7 @@ MAX_TOOL_CALLS = 30
 MAX_FILES = 180
 MAX_FILE_BYTES = 80_000
 MAX_WRITE_BYTES = 120_000
-MAX_TOTAL_CONTEXT = 500_000
+MAX_TOTAL_CONTEXT = 220_000
 MAX_WRITES = 5
 MAX_TOTAL_WRITTEN = 300_000
 MAX_RESEARCH_CALLS = 6
@@ -44,6 +44,7 @@ SECRET_WORDS = (
 CHECK_RESULTS: list[dict] = []
 WRITE_COUNT = 0
 WRITTEN_BYTES = 0
+READ_BYTES = 0
 RESEARCH_CALLS = 0
 
 SYSTEM = """You are NERITH's autonomous software engineering agent.
@@ -130,13 +131,17 @@ def list_files(_args: dict) -> dict:
     return {"files": found, "truncated": False, "total_bytes": total}
 
 def read_file(args: dict) -> dict:
+    global READ_BYTES
     path = safe_path(args.get("path"))
     data = path.read_bytes()
     if len(data) > MAX_FILE_BYTES or b"\0" in data:
         raise ValueError("File is too large or binary")
+    if READ_BYTES + len(data) > MAX_TOTAL_CONTEXT:
+        raise ValueError("Agent read-context budget exhausted")
     content = data.decode("utf-8")
     if looks_secret(content):
         raise ValueError("Potential secret detected; file withheld")
+    READ_BYTES += len(data)
     return {"path": args["path"], "content": content, "sha256": hashlib.sha256(data).hexdigest()}
 
 def write_file(args: dict) -> dict:
@@ -352,7 +357,7 @@ def main() -> int:
     ]
     report = {"model": MODEL, "status": "started", "summary": "", "changed": [],
               "checks": CHECK_RESULTS, "limits": {"max_turns": MAX_TURNS, "max_tool_calls": MAX_TOOL_CALLS,
-              "max_writes": MAX_WRITES, "max_total_write_bytes": MAX_TOTAL_WRITTEN}}
+              "max_writes": MAX_WRITES, "max_total_write_bytes": MAX_TOTAL_WRITTEN, "max_context_bytes": MAX_TOTAL_CONTEXT}}
     tool_call_count = 0
     try:
         for _ in range(MAX_TURNS):
