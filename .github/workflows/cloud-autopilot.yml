@@ -252,6 +252,9 @@ jobs:
               elif [ "$AGENT_STATUS" = "budget_target_reached" ]; then
                 STOP_REASON="conservative_neuron_budget_reached"
                 echo "An explicitly configured local Neuron override was reached; preserving the checkpoint."
+              elif [ "$AGENT_STATUS" = "provider_backoff_deferred" ]; then
+                STOP_REASON="provider_retry_after_deferred"
+                echo "Cloudflare requested a longer Retry-After window; preserving state and deferring the next inference."
               else
                 STOP_REASON="workflow_time_budget"
                 echo "The safe workflow deadline was reached; preserving the checkpoint."
