@@ -40,6 +40,12 @@
           "src/styles.css",
           "src/vite-env.d.ts"
         ]
+      },
+      {
+        "name": "feature-agent",
+        "patterns": [
+          "src/features/agent/**"
+        ]
       }
     ],
     "rules": [
@@ -49,7 +55,8 @@
           "feature-backtesting",
           "feature-code-editor",
           "feature-strategies",
-          "shared"
+          "shared",
+          "feature-agent"
         ]
       },
       {
