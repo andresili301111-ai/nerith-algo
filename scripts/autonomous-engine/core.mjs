@@ -29,6 +29,12 @@ export function validateTask(task) {
   if (!Array.isArray(task.forbiddenPaths) || !task.forbiddenPaths.every(isSafeRelativePath)) {
     errors.push("forbiddenPaths must be an array of safe relative paths.");
   }
+  if (Array.isArray(task.allowedPaths) && Array.isArray(task.forbiddenPaths) &&
+      task.allowedPaths.some((allowed) => task.forbiddenPaths.some((forbidden) =>
+        allowed === forbidden || allowed.startsWith(forbidden + "/") || forbidden.startsWith(allowed + "/")
+      ))) {
+    errors.push("allowedPaths must not overlap forbiddenPaths.");
+  }
   if (!Array.isArray(task.acceptanceCriteria) || task.acceptanceCriteria.length === 0 ||
       !task.acceptanceCriteria.every((item) => typeof item === "string" && item.trim().length >= 5 && item.length <= 500)) {
     errors.push("acceptanceCriteria must contain non-empty, bounded strings.");
