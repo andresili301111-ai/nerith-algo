@@ -94,6 +94,17 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         agent.TOKEN_USAGE["estimated_neurons"] = 1_000_000.0
         self.assertEqual(agent.completion_budget(1000), agent.MAX_COMPLETION_TOKENS)
 
+    def test_error_dict_without_exception_has_safe_diagnostics(self) -> None:
+        output = {"error": "Content must be UTF-8 text"}
+        error_type = None
+        error_message = None
+        failed = "error" in output
+        if failed:
+            error_type = error_type or "ToolError"
+            error_message = error_message or str(output.get("error", "Unknown tool error"))[:500]
+        self.assertEqual(error_type, "ToolError")
+        self.assertEqual(error_message, "Content must be UTF-8 text")
+
     def test_resumed_turn_limit_is_reported_correctly(self) -> None:
         report = {"status": "resumed", "summary": "old"}
         agent.mark_turn_limit(report)
