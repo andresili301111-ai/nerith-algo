@@ -25,7 +25,7 @@ MAX_PROMPT_TOOL_CYCLES = 3
 MAX_COMPLETION_TOKENS = 1200
 MODEL_INPUT_NEURONS_PER_MILLION = 5500
 MODEL_OUTPUT_NEURONS_PER_MILLION = 36400
-DAILY_NEURON_BUDGET = int(os.environ.get("NERITH_DAILY_NEURON_BUDGET", "9500"))
+DAILY_NEURON_BUDGET = max(0, int(os.environ.get("NERITH_DAILY_NEURON_BUDGET", "0")))
 USAGE_LEDGER = pathlib.Path(os.environ.get("NERITH_USAGE_LEDGER_PATH", "/tmp/nerith-autopilot-usage.json"))
 ACCOUNT = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
 TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
@@ -436,7 +436,7 @@ class QuotaExhausted(RuntimeError):
 
 
 class QuotaBudgetReached(RuntimeError):
-    """The agent reached its conservative local daily Neuron budget."""
+    """An explicitly configured optional local Neuron budget was reached."""
 
 
 class TimeBudgetReached(RuntimeError):
@@ -479,7 +479,9 @@ def load_usage_ledger() -> None:
 def save_usage_ledger() -> None:
     USAGE_LEDGER.parent.mkdir(parents=True, exist_ok=True)
     payload = {"utc_date": time.strftime("%Y-%m-%d", time.gmtime()),
-               "model": MODEL, "daily_budget_neurons": DAILY_NEURON_BUDGET,
+               "model": MODEL,
+               "daily_budget_neurons": DAILY_NEURON_BUDGET or None,
+               "budget_source": "optional_local_override" if DAILY_NEURON_BUDGET else "provider_enforced",
                **TOKEN_USAGE}
     temporary = USAGE_LEDGER.with_suffix(".tmp")
     temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -487,7 +489,9 @@ def save_usage_ledger() -> None:
 
 
 def completion_budget(prompt_tokens: int) -> int:
-    """Fit the next completion into the remaining conservative Neuron budget."""
+    """Use the model limit by default; optionally honor an explicit local safety override."""
+    if DAILY_NEURON_BUDGET <= 0:
+        return MAX_COMPLETION_TOKENS
     spent = float(TOKEN_USAGE.get("estimated_neurons", 0.0))
     remaining = DAILY_NEURON_BUDGET - spent
     input_cost = estimate_neurons(prompt_tokens, 0)
@@ -509,6 +513,13 @@ def is_daily_quota_error(status: int, detail: str) -> bool:
                "not enough neurons", "insufficient credits", "billing limit",
                "exceeded your plan", "resource exhausted", "usage limit for the day")
     return any(marker in text for marker in markers)
+
+
+def mark_turn_limit(report: dict) -> None:
+    """Mark both fresh and resumed sessions consistently when their turn slice ends."""
+    if report.get("status") in ("started", "resumed"):
+        report["status"] = "turn_limit"
+        report["summary"] = "Agent reached the bounded model-turn limit."
 
 
 def compact_messages(messages: list, report: dict) -> list:
@@ -662,8 +673,11 @@ def main() -> int:
         report["checks"] = CHECK_RESULTS
         report["current_change_checks"] = CURRENT_CHANGE_CHECKS
         report["status"] = "resumed"
-        report["summary"] = "Resumed from a saved quota checkpoint."
+        report["summary"] = "Resumed from a saved checkpoint."
+        TOOL_HISTORY.extend(resumed_report.get("tool_history", [])[-36:])
     tool_call_count = 0
+    last_tool_error_signature = None
+    consecutive_tool_errors = 0
     try:
         for _ in range(MAX_TURNS):
             enforce_time_budget()
@@ -709,22 +723,46 @@ def main() -> int:
                     else:
                         raise ValueError("Unknown tool")
                 except Exception as error:
-                    output = {"error": str(error)[:2000]}
-                TOOL_HISTORY.append({
-                    "tool": name,
-                    "input": {key: (str(value)[:180] if isinstance(value, str) else value)
-                              for key, value in args.items() if key in {"path", "name", "query", "full_name"}},
-                    "success": "error" not in output,
-                })
+                    error_message = str(error)[:500]
+                    error_type = type(error).__name__
+                    output = {"error": error_message}
+                failed = "error" in output
+                safe_input = {key: (str(value)[:180] if isinstance(value, str) else value)
+                              for key, value in args.items()
+                              if key in {"path", "name", "query", "full_name"}}
+                history_item = {"tool": name, "input": safe_input, "success": not failed}
+                if failed:
+                    history_item["error_type"] = error_type
+                    history_item["error_message"] = error_message
+                    signature = json.dumps(
+                        {"tool": name, "input": safe_input,
+                         "error_type": error_type, "error_message": error_message},
+                        sort_keys=True, ensure_ascii=False,
+                    )
+                    if signature == last_tool_error_signature:
+                        consecutive_tool_errors += 1
+                    else:
+                        last_tool_error_signature = signature
+                        consecutive_tool_errors = 1
+                else:
+                    last_tool_error_signature = None
+                    consecutive_tool_errors = 0
+                TOOL_HISTORY.append(history_item)
                 messages.append({"role":"tool","tool_call_id":call.get("id",""),
                                  "content":json.dumps(output, ensure_ascii=False)})
+                if consecutive_tool_errors >= 2:
+                    report["status"] = "tool_error_loop"
+                    report["summary"] = (
+                        f"Stopped after the same {name} tool error repeated twice; "
+                        "diagnostics and checkpoint were preserved instead of retrying blindly."
+                    )
+                    report["checkpoint_saved"] = True
+                    break
                 if name == "finish" or report["status"] == "tool_budget_exhausted":
                     break
-            if report["status"] in ("finished", "tool_budget_exhausted"):
+            if report["status"] in ("finished", "tool_budget_exhausted", "tool_error_loop"):
                 break
-        if report["status"] == "started":
-            report["status"] = "turn_limit"
-            report["summary"] = "Agent reached the bounded model-turn limit."
+        mark_turn_limit(report)
     except QuotaExhausted as error:
         report["status"] = "quota_exhausted"
         report["summary"] = str(error)[:2000]
@@ -759,21 +797,27 @@ def main() -> int:
         report["tool_history"] = TOOL_HISTORY[-36:]
         report["tool_calls"] = tool_call_count
         report["token_usage"] = TOKEN_USAGE
-        report["neuron_budget"] = {"daily_target": DAILY_NEURON_BUDGET,
-                                   "estimated_spent": TOKEN_USAGE.get("estimated_neurons", 0.0),
-                                   "remaining_to_target": max(0.0, DAILY_NEURON_BUDGET - float(TOKEN_USAGE.get("estimated_neurons", 0.0))),
-                                   "account_usage_is_shared": True,
-                                   "account_level_exact_neurons_available": False}
+        report["neuron_budget"] = {
+            "daily_target": DAILY_NEURON_BUDGET or None,
+            "estimated_spent": TOKEN_USAGE.get("estimated_neurons", 0.0),
+            "remaining_to_target": (
+                max(0.0, DAILY_NEURON_BUDGET - float(TOKEN_USAGE.get("estimated_neurons", 0.0)))
+                if DAILY_NEURON_BUDGET else None
+            ),
+            "budget_source": "optional_local_override" if DAILY_NEURON_BUDGET else "provider_enforced",
+            "account_usage_is_shared": True,
+            "account_level_exact_neurons_available": False
+        }
         save_usage_ledger()
         REPORT.parent.mkdir(parents=True, exist_ok=True)
         REPORT.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False, indent=2))
     if report["status"] in ("quota_exhausted", "budget_target_reached", "time_budget_reached"):
         return 75
-    if report["status"] in ("turn_limit", "tool_budget_exhausted"):
+    if report["status"] in ("turn_limit", "tool_budget_exhausted", "tool_error_loop"):
         report["checkpoint_saved"] = True
         save_checkpoint(messages, report)
-        return 76
+        return 76 if report["status"] in ("turn_limit", "tool_budget_exhausted") else 1
     if report["status"] != "finished":
         return 1
     if report["status"] == "finished" and CHECKPOINT.exists():
