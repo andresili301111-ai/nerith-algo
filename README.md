@@ -72,6 +72,20 @@ GitHub Actions runs frontend validation, Rust workspace checks, and native insta
 - Dependabot updates for npm packages and GitHub Actions.
 - Automatically maintained draft release notes.
 
+### Cloud Autopilot
+
+NERITH also has a bounded AI coding cycle that runs on GitHub's `ubuntu-latest` hosted runner. It does not require a Mac, a local computer to remain switched on, or a paid AI fallback.
+
+- Cloudflare Workers AI uses `@cf/zai-org/glm-4.7-flash`; the workflow expects the repository secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`.
+- Runs once daily; manual dispatch from **Actions → NERITH Cloud Autopilot → Run workflow** accepts an optional engineering task. The repository owner can also open an issue titled exactly `[NERITH AUTOPILOT RUN]` and put the requested task in its body.
+- The agent inspects the codebase, searches and compares relevant public GitHub projects, checks declared licences and activity, and can inspect small source files only from repositories with a GitHub-reported allowlisted permissive license before adapting a pattern.
+- It can edit only `src/`, `tests/` and `docs/`. It cannot change workflows, dependencies, lockfiles, Rust/Tauri code, scripts, secrets, or run arbitrary shell commands.
+- Each run is bounded to 12 model turns, 30 tool calls, six open-source research calls, five file writes and 300 KiB of total writes.
+- Changed code must pass the agent's `npm run doctor` and diff checks, followed by an independent full doctor run in the workflow.
+- Successful changes are published as a reviewable pull request. The agent never merges its own PR; repository checks and the established review/merge process remain in force.
+
+The workflow is designed to stay within the free GitHub Actions and Cloudflare Workers AI allowances. Free usage is quota-limited, not guaranteed unlimited: if an allowance or rate limit is reached, the run stops rather than switching to a paid provider. The daily schedule is not a 24/7 coding session.
+
 ## Product principles
 
 - Desktop-first, dark black/grey visual system, restrained density.
@@ -81,14 +95,14 @@ GitHub Actions runs frontend validation, Rust workspace checks, and native insta
 - Never commit API keys, passwords, private keys, or `.env` files.
 - Use minimum exchange API permissions; withdrawal permissions must never be enabled.
 - Never claim exchange compatibility until an integration has been implemented and tested.
-- Clearly distinguish sample data, paper trading, and live trading.
+- Clearly distinguish sample data, simulation and real trading.
 
 ## Initial structure
 
 ```
 src/
   App.tsx          # application shell, navigation, first dashboard
-  main.tsx         # React entry point
+  main.tsx         # entry point
   styles.css       # dark design system
 src-tauri/
   src/             # native Rust backend

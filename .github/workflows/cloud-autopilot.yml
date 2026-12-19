@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "17 6 * * *"
   workflow_dispatch:
+    inputs:
+      task:
+        description: "Optional engineering task for NERITH Autopilot (leave empty for autonomous maintenance)"
+        required: false
+        type: string
   issues:
     types: [opened]
 
@@ -18,10 +23,9 @@ concurrency:
 jobs:
   autonomous-engineering:
     name: Cloud AI engineering cycle
-    # Issue-based dispatch is restricted to the repository owner and an exact command title.
     if: github.event_name != 'issues' || (github.event.issue.title == '[NERITH AUTOPILOT RUN]' && github.event.issue.user.login == github.repository_owner)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - name: Checkout default branch
         uses: actions/checkout@v7
@@ -43,20 +47,69 @@ jobs:
       - name: Install project dependencies
         run: npm ci --no-audit --no-fund
 
-      - name: Run bounded cloud AI agent
+      - name: Install browser for the full regression suite
+        run: npx playwright install --with-deps chromium
+
+      - name: Validate the agent before execution
+        run: python3 -m py_compile scripts/cloud-autopilot/agent.py
+      - name: Run cloud agent safety tests
+        run: python3 -m unittest discover -s tests -p 'test_cloud_autopilot_agent.py' -v
+
+      - name: Run bounded Cloudflare AI engineering agent
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           NERITH_REPORT_PATH: ${{ runner.temp }}/nerith-autopilot-report.json
+          NERITH_TASK: ${{ github.event_name == 'issues' && github.event.issue.body || github.event.inputs.task || '' }}
         run: python scripts/cloud-autopilot/agent.py
 
       - name: Stage permitted source changes
         run: git add src tests docs
 
-      - name: Validate generated changes
+      - name: Validate agent report and verification evidence
+        env:
+          REPORT_PATH: ${{ runner.temp }}/nerith-autopilot-report.json
         run: |
-          npm run build
+          python - <<'PY'
+          import json
+          import os
+          import subprocess
+
+          with open(os.environ["REPORT_PATH"], encoding="utf-8") as handle:
+              report = json.load(handle)
+
+          if report.get("status") != "finished":
+              raise SystemExit(f"Agent did not finish cleanly: {report.get('status')}")
+
+          changed = subprocess.run(
+              ["git", "diff", "--cached", "--quiet"],
+              check=False,
+          ).returncode != 0
+
+          if changed:
+              checks = report.get("checks", [])
+              passed = {item.get("check") for item in checks if item.get("success") is True}
+              missing = {"doctor", "diff"} - passed
+              if missing:
+                  raise SystemExit("Agent changes lack successful checks: " + ", ".join(sorted(missing)))
+
+          print("Agent report accepted; source changes are within the guarded workflow.")
+          PY
+
+      - name: Run independent final validation
+        if: success()
+        run: |
+          npm run doctor
           git diff --cached --check
+
+      - name: Ensure tests did not mutate staged source
+        if: success()
+        run: |
+          git diff --exit-code -- src tests docs
+          if [ -n "$(git ls-files --others --exclude-standard -- src tests docs)" ]; then
+            echo "Tests created unexpected untracked source files."
+            exit 1
+          fi
 
       - name: Detect source changes
         id: changes
@@ -75,7 +128,7 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
-          BRANCH="nerith-autopilot/${GITHUB_RUN_ID}"
+          BRANCH="nerith-autopilot/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           git switch -c "$BRANCH"
           git add src tests docs
           if git diff --cached --quiet; then
@@ -92,7 +145,7 @@ jobs:
             --base main \
             --head "$BRANCH" \
             --title "NERITH Autopilot: automated engineering improvement" \
-            --body "$(printf '## NERITH Cloud Autopilot\n\n%s\n\n### Validation\n- Cloud AI agent completed.\n- npm run build passed.\n- git diff --check passed.\n\nThis PR is intentionally not auto-merged. All repository-required checks and human review remain in force.' "$SUMMARY")"
+            --body "$(printf '## NERITH Cloud Autopilot\n\n%s\n\n### Validation\n- Cloudflare Workers AI agent completed.\n- Agent doctor + diff checks passed.\n- Independent npm run doctor passed.\n- Source changes are restricted to src/, tests/ and docs/.\n\nThis PR is intentionally not auto-merged. All repository-required checks and human review remain in force.' "$SUMMARY")"
 
       - name: Upload agent report
         if: always()
@@ -103,7 +156,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Write run summary
+      - name: Write workflow summary
         if: always()
         env:
           REPORT_PATH: ${{ runner.temp }}/nerith-autopilot-report.json
