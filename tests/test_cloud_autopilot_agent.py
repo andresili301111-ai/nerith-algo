@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import importlib.util
 import os
@@ -25,6 +26,8 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         agent.WRITE_COUNT = 0
         agent.WRITTEN_BYTES = 0
         agent.READ_BYTES = 0
+        agent.RESEARCH_CALLS = 0
+        agent.INSPECTED_REPOS.clear()
         agent.CHECK_RESULTS.clear()
 
     def tearDown(self) -> None:
@@ -83,6 +86,29 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         agent.read_file({"path": "src/part1.txt"})
         with self.assertRaises(ValueError):
             agent.read_file({"path": "src/part2.txt"})
+
+
+    def test_open_source_code_requires_verified_permissive_license(self) -> None:
+        with self.assertRaises(ValueError):
+            agent.read_open_source_file({"full_name": "owner/repo", "path": "src/index.ts"})
+
+        agent.INSPECTED_REPOS["owner/repo"] = {"license": "GPL-3.0", "branch": "main"}
+        with self.assertRaises(ValueError):
+            agent.read_open_source_file({"full_name": "owner/repo", "path": "src/index.ts"})
+
+    def test_open_source_file_is_read_only_after_license_check(self) -> None:
+        agent.INSPECTED_REPOS["owner/repo"] = {"license": "MIT", "branch": "main"}
+        source = b"export const safeExample = true;"
+        payload = {
+            "type": "file",
+            "encoding": "base64",
+            "content": base64.b64encode(source).decode("ascii"),
+        }
+        with mock.patch.object(agent, "github_get", return_value=payload):
+            result = agent.read_open_source_file({"full_name": "owner/repo", "path": "src/index.ts"})
+
+        self.assertEqual(result["license_spdx"], "MIT")
+        self.assertEqual(result["content"], source.decode("utf-8"))
 
     def test_only_fixed_validation_commands_are_available(self) -> None:
         with self.assertRaises(ValueError):
