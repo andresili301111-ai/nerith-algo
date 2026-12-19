@@ -61,6 +61,23 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         self.assertTrue(agent.looks_secret("-----BEGIN PRIVATE KEY-----"))
         self.assertFalse(agent.looks_secret("export function calculateTotal(value: number)"))
 
+    def test_secret_scanner_does_not_flag_test_source_literals(self) -> None:
+        (agent.ROOT / "tests").mkdir()
+        fixture = agent.ROOT / "tests" / "safe_fixture.py"
+        fixture.write_text(
+            'self.assertTrue(agent.looks_secret("CLOUDFLARE_API_" + "TOKEN=" + "placeholder"))\\n'
+            'self.assertTrue(agent.looks_secret("-----BEGIN PRIVATE KEY-----"))\\n'
+            'def looks_secret(content):\\n',
+            encoding="utf-8",
+        )
+        result = agent.read_file({"path": "tests/safe_fixture.py"})
+        self.assertIn("looks_secret", result["content"])
+
+    def test_secret_assignments_and_pem_headers_are_still_blocked(self) -> None:
+        self.assertTrue(agent.looks_secret("CLOUDFLARE_API_TOKEN=placeholder"))
+        self.assertTrue(agent.looks_secret('const API_TOKEN = "placeholder"'))
+        self.assertTrue(agent.looks_secret("-----BEGIN PRIVATE KEY-----"))
+
     def test_write_requires_the_exact_previously_read_hash(self) -> None:
         path = agent.ROOT / "src" / "example.ts"
         original = "export const value = 1;\n"
