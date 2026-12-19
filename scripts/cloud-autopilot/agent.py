@@ -59,6 +59,7 @@ MODEL = "@cf/zai-org/glm-4.7-flash"
 MAX_TURNS = 40
 MAX_TOOL_CALLS = 72
 MAX_FILES = 180
+MAX_DISCOVERY_ENTRIES = 5_000
 MAX_FILE_BYTES = 80_000
 MAX_WRITE_BYTES = 120_000
 MAX_TOTAL_CONTEXT = 500_000
@@ -212,13 +213,16 @@ def list_files(_args: dict) -> dict:
     LIST_FILES_CALLED = True
     found = []
     total = 0
+    visited_entries = 0
     for root_name in ALLOWED_ROOTS:
         base = ROOT / root_name
         if base.is_symlink() or not base.is_dir():
             continue
         for path in base.rglob("*"):
-            if len(found) >= MAX_FILES or total >= MAX_TOTAL_CONTEXT:
-                return {"files": found, "truncated": True}
+            visited_entries += 1
+            if (visited_entries > MAX_DISCOVERY_ENTRIES
+                    or len(found) >= MAX_FILES or total >= MAX_TOTAL_CONTEXT):
+                return {"files": found, "truncated": True, "total_bytes": total}
             if not path.is_file() or path.is_symlink():
                 continue
             rel = path.relative_to(ROOT)
@@ -243,7 +247,12 @@ def list_files(_args: dict) -> dict:
                 continue
             found.append(rel.as_posix())
             total += size
-    return {"files": found, "truncated": False, "total_bytes": total}
+    return {
+        "files": found,
+        "truncated": len(found) >= MAX_FILES or total >= MAX_TOTAL_CONTEXT
+                    or visited_entries >= MAX_DISCOVERY_ENTRIES,
+        "total_bytes": total,
+    }
 
 def read_file(args: dict) -> dict:
     global READ_BYTES, FILE_READ_CALLS
