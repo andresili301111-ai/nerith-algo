@@ -86,7 +86,7 @@ struct AgentRunSummary {
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct AgentCheckResult {
+pub struct AgentCheckResult {
     check: String,
     success: bool,
     exit_code: Option<i32>,
@@ -225,7 +225,7 @@ fn provider() -> Result<Arc<dyn Provider>> {
 }
 
 fn invalid(message: impl Into<String>) -> ErrorData {
-    ErrorData::invalid_params(message.into(), None)
+    ErrorData::internal_error(message.into(), None)
 }
 
 fn safe_relative(input: &str) -> Result<PathBuf, ErrorData> {
@@ -241,7 +241,7 @@ fn safe_relative(input: &str) -> Result<PathBuf, ErrorData> {
     for part in path.components() {
         if let Component::Normal(name) = part {
             let name = name.to_string_lossy().to_ascii_lowercase();
-            if matches!(
+            if name.starts_with(".env") || name.contains("token") || matches!(
                 name.as_str(),
                 ".git" | ".github" | ".env" | "secrets" | "credentials"
                     | "node_modules" | "target" | "dist" | ".next" | ".venv"
