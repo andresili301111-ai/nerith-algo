@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState } from "react";
-import { ArrowRight, Activity, Bot, Code2, Info, Database, LayoutDashboard, LineChart, Settings2, SlidersHorizontal, X } from "lucide-react";
+import { Activity, Bot, Code2, Info, Database, LayoutDashboard, LineChart, Settings2, SlidersHorizontal, X } from "lucide-react";
 import StrategiesPage from "./features/strategies/StrategiesPage";
 import StrategyBuilder from "./features/strategies/StrategyBuilder";
 import BacktestingPage from "./features/backtesting/BacktestingPage";
