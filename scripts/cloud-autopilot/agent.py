@@ -168,10 +168,12 @@ HARD SAFETY, LEGAL AND REPOSITORY BOUNDARIES
 """
 
 def safe_path(raw: str, *, writing: bool = False) -> pathlib.Path:
-    if not isinstance(raw, str) or not raw or "\\" in raw or "\x00" in raw:
+    if (not isinstance(raw, str) or not raw or len(raw) > 1000 or "\\" in raw
+            or any(ord(char) < 32 for char in raw)):
         raise ValueError("Invalid relative path")
+    raw_parts = raw.split("/")
     rel = pathlib.PurePosixPath(raw)
-    if rel.is_absolute() or any(p in ("", ".", "..") for p in rel.parts):
+    if rel.is_absolute() or any(part in ("", ".", "..") for part in raw_parts):
         raise ValueError("Absolute paths and traversal are blocked")
     if any(p.lower() in EXCLUDED or p.lower().startswith(".env") for p in rel.parts):
         raise ValueError("Protected path")
@@ -240,6 +242,8 @@ def list_files(_args: dict) -> dict:
             if not path.is_file() or path.is_symlink():
                 continue
             rel = path.relative_to(ROOT)
+            if "\\" in rel.as_posix() or any(ord(char) < 32 for char in rel.as_posix()):
+                continue
             if len(rel.parts) > 10:
                 continue
             current = ROOT
@@ -495,7 +499,7 @@ def edit_file(args: dict) -> dict:
     return result
 
 def run_check(args: dict, report: dict | None = None) -> dict:
-    name = args.get("name")
+    name = args.get("name") if isinstance(args, dict) else None
     commands = {
         "doctor": ["npm", "run", "doctor"],
         "build": ["npm", "run", "build"],
@@ -503,7 +507,7 @@ def run_check(args: dict, report: dict | None = None) -> dict:
         "bundle": ["npm", "run", "check:bundle"],
         "diff": ["git", "diff", "--check"],
     }
-    if name not in commands:
+    if not isinstance(name, str) or name not in commands:
         raise ValueError("Only doctor, build, e2e, bundle and diff checks are available")
     if name in {"doctor", "diff"} and WRITE_COUNT == 0 and not (report or {}).get("changed"):
         raise ValueError("Run doctor and diff only after a source edit; finish without edits if no change is warranted")
@@ -606,7 +610,8 @@ def search_open_source(args: dict) -> dict:
         if not isinstance(item, dict):
             continue
         full_name = item.get("full_name")
-        if not isinstance(full_name, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", full_name):
+        if (not isinstance(full_name, str) or len(full_name) > 200
+            or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", full_name)):
             continue
         license_data = item.get("license") or {}
         if not isinstance(license_data, dict):
