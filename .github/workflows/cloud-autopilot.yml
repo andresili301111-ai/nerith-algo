@@ -192,6 +192,7 @@ jobs:
           COMPLETED=0
           QUOTA_EXHAUSTED=false
           CHECKPOINT_SAVED=false
+          AGENT_ERROR=false
           STOP_REASON="safe_stop"
           ORIGINAL_TASK="$NERITH_TASK_INPUT"
 
@@ -258,8 +259,18 @@ jobs:
             fi
 
             if [ "$agent_code" -ne 0 ]; then
-              echo "Cloud Autopilot iteration $iteration failed with exit code $agent_code."
-              exit "$agent_code"
+              AGENT_ERROR=true
+              if [ -s "$NERITH_CHECKPOINT_PATH" ]; then
+                CHECKPOINT_SAVED=true
+                STOP_REASON="agent_error_with_checkpoint"
+                echo "Agent failed, but a prior resumable checkpoint exists; preserving the unfinished task and completed commits."
+              else
+                echo "Agent failed without a checkpoint; discarding only the unfinished iteration and preserving completed commits."
+                git reset --hard HEAD
+                git clean -fd -- src tests docs
+                STOP_REASON="agent_error_discarded_incomplete_iteration"
+              fi
+              break
             fi
 
             python - "$NERITH_REPORT_PATH" <<'PY'
@@ -327,7 +338,7 @@ jobs:
             fi
           done
 
-          export REPORTS_PATH STOP_REASON QUOTA_EXHAUSTED COMPLETED BRANCH MAX_TOTAL_FILES MAX_TOTAL_DIFF_BYTES
+          export REPORTS_PATH STOP_REASON QUOTA_EXHAUSTED COMPLETED BRANCH MAX_TOTAL_FILES MAX_TOTAL_DIFF_BYTES AGENT_ERROR
           python - "$RUNNER_TEMP/nerith-autopilot-report.json" <<'PY'
           import json
           import os
@@ -354,6 +365,7 @@ jobs:
               "completed_iterations": int(os.environ["COMPLETED"]),
               "stop_reason": os.environ["STOP_REASON"],
               "quota_exhausted": os.environ["QUOTA_EXHAUSTED"] == "true",
+              "agent_error": os.environ["AGENT_ERROR"] == "true",
               "iteration_safety_cap": None,
               "workflow_timeout_minutes": 330,
               "autopilot_budget_minutes": 265,
@@ -373,6 +385,7 @@ jobs:
           echo "quota_exhausted=$QUOTA_EXHAUSTED" >> "$GITHUB_OUTPUT"
           echo "completed_iterations=$COMPLETED" >> "$GITHUB_OUTPUT"
           echo "stop_reason=$STOP_REASON" >> "$GITHUB_OUTPUT"
+          echo "agent_error=$AGENT_ERROR" >> "$GITHUB_OUTPUT"
           if [ "$CHECKPOINT_SAVED" = "true" ] && [ -s "$NERITH_CHECKPOINT_PATH" ]; then
             echo "checkpoint_saved=true" >> "$GITHUB_OUTPUT"
           else
@@ -513,6 +526,12 @@ jobs:
           path: ${{ runner.temp }}/nerith-autopilot-report.json
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: Mark run failed after preserving completed work and checkpoints
+        if: steps.agent.outputs.agent_error == 'true'
+        run: |
+          echo "An agent iteration failed. Completed work and any resumable checkpoint were preserved; inspect the iteration report."
+          exit 1
 
       - name: Write workflow summary
         if: always()
