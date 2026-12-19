@@ -81,6 +81,7 @@ impl MachineSession for AgentSession {
 #[derive(Default)]
 struct AgentRunSummary {
     changed_files: Vec<String>,
+    new_files: Vec<String>,
     checks: Vec<AgentCheckResult>,
 }
 
@@ -534,6 +535,9 @@ impl AsyncTool<AgentSession> for WriteFile {
             if !summary.changed_files.contains(&input.path) {
                 summary.changed_files.push(input.path.clone());
             }
+            if created && !summary.new_files.contains(&input.path) {
+                summary.new_files.push(input.path.clone());
+            }
         }
         Ok(WriteFileOutput { path: input.path, sha256: sha256(input.content.as_bytes()), created })
     }
@@ -695,6 +699,7 @@ pub struct AgentTaskResult {
     pub model: String,
     pub final_text: String,
     pub changed_files: Vec<String>,
+    pub diff: String,
     pub checks: Vec<AgentCheckResult>,
 }
 
@@ -793,13 +798,36 @@ pub async fn agent_run_task(
     drop(emitter);
     let _ = event_task.await;
     let completed = run_result.map_err(|error| format!("Agent runtime failed: {error:#}"))?;
-    let summary = completed.summary.lock()
-        .map_err(|_| "Agent summary is unavailable.".to_string())?;
+    let (changed_files, new_files, checks) = {
+        let summary = completed.summary.lock()
+            .map_err(|_| "Agent summary is unavailable.".to_string())?;
+        (summary.changed_files.clone(), summary.new_files.clone(), summary.checks.clone())
+    };
+    let mut diff = GitDiff::invoke(&completed, GitDiffInput::default())
+        .await
+        .map_err(|error| error.to_string())?
+        .diff;
+    for path in new_files {
+        if let Ok(file_path) = resolve_existing(&completed.workspace, &path) {
+            if let Ok(contents) = fs::read_to_string(file_path) {
+                diff.push_str("\n--- /dev/null\n+++ b/");
+                diff.push_str(&path);
+                diff.push_str("\n");
+                for line in contents.lines() {
+                    diff.push('+');
+                    diff.push_str(line);
+                    diff.push('\n');
+                }
+            }
+        }
+    }
+    truncate_utf8(&mut diff, 48 * 1024);
     Ok(AgentTaskResult {
         model: model.to_string(),
         final_text: final_assistant_text(&completed.conversation),
-        changed_files: summary.changed_files.clone(),
-        checks: summary.checks.clone(),
+        changed_files,
+        diff,
+        checks,
     })
 }
 
