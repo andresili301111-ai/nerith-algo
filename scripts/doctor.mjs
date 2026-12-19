@@ -80,6 +80,12 @@ function hasFindingData(value) {
   return false;
 }
 
+function getFallowArchitectureStatus(result) {
+  const report = parseFallowAudit(result);
+  if (!report) return "failed";
+  return hasFindingData(report) ? "failed" : "passed";
+}
+
 function getFallowFullStatus(result) {
   const report = parseFallowAudit(result);
   if (!report) return "failed";
@@ -104,7 +110,7 @@ function getOxlintStatus(result) {
 
 const reportStatusHandlers = {
   "fallow-audit": getFallowAuditStatus,
-  "fallow-architecture": (result) => parseFallowAudit(result) && !hasFindingData(parseFallowAudit(result)) ? "passed" : "failed",
+  "fallow-architecture": getFallowArchitectureStatus,
   "fallow-full": getFallowFullStatus,
   "fallow-security": getFallowSecurityStatus,
   oxlint: getOxlintStatus,
