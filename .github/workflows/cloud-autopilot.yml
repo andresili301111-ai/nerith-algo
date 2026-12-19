@@ -30,7 +30,7 @@ jobs:
     name: Cloud AI engineering cycle
     if: github.event_name != 'issues' || (github.event.issue.title == '[NERITH AUTOPILOT RUN]' && github.event.issue.user.login == github.repository_owner)
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 330
     steps:
       - name: Checkout default branch
         uses: actions/checkout@v7
@@ -90,6 +90,9 @@ jobs:
           git apply --check "$RUNNER_TEMP/nerith-resume/changes.patch"
           git apply "$RUNNER_TEMP/nerith-resume/changes.patch"
           cp "$RUNNER_TEMP/nerith-resume/checkpoint.json" "$RUNNER_TEMP/nerith-autopilot-checkpoint.json"
+          if [ -s "$RUNNER_TEMP/nerith-resume/usage-ledger.json" ]; then
+            cp "$RUNNER_TEMP/nerith-resume/usage-ledger.json" "$RUNNER_TEMP/nerith-autopilot-usage.json"
+          fi
 
       - name: Run Cloud Autopilot until daily quota is exhausted
         id: agent
@@ -97,10 +100,16 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           NERITH_CHECKPOINT_PATH: ${{ runner.temp }}/nerith-autopilot-checkpoint.json
+          NERITH_USAGE_LEDGER_PATH: ${{ runner.temp }}/nerith-autopilot-usage.json
+          NERITH_DAILY_NEURON_BUDGET: "9500"
+          NERITH_TIME_RESERVE_SECONDS: "900"
           NERITH_TASK_INPUT: ${{ github.event_name == 'issues' && github.event.issue.body || github.event.inputs.task || '' }}
         run: |
           set -euo pipefail
 
+          AUTOPILOT_BUDGET_SECONDS=$((265 * 60))
+          AUTOPILOT_DEADLINE_EPOCH=$(( $(date +%s) + AUTOPILOT_BUDGET_SECONDS ))
+          export NERITH_DEADLINE_EPOCH="$AUTOPILOT_DEADLINE_EPOCH"
           BRANCH="nerith-autopilot/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           REPORTS_PATH="$RUNNER_TEMP/nerith-autopilot-iterations.json"
           printf '[]' > "$REPORTS_PATH"
@@ -109,14 +118,21 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           ITERATION=0
-          MAX_TOTAL_FILES=40
-          MAX_TOTAL_DIFF_BYTES=1500000
+          MAX_TOTAL_FILES=80
+          MAX_TOTAL_DIFF_BYTES=3000000
           COMPLETED=0
           QUOTA_EXHAUSTED=false
-          STOP_REASON="iteration_limit"
+          CHECKPOINT_SAVED=false
+          STOP_REASON="safe_stop"
           ORIGINAL_TASK="$NERITH_TASK_INPUT"
 
           while true; do
+            REMAINING_SECONDS=$((AUTOPILOT_DEADLINE_EPOCH - $(date +%s)))
+            if [ "$REMAINING_SECONDS" -lt 1200 ]; then
+              STOP_REASON="workflow_time_budget"
+              echo "Stopping before the finalization reserve; no new engineering iteration will start."
+              break
+            fi
             ITERATION=$((ITERATION + 1))
             iteration="$ITERATION"
             echo "Starting autonomous engineering iteration $iteration (continues until quota exhaustion or a safe stop condition)"
@@ -150,20 +166,26 @@ jobs:
             fi
 
             if [ "$agent_code" -eq 75 ]; then
-              echo "Workers AI daily quota exhausted. Discarding only the unfinished iteration; completed iterations remain eligible for review."
-              git reset --hard HEAD
-              git clean -fd -- src tests docs
-              QUOTA_EXHAUSTED=true
-              STOP_REASON="daily_quota_exhausted"
+              AGENT_STATUS="$(python -c 'import json,os; print(json.load(open(os.environ["NERITH_REPORT_PATH"], encoding="utf-8")).get("status", "unknown"))')"
+              CHECKPOINT_SAVED=true
+              if [ "$AGENT_STATUS" = "quota_exhausted" ]; then
+                QUOTA_EXHAUSTED=true
+                STOP_REASON="cloudflare_daily_quota_exhausted"
+                echo "Cloudflare rejected inference because the account daily quota is exhausted."
+              elif [ "$AGENT_STATUS" = "budget_target_reached" ]; then
+                STOP_REASON="conservative_neuron_budget_reached"
+                echo "The 9,500-Neuron local safety target was reached; preserving the checkpoint."
+              else
+                STOP_REASON="workflow_time_budget"
+                echo "The safe workflow deadline was reached; preserving the checkpoint."
+              fi
               break
             fi
 
             if [ "$agent_code" -eq 76 ]; then
-              echo "Per-iteration model/tool safety budget reached. Discarding the unfinished iteration and keeping only completed work."
-              git reset --hard HEAD
-              git clean -fd -- src tests docs
-              STOP_REASON="iteration_budget_exhausted"
-              break
+              echo "Per-iteration turn/tool budget reached. Resuming the same checkpoint and workspace in a fresh bounded agent session."
+              CHECKPOINT_SAVED=true
+              continue
             fi
 
             if [ "$agent_code" -ne 0 ]; then
@@ -262,7 +284,11 @@ jobs:
               "stop_reason": os.environ["STOP_REASON"],
               "quota_exhausted": os.environ["QUOTA_EXHAUSTED"] == "true",
               "iteration_safety_cap": None,
-              "workflow_timeout_minutes": 180,
+              "workflow_timeout_minutes": 330,
+              "autopilot_budget_minutes": 265,
+              "finalization_reserve_minutes": 65,
+              "token_usage": reports[-1].get("token_usage", {}) if reports else {},
+              "neuron_budget": reports[-1].get("neuron_budget", {}) if reports else {},
               "session_file_safety_cap": int(os.environ["MAX_TOTAL_FILES"]),
               "session_diff_byte_safety_cap": int(os.environ["MAX_TOTAL_DIFF_BYTES"]),
               "branch": os.environ["BRANCH"],
@@ -276,6 +302,11 @@ jobs:
           echo "quota_exhausted=$QUOTA_EXHAUSTED" >> "$GITHUB_OUTPUT"
           echo "completed_iterations=$COMPLETED" >> "$GITHUB_OUTPUT"
           echo "stop_reason=$STOP_REASON" >> "$GITHUB_OUTPUT"
+          if [ "$CHECKPOINT_SAVED" = "true" ] && [ -s "$NERITH_CHECKPOINT_PATH" ]; then
+            echo "checkpoint_saved=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "checkpoint_saved=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Validate completed iteration reports
         if: success()
@@ -317,7 +348,7 @@ jobs:
           git diff origin/main...HEAD --check
 
       - name: Ensure validation did not mutate source
-        if: success() && steps.agent.outputs.completed_iterations != '0'
+        if: success() && steps.agent.outputs.completed_iterations != '0' && steps.agent.outputs.checkpoint_saved != 'true'
         run: |
           if [ -n "$(git status --porcelain -- src tests docs)" ]; then
             echo "Validation created or modified source files."
@@ -357,6 +388,31 @@ jobs:
             echo "::error::GitHub blocked PR creation. Enable Settings → Actions → General → Workflow permissions → Allow GitHub Actions to create and approve pull requests."
             exit 1
           }
+
+      - name: Prepare resumable quota checkpoint
+        if: always() && steps.agent.outputs.checkpoint_saved == 'true'
+        env:
+          NERITH_CHECKPOINT_PATH: ${{ runner.temp }}/nerith-autopilot-checkpoint.json
+          NERITH_USAGE_LEDGER_PATH: ${{ runner.temp }}/nerith-autopilot-usage.json
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/nerith-checkpoint-artifact"
+          test -s "$NERITH_CHECKPOINT_PATH"
+          git add -N src tests docs || true
+          git diff --binary origin/main -- src tests docs > "$RUNNER_TEMP/nerith-checkpoint-artifact/changes.patch"
+          cp "$NERITH_CHECKPOINT_PATH" "$RUNNER_TEMP/nerith-checkpoint-artifact/checkpoint.json"
+          if [ -s "$NERITH_USAGE_LEDGER_PATH" ]; then
+            cp "$NERITH_USAGE_LEDGER_PATH" "$RUNNER_TEMP/nerith-checkpoint-artifact/usage-ledger.json"
+          fi
+
+      - name: Upload resumable quota checkpoint
+        if: always() && steps.agent.outputs.checkpoint_saved == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: nerith-autopilot-checkpoint
+          path: ${{ runner.temp }}/nerith-checkpoint-artifact/
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Upload agent report
         if: always()
