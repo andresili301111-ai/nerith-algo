@@ -561,7 +561,7 @@ def search_open_source(args: dict) -> dict:
             "url": _github_text(item.get("html_url"), 1000),
             "stars": _github_count(item.get("stargazers_count")),
             "language": _github_text(item.get("language"), 80),
-            "license_spdx": _github_text(license_data.get("spdx_id"), 80),
+            "license_spdx": _github_text(license_data.get("spdx_id"), 80) or None,
             "license_name": _github_text(license_data.get("name"), 120),
             "pushed_at": _github_text(item.get("pushed_at"), 64),
             "archived": item.get("archived") if isinstance(item.get("archived"), bool) else None,
@@ -586,7 +586,7 @@ def inspect_open_source(args: dict) -> dict:
     if not isinstance(license_data, dict):
         license_data = {}
     default_branch = _github_text(meta.get("default_branch"), 200) or "main"
-    license_spdx = _github_text(license_data.get("spdx_id"), 80)
+    license_spdx = _github_text(license_data.get("spdx_id"), 80) or None
     INSPECTED_REPOS[full_name] = {"license": license_spdx, "branch": default_branch}
     result = {
         "full_name": _github_text(meta.get("full_name"), 200) or full_name,
