@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { Bot, CheckCircle2, CircleAlert, LoaderCircle, Play, RefreshCw, ShieldCheck } from "lucide-react";
@@ -20,7 +20,7 @@ export default function AgentPage() {
   const [result, setResult] = useState<AgentResult | null>(null);
   const transcriptRef = useRef<HTMLDivElement>(null);
 
-  const loadModels = async () => {
+  const loadModels = useCallback(async () => {
     setLoadingModels(true);
     setError("");
     try {
@@ -35,9 +35,9 @@ export default function AgentPage() {
     } finally {
       setLoadingModels(false);
     }
-  };
+  }, []);
 
-  useEffect(() => { void loadModels(); }, []);
+  useEffect(() => { void loadModels(); }, [loadModels]);
   useEffect(() => {
     transcriptRef.current?.scrollTo({ top: transcriptRef.current.scrollHeight, behavior: "smooth" });
   }, [lines]);
@@ -49,7 +49,7 @@ export default function AgentPage() {
     setPrompt("");
     setError("");
     setResult(null);
-    setLines((current) => [...current, { role: "user", text: task }]);
+    setLines([{ role: "user", text: task }]);
     setRunning(true);
 
     let unlisten: (() => void) | undefined;
@@ -101,7 +101,7 @@ export default function AgentPage() {
         <label className={"agent-edit-permission " + (allowEdits ? "enabled" : "")}>
           <input type="checkbox" checked={allowEdits} onChange={(event) => setAllowEdits(event.target.checked)} disabled={running} />
           <span className="agent-permission-icon"><ShieldCheck size={18} /></span>
-          <span><strong>Allow file edits</strong><small>Off by default. When enabled, the agent can create or replace workspace files after checking their current SHA-256. It cannot delete files or run arbitrary shell commands.</small></span>
+          <span><strong>Allow file edits</strong><small>Off by default. When enabled, the agent can create or replace workspace files after checking their current SHA-256. It cannot delete files or run arbitrary shell commands. Validation commands execute with your desktop user permissions; use only trusted workspaces.</small></span>
         </label>
       </section>
 
@@ -110,7 +110,7 @@ export default function AgentPage() {
           {running && <span className="agent-running"><LoaderCircle size={14} className="agent-spin" /> Working</span>}
         </div>
         <div className="agent-transcript" ref={transcriptRef}>
-          {lines.length === 0 ? <div className="agent-empty"><Bot size={28} /><strong>Give the agent a concrete engineering task</strong><p>It will inspect the selected workspace, plan the smallest change, use its restricted tools, and run relevant checks.</p></div> :
+          {lines.length === 0 ? <div className="agent-empty"><Bot size={28} /><strong>Give the agent a concrete engineering task</strong><p>Each task starts with a fresh model context. It inspects the workspace, plans a small change, uses restricted tools, and runs relevant checks.</p></div> :
             lines.map((line, index) => <div className={"agent-message " + line.role} key={String(index) + "-" + line.role}><span>{line.role === "user" ? "YOU" : line.role === "assistant" ? "NERITH AGENT" : "SYSTEM"}</span><p>{line.text}</p></div>)}
         </div>
         <form className="agent-composer" onSubmit={submit}>
@@ -125,6 +125,7 @@ export default function AgentPage() {
 
       {result && <section className="agent-result panel">
         <div className="agent-result-heading"><CheckCircle2 size={18} /><strong>Task report</strong><span>{result.model}</span></div>
+        <div className="agent-result-group"><h3>Agent summary</h3><p>{result.finalText}</p></div>
         {result.changedFiles.length > 0 && <div className="agent-result-group"><h3>Changed files</h3><ul>{result.changedFiles.map((path) => <li key={path}><code>{path}</code></li>)}</ul></div>}
         <div className="agent-result-group"><h3>Validation runs</h3>
           {result.checks.length === 0 ? <p>No validation command was run.</p> : result.checks.map((check, index) =>
