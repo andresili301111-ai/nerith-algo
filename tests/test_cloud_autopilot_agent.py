@@ -2,15 +2,21 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import importlib.util
 import os
 import subprocess
 import tempfile
 import unittest
+import sys
+from email.utils import format_datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
 AGENT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "cloud-autopilot" / "agent.py"
+sys.path.insert(0, str(AGENT_PATH.parent))
+import durable_state
 SPEC = importlib.util.spec_from_file_location("nerith_cloud_agent", AGENT_PATH)
 assert SPEC and SPEC.loader
 agent = importlib.util.module_from_spec(SPEC)
@@ -177,11 +183,19 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         for index in range(6):
             messages.append({"role": "assistant", "tool_calls": [{"id": str(index)}]})
             messages.append({"role": "tool", "tool_call_id": str(index), "content": "result"})
-        compacted = agent.compact_messages(messages, {"changed": ["src/a.ts"]})
+        report = {"changed": ["src/a.ts"],
+                  "phase_state": {"phase": "implementation", "sequence": 2},
+                  "plan": [{"id": "A", "description": "Finish the implementation",
+                            "status": "in_progress", "depends_on": []}]}
+        compacted = agent.compact_messages(messages, report)
         self.assertEqual(compacted[0]["content"], "system")
         self.assertEqual(compacted[1]["content"], "task")
         self.assertLess(len(compacted), len(messages))
         self.assertEqual(compacted[-1]["role"], "tool")
+        progress = __import__("json").loads(compacted[2]["content"].split(": ", 1)[1])
+        self.assertEqual(progress["engineering_plan"][0]["id"], "A")
+        self.assertEqual(progress["phase_state"]["phase"], "implementation")
+        self.assertEqual(progress["unfinished_plan_tasks"], ["A"])
 
     def test_checkpoint_round_trip_preserves_conversation_and_changes(self) -> None:
         original = agent.CHECKPOINT
@@ -400,6 +414,253 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
     def test_secret_scanner_detects_token_shaped_secret_not_generic_sk_hyphen(self) -> None:
         self.assertTrue(agent.looks_secret("value = sk-" + "A" * 24))
         self.assertFalse(agent.looks_secret("risk-based position sizing"))
+
+
+
+
+
+class DurableAutopilotStateTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.original_root = agent.ROOT
+        agent.ROOT = Path(self.temp_dir.name)
+        (agent.ROOT / "src").mkdir()
+        self.original_write_count = agent.WRITE_COUNT
+        self.original_written_bytes = agent.WRITTEN_BYTES
+        self.original_read_bytes = agent.READ_BYTES
+        self.original_file_read_calls = agent.FILE_READ_CALLS
+        self.original_current_change_checks = list(agent.CURRENT_CHANGE_CHECKS)
+        self.original_check_results = list(agent.CHECK_RESULTS)
+        agent.WRITE_COUNT = 0
+        agent.WRITTEN_BYTES = 0
+        agent.READ_BYTES = 0
+        agent.FILE_READ_CALLS = 0
+        agent.READ_FILE_CACHE.clear()
+        agent.CURRENT_CHANGE_CHECKS.clear()
+        agent.CHECK_RESULTS.clear()
+
+    def tearDown(self) -> None:
+        agent.ROOT = self.original_root
+        agent.WRITE_COUNT = self.original_write_count
+        agent.WRITTEN_BYTES = self.original_written_bytes
+        agent.READ_BYTES = self.original_read_bytes
+        agent.FILE_READ_CALLS = self.original_file_read_calls
+        agent.CURRENT_CHANGE_CHECKS[:] = self.original_current_change_checks
+        agent.CHECK_RESULTS[:] = self.original_check_results
+        self.temp_dir.cleanup()
+    def test_retry_after_accepts_delta_seconds(self) -> None:
+        self.assertEqual(durable_state.parse_retry_after("12.5", now=100), 12.5)
+
+    def test_retry_after_accepts_http_date(self) -> None:
+        target = datetime.fromtimestamp(160, tz=timezone.utc)
+        header = format_datetime(target, usegmt=True)
+        self.assertEqual(durable_state.parse_retry_after(header, now=100), 60.0)
+
+    def test_retry_after_rejects_invalid_values(self) -> None:
+        self.assertIsNone(durable_state.parse_retry_after("not-a-date", now=100))
+        self.assertIsNone(durable_state.parse_retry_after(None, now=100))
+
+    def test_retry_delay_honors_provider_value_with_a_hard_cap(self) -> None:
+        self.assertEqual(durable_state.retry_delay(3, "45", max_seconds=60), 45.0)
+        self.assertEqual(durable_state.retry_delay(3, "900", max_seconds=300), 900.0)
+        self.assertEqual(agent.ProviderBackoffDeferred(900).delay_seconds, 900)
+
+    def test_model_call_defers_long_provider_retry_after_without_retrying_early(self) -> None:
+        error = __import__("urllib.error", fromlist=["HTTPError"]).HTTPError(
+            "https://api.cloudflare.com/test", 429, "rate limited",
+            {"Retry-After": "600"}, io.BytesIO(b'{"error":"rate limit"}'),
+        )
+        with mock.patch.object(agent, "load_usage_ledger"):
+            with mock.patch.object(agent.urllib.request, "urlopen", side_effect=error) as request:
+                with self.assertRaises(agent.ProviderBackoffDeferred) as raised:
+                    agent.call_model([{"role": "system", "content": "system"},
+                                      {"role": "user", "content": "task"}], {})
+        self.assertEqual(raised.exception.delay_seconds, 600)
+        self.assertEqual(request.call_count, 1)
+    def test_retry_delay_uses_bounded_exponential_backoff(self) -> None:
+        self.assertEqual(durable_state.retry_delay(0, base_seconds=3, max_seconds=20), 3)
+        self.assertEqual(durable_state.retry_delay(3, base_seconds=3, max_seconds=20), 20)
+
+    def test_atomic_json_write_produces_complete_readable_state(self) -> None:
+        path = Path(self.temp_dir.name) / "state" / "checkpoint.json"
+        durable_state.atomic_write_json(path, {"version": 1, "messages": [], "report": {"status": "saved"}})
+        self.assertEqual(__import__("json").loads(path.read_text(encoding="utf-8"))["report"]["status"], "saved")
+        self.assertEqual(list(path.parent.glob("*.tmp")), [])
+
+    def test_append_jsonl_preserves_prior_events(self) -> None:
+        path = Path(self.temp_dir.name) / "events.jsonl"
+        durable_state.append_jsonl(path, {"kind": "tool_completed", "tool": "read_file"})
+        durable_state.append_jsonl(path, {"kind": "checkpoint_saved"})
+        events = [__import__("json").loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([event["kind"] for event in events], ["tool_completed", "checkpoint_saved"])
+        self.assertTrue(all(event.get("event_id") for event in events))
+
+    def test_checkpoint_validation_rejects_invalid_messages(self) -> None:
+        valid = {"version": 1, "messages": [{"role": "system"}, {"role": "user"}], "report": {}}
+        self.assertEqual(len(durable_state.validate_checkpoint(valid, 1)[0]), 2)
+        with self.assertRaises(ValueError):
+            durable_state.validate_checkpoint({"version": 1, "messages": [{"role": "user"}], "report": {}}, 1)
+
+    def test_checkpoint_validation_rejects_unknown_message_roles_and_phases(self) -> None:
+        with self.assertRaisesRegex(ValueError, "message role"):
+            durable_state.validate_checkpoint({"version": 1, "messages": [{"role": "system"},
+                                                {"role": "function"}], "report": {}}, 1)
+        with self.assertRaisesRegex(ValueError, "lifecycle phase"):
+            durable_state.validate_checkpoint({"version": 1, "messages": [{"role": "system"}],
+                                                "report": {"phase_state": {"phase": "unknown"}}}, 1)
+    def test_checkpoint_validation_rejects_unsupported_versions(self) -> None:
+        with self.assertRaises(ValueError):
+            durable_state.validate_checkpoint({"version": 2, "messages": [{"role": "system"}], "report": {}}, 1)
+
+    def test_agent_checkpoint_persists_each_tool_transition_and_event(self) -> None:
+        checkpoint = Path(self.temp_dir.name) / "checkpoint.json"
+        events = Path(self.temp_dir.name) / "events.jsonl"
+        messages = [{"role": "system", "content": "rules"}, {"role": "user", "content": "task"}]
+        report = {"status": "started", "tool_history": [{"tool": "read_files", "success": True}]}
+        with mock.patch.object(agent, "CHECKPOINT", checkpoint), mock.patch.object(agent, "EVENT_LOG", events):
+            agent.save_checkpoint(messages, report)
+            restored_messages, restored_report = agent.load_checkpoint()
+        self.assertEqual(restored_messages, messages)
+        self.assertEqual(restored_report["status"], "started")
+        event = __import__("json").loads(events.read_text(encoding="utf-8").splitlines()[0])
+        self.assertEqual(event["kind"], "checkpoint_saved")
+        self.assertEqual(event["message_count"], 2)
+    def test_lifecycle_phase_transitions_are_validated(self) -> None:
+        state = {"phase": "planning", "sequence": 0, "history": []}
+        state = durable_state.transition_phase(state, "discovery", "inspect repository")
+        state = durable_state.transition_phase(state, "implementation", "start code changes")
+        state = durable_state.transition_phase(state, "verification", "run checks")
+        self.assertEqual(state["phase"], "verification")
+        self.assertEqual(state["sequence"], 3)
+        with self.assertRaises(ValueError):
+            durable_state.transition_phase(state, "planning", "must not regress")
+
+    def test_tool_phase_mapping_does_not_regress_during_implementation(self) -> None:
+        state = {"phase": "implementation", "sequence": 2, "history": []}
+        self.assertIsNone(durable_state.phase_for_tool(state, "read_files", True, {}))
+        self.assertEqual(durable_state.phase_for_tool(state, "run_check", False, {"success": False}), "repair")
+        self.assertIsNone(durable_state.phase_for_tool({"phase": "planning"}, "run_check", False, {"success": False}))
+
+    def test_completion_gate_requires_current_doctor_and_diff(self) -> None:
+        checks = [{"check": "doctor", "success": True}, {"check": "diff", "success": False}]
+        self.assertEqual(durable_state.missing_required_checks(checks, True), ["diff"])
+        checks[1]["success"] = True
+        self.assertEqual(durable_state.missing_required_checks(checks, True), [])
+        self.assertEqual(durable_state.missing_required_checks([], False), [])
+
+    def test_verification_checks_can_run_after_resume_without_session_writes(self) -> None:
+        completed = mock.Mock(returncode=0, stdout="doctor passed")
+        with mock.patch.object(agent.subprocess, "run", return_value=completed):
+            result = agent.run_check({"name": "doctor"}, {"changed": ["src/a.ts"]})
+        self.assertTrue(result["success"])
+
+    def test_verification_checks_without_changes_remain_rejected(self) -> None:
+        with self.assertRaisesRegex(ValueError, "only after a source edit"):
+            agent.run_check({"name": "doctor"}, {"changed": []})
+    def test_edit_file_applies_one_exact_match_with_compare_before_write(self) -> None:
+        path = agent.ROOT / "src" / "edit-target.ts"
+        path.write_text("const status = 'old';\\n", encoding="utf-8")
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        result = agent.edit_file({
+            "path": "src/edit-target.ts",
+            "old_text": "'old'",
+            "new_text": "'ready'",
+            "expected_sha256": digest,
+        })
+        self.assertEqual(result["replacements"], 1)
+        self.assertEqual(path.read_text(encoding="utf-8"), "const status = 'ready';\\n")
+
+    def test_edit_file_rejects_ambiguous_matches(self) -> None:
+        path = agent.ROOT / "src" / "ambiguous.ts"
+        path.write_text("value + value", encoding="utf-8")
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        with self.assertRaisesRegex(ValueError, "found 2"):
+            agent.edit_file({"path": "src/ambiguous.ts", "old_text": "value",
+                             "new_text": "fixed", "expected_sha256": digest})
+        self.assertEqual(path.read_text(encoding="utf-8"), "value + value")
+
+    def test_edit_file_rejects_stale_sha_and_invalid_cardinality(self) -> None:
+        path = agent.ROOT / "src" / "stale.ts"
+        path.write_text("old", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Compare-before-edit failed"):
+            agent.edit_file({"path": "src/stale.ts", "old_text": "old",
+                             "new_text": "new", "expected_sha256": "stale"})
+        with self.assertRaisesRegex(ValueError, "positive integer"):
+            agent.edit_file({"path": "src/stale.ts", "old_text": "old",
+                             "new_text": "new", "expected_sha256": hashlib.sha256(b"old").hexdigest(),
+                             "expected_replacements": True})
+    def test_finish_refuses_to_complete_before_required_checks(self) -> None:
+        with self.assertRaisesRegex(ValueError, "Completion gate blocked"):
+            agent.finish({"summary": "done"}, {"changed": ["src/a.ts"]})
+        report = {"changed": ["src/a.ts"]}
+        agent.set_plan({"tasks": [{"id": "T1", "description": "Implement the change", "status": "in_progress", "depends_on": []}]}, report)
+        agent.set_plan({"tasks": [{"id": "T1", "description": "Implement the change", "status": "done", "depends_on": []}]}, report)
+        agent.CURRENT_CHANGE_CHECKS.extend([
+            {"check": "doctor", "success": True},
+            {"check": "diff", "success": True},
+        ])
+        self.assertTrue(agent.finish({"summary": "done"}, report)["finished"])
+    def test_plan_requires_dependencies_to_finish_before_task_starts(self) -> None:
+        initial = [
+            {"id": "T1", "description": "Inspect current architecture", "status": "pending", "depends_on": []},
+            {"id": "T2", "description": "Implement the feature", "status": "pending", "depends_on": ["T1"]},
+        ]
+        invalid_start = [dict(item) for item in initial]
+        invalid_start[1]["status"] = "in_progress"
+        with self.assertRaisesRegex(ValueError, "cannot start before dependencies"):
+            durable_state.validate_plan_update(initial, invalid_start)
+        started = [dict(item) for item in initial]
+        started[0]["status"] = "in_progress"
+        started = durable_state.validate_plan_update(initial, started)
+        updated = [dict(item) for item in started]
+        updated[0]["status"] = "done"
+        updated[1]["status"] = "in_progress"
+        result = durable_state.validate_plan_update(started, updated)
+        self.assertEqual(result[1]["status"], "in_progress")
+
+    def test_plan_rejects_cycles_and_unknown_dependencies(self) -> None:
+        cycle = [{"id": "A", "description": "A", "depends_on": ["B"]},
+                 {"id": "B", "description": "B", "depends_on": ["A"]}]
+        with self.assertRaisesRegex(ValueError, "cycle"):
+            durable_state.validate_plan_update([], cycle)
+        with self.assertRaisesRegex(ValueError, "unknown dependency"):
+            durable_state.validate_plan_update([], [{"id": "A", "description": "A", "depends_on": ["missing"]}])
+
+    def test_new_plan_cannot_mark_tasks_done_before_work_starts(self) -> None:
+        tasks = [{"id": "A", "description": "Implement", "status": "done", "depends_on": []}]
+        with self.assertRaisesRegex(ValueError, "must start pending or in_progress"):
+            durable_state.validate_plan_update([], tasks)
+    def test_plan_allows_only_one_in_progress_task(self) -> None:
+        tasks = [
+            {"id": "A", "description": "First task", "status": "in_progress", "depends_on": []},
+            {"id": "B", "description": "Second task", "status": "in_progress", "depends_on": []},
+        ]
+        with self.assertRaisesRegex(ValueError, "Only one engineering plan task"):
+            durable_state.validate_plan_update([], tasks)
+
+    def test_plan_requires_pending_tasks_to_start_before_completion(self) -> None:
+        existing = [{"id": "A", "description": "Implement", "status": "pending", "depends_on": []}]
+        proposed = [{"id": "A", "description": "Implement", "status": "done", "depends_on": []}]
+        with self.assertRaisesRegex(ValueError, "Invalid plan status transition"):
+            durable_state.validate_plan_update(existing, proposed)
+    def test_plan_cannot_remove_or_rewrite_committed_tasks(self) -> None:
+        initial = [{"id": "A", "description": "Inspect", "status": "done", "depends_on": []}]
+        with self.assertRaisesRegex(ValueError, "cannot be added, removed, or renumbered"):
+            durable_state.validate_plan_update(initial, [{"id": "B", "description": "Replace", "depends_on": []}])
+        with self.assertRaisesRegex(ValueError, "cannot be rewritten"):
+            durable_state.validate_plan_update(initial, [{"id": "A", "description": "Changed", "depends_on": []}])
+
+    def test_finish_requires_all_plan_tasks_done_after_changes(self) -> None:
+        report = {"changed": ["src/a.ts"], "plan": [{"id": "A", "description": "Implement",
+                  "status": "in_progress", "depends_on": []}]}
+        with self.assertRaisesRegex(ValueError, "unfinished"):
+            agent.finish({"summary": "done"}, report)
+    def test_failure_fingerprint_is_stable_and_sensitive_to_input(self) -> None:
+        first = durable_state.failure_fingerprint("write_file", {"path": "src/a.ts"}, "ValueError", "bad content")
+        same = durable_state.failure_fingerprint("write_file", {"path": "src/a.ts"}, "ValueError", "bad content")
+        changed = durable_state.failure_fingerprint("write_file", {"path": "src/b.ts"}, "ValueError", "bad content")
+        self.assertEqual(first, same)
+        self.assertNotEqual(first, changed)
 
 
 if __name__ == "__main__":

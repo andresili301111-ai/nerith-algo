@@ -1,0 +1,304 @@
+"""Durable primitives for the NERITH Cloud Autopilot.
+
+The design adapts openly documented ideas from MIT-licensed projects:
+- Sudarshan: durable state outside model context, atomic checkpoints,
+  append-only event history, Retry-After-aware recovery and explicit completion.
+  https://github.com/Suraj1235/sudarshan-superharness
+- Dodo: separating workflow state from the model conversation and recording
+  verifiable lifecycle transitions.
+  https://github.com/jonnyparris/dodo
+
+This module is an independent implementation integrated with NERITH's existing
+Cloudflare Workers AI and GitHub Actions contracts.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import tempfile
+import time
+import uuid
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+from typing import Any
+
+
+def parse_retry_after(value: str | None, *, now: float | None = None) -> float | None:
+    """Parse Retry-After as delta-seconds or HTTP-date without losing precision."""
+    if value is None:
+        return None
+    raw = str(value).strip()
+    if not raw:
+        return None
+    try:
+        return max(0.0, float(raw))
+    except (TypeError, ValueError, OverflowError):
+        pass
+    try:
+        target = parsedate_to_datetime(raw)
+        if target.tzinfo is None:
+            target = target.replace(tzinfo=timezone.utc)
+        current = time.time() if now is None else float(now)
+        return max(0.0, target.timestamp() - current)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def retry_delay(attempt: int, retry_after: str | None = None, *,
+                base_seconds: float = 2.0, max_seconds: float = 300.0) -> float:
+    """Return bounded exponential backoff, honoring a valid provider Retry-After."""
+    if attempt < 0 or base_seconds < 0 or max_seconds < 0:
+        raise ValueError("retry bounds must be non-negative")
+    explicit = parse_retry_after(retry_after)
+    if explicit is not None:
+        # Never retry earlier than the provider explicitly requested. The caller
+        # can defer long waits to a later checkpointed workflow run.
+        return explicit
+    return min(max_seconds, base_seconds * (2 ** min(attempt, 20)))
+
+
+def atomic_write_json(path: str | Path, payload: dict[str, Any]) -> None:
+    """Durably replace a JSON state file using same-directory temp + fsync + rename."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    encoded = (json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    temp_name: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", dir=str(target.parent), prefix=f".{target.name}.",
+            suffix=".tmp", delete=False,
+        ) as handle:
+            temp_name = handle.name
+            handle.write(encoded)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_name, target)
+        temp_name = None
+        try:
+            directory_fd = os.open(str(target.parent), os.O_RDONLY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+        except OSError:
+            # Some filesystems do not support directory fsync; file fsync +
+            # atomic replace still prevents readers from observing partial JSON.
+            pass
+    finally:
+        if temp_name:
+            try:
+                os.unlink(temp_name)
+            except FileNotFoundError:
+                pass
+
+
+def append_jsonl(path: str | Path, event: dict[str, Any]) -> None:
+    """Append and fsync one structured lifecycle event; never rewrite prior events."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    record = dict(event)
+    record.setdefault("event_id", uuid.uuid4().hex)
+    record.setdefault("timestamp", datetime.now(timezone.utc).isoformat())
+    encoded = (json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    descriptor = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        with os.fdopen(descriptor, "ab", closefd=False) as handle:
+            handle.write(encoded)
+            handle.flush()
+            os.fsync(handle.fileno())
+    finally:
+        os.close(descriptor)
+
+
+def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict]:
+    """Validate durable state before any resumed model or tool operation."""
+    if not isinstance(payload, dict):
+        raise ValueError("Autopilot checkpoint root must be an object")
+    if payload.get("version") != expected_version:
+        raise ValueError("Unsupported Autopilot checkpoint version; start a fresh run")
+    messages = payload.get("messages")
+    report = payload.get("report")
+    if not isinstance(messages, list) or not isinstance(report, dict):
+        raise ValueError("Autopilot checkpoint is malformed; refusing unsafe resume")
+    if not messages or not isinstance(messages[0], dict) or messages[0].get("role") != "system":
+        raise ValueError("Autopilot checkpoint conversation is invalid")
+    allowed_roles = {"system", "user", "assistant", "tool"}
+    if any(not isinstance(message, dict) or message.get("role") not in allowed_roles
+           for message in messages):
+        raise ValueError("Autopilot checkpoint contains an invalid message role")
+    phase_state = report.get("phase_state")
+    if phase_state is not None and (
+        not isinstance(phase_state, dict)
+        or phase_state.get("phase") not in {"planning", "discovery", "implementation", "verification", "repair", "blocked", "completed"}
+    ):
+        raise ValueError("Autopilot checkpoint contains an invalid lifecycle phase")
+    return messages, report
+
+
+def failure_fingerprint(tool: str, safe_input: dict, error_type: str, error_message: str) -> str:
+    """Stable digest for detecting an identical tool failure across process resumes."""
+    material = {
+        "tool": str(tool)[:100],
+        "input": safe_input,
+        "error_type": str(error_type)[:100],
+        "error_message": str(error_message)[:500],
+    }
+    canonical = json.dumps(material, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+PHASE_TRANSITIONS = {
+    "planning": {"discovery", "implementation", "completed", "blocked"},
+    "discovery": {"implementation", "completed", "blocked"},
+    "implementation": {"verification", "repair", "blocked"},
+    "verification": {"implementation", "repair", "completed", "blocked"},
+    "repair": {"implementation", "verification", "blocked"},
+    "blocked": {"discovery", "implementation"},
+    "completed": set(),
+}
+
+
+def transition_phase(state: dict[str, Any] | None, target: str, reason: str) -> dict[str, Any]:
+    """Apply a validated, auditable state-machine transition."""
+    current_state = dict(state or {})
+    current = current_state.get("phase", "planning")
+    if current not in PHASE_TRANSITIONS or target not in PHASE_TRANSITIONS:
+        raise ValueError("Unknown Autopilot lifecycle phase")
+    if target == current:
+        return current_state or {"phase": current, "sequence": 0, "history": []}
+    if target not in PHASE_TRANSITIONS[current]:
+        raise ValueError(f"Invalid Autopilot phase transition: {current} -> {target}")
+    history = list(current_state.get("history") or [])
+    sequence = int(current_state.get("sequence", 0)) + 1
+    history.append({
+        "sequence": sequence,
+        "from": current,
+        "to": target,
+        "reason": str(reason)[:240],
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    })
+    return {"phase": target, "sequence": sequence, "history": history[-32:]}
+
+
+def phase_for_tool(current_state: dict[str, Any] | None, tool: str,
+                   succeeded: bool, output: dict[str, Any]) -> str | None:
+    """Map a verified tool outcome to the next workflow phase without regressions."""
+    current = (current_state or {}).get("phase", "planning")
+    if tool in {"list_files", "read_file", "read_files", "search_open_source",
+                "inspect_open_source", "read_open_source_file"}:
+        return "discovery" if current in {"planning", "discovery"} else None
+    if tool in {"write_file", "edit_file"}:
+        if succeeded:
+            return "implementation"
+        return "repair" if current in {"implementation", "verification"} else None
+    if tool == "run_check":
+        if current not in {"implementation", "verification", "repair"}:
+            return None
+        if output.get("success") is True:
+            return "verification"
+        return "repair"
+    if tool == "finish" and succeeded:
+        return "completed"
+    return None
+
+
+
+PLAN_STATUSES = {"pending", "in_progress", "done", "blocked"}
+
+
+def validate_plan_update(existing: Any, proposed: Any) -> list[dict[str, Any]]:
+    """Validate a durable, dependency-aware plan without allowing task erasure or rewriting."""
+    if not isinstance(proposed, list) or not 1 <= len(proposed) <= 20:
+        raise ValueError("Engineering plan must contain between 1 and 20 tasks")
+    normalized: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in proposed:
+        if not isinstance(item, dict):
+            raise ValueError("Every plan task must be an object")
+        task_id = item.get("id")
+        description = item.get("description")
+        status = item.get("status", "pending")
+        dependencies = item.get("depends_on", [])
+        if not isinstance(task_id, str) or not task_id or len(task_id) > 32 or not task_id.replace("-", "").replace("_", "").isalnum():
+            raise ValueError("Plan task IDs must be short alphanumeric identifiers")
+        if task_id in seen:
+            raise ValueError("Plan task IDs must be unique")
+        if not isinstance(description, str) or not description.strip() or len(description) > 240:
+            raise ValueError("Plan task descriptions must contain 1-240 characters")
+        if status not in PLAN_STATUSES:
+            raise ValueError("Invalid plan task status")
+        if not isinstance(dependencies, list) or len(dependencies) > 10 or any(not isinstance(dep, str) for dep in dependencies):
+            raise ValueError("Plan dependencies must be a list of at most 10 task IDs")
+        if len(set(dependencies)) != len(dependencies) or task_id in dependencies:
+            raise ValueError("Plan dependencies must be unique and cannot reference the task itself")
+        seen.add(task_id)
+        normalized.append({"id": task_id, "description": description.strip(),
+                           "status": status, "depends_on": list(dependencies)})
+    if sum(item["status"] == "in_progress" for item in normalized) > 1:
+        raise ValueError("Only one engineering plan task may be in progress at a time")
+    if not existing and any(item["status"] in {"done", "blocked"} for item in normalized):
+        raise ValueError("New engineering plan tasks must start pending or in_progress")
+    by_id = {item["id"]: item for item in normalized}
+    for item in normalized:
+        if any(dep not in by_id for dep in item["depends_on"]):
+            raise ValueError(f"Task {item['id']} references an unknown dependency")
+    visiting: set[str] = set()
+    visited: set[str] = set()
+
+    def visit(task_id: str) -> None:
+        if task_id in visiting:
+            raise ValueError("Engineering plan dependencies contain a cycle")
+        if task_id in visited:
+            return
+        visiting.add(task_id)
+        for dependency in by_id[task_id]["depends_on"]:
+            visit(dependency)
+        visiting.remove(task_id)
+        visited.add(task_id)
+
+    for task_id in by_id:
+        visit(task_id)
+    old_items = existing if isinstance(existing, list) else []
+    old_by_id = {item.get("id"): item for item in old_items if isinstance(item, dict)}
+    if old_by_id and set(old_by_id) != set(by_id):
+        raise ValueError("Committed plan tasks cannot be added, removed, or renumbered")
+    for task_id, old in old_by_id.items():
+        new = by_id[task_id]
+        if old.get("description") != new["description"] or old.get("depends_on", []) != new["depends_on"]:
+            raise ValueError(f"Committed plan task {task_id} cannot be rewritten")
+        old_status = old.get("status", "pending")
+        new_status = new["status"]
+        allowed = {
+            "pending": {"pending", "in_progress", "blocked"},
+            "in_progress": {"in_progress", "blocked", "done"},
+            "blocked": {"blocked", "in_progress"},
+            "done": {"done"},
+        }
+        if new_status not in allowed.get(old_status, set()):
+            raise ValueError(f"Invalid plan status transition for task {task_id}: {old_status} -> {new_status}")
+    for item in normalized:
+        if item["status"] in {"in_progress", "done"}:
+            incomplete = [dep for dep in item["depends_on"] if by_id[dep]["status"] != "done"]
+            if incomplete:
+                raise ValueError(f"Task {item['id']} cannot start before dependencies are done: {', '.join(incomplete)}")
+    return normalized
+
+
+def incomplete_plan_tasks(plan: Any) -> list[str]:
+    """Return unfinished task IDs for the independent finish gate."""
+    if not isinstance(plan, list) or not plan:
+        return ["plan"]
+    return [item.get("id", "unknown") for item in plan
+            if not isinstance(item, dict) or item.get("status") != "done"]
+
+def missing_required_checks(checks: list[dict[str, Any]], has_changes: bool) -> list[str]:
+    """Keep operator-required checks immutable and independent from model claims."""
+    if not has_changes:
+        return []
+    passed = {
+        item.get("check") for item in checks
+        if isinstance(item, dict) and item.get("success") is True
+    }
+    return sorted({"doctor", "diff"} - passed)
