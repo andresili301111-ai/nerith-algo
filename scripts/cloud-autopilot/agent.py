@@ -204,7 +204,7 @@ def list_files(_args: dict) -> dict:
         base = ROOT / root_name
         if not base.is_dir():
             continue
-        for path in sorted(base.rglob("*")):
+        for path in base.rglob("*"):
             if len(found) >= MAX_FILES or total >= MAX_TOTAL_CONTEXT:
                 return {"files": found, "truncated": True}
             if not path.is_file() or path.is_symlink():
@@ -236,13 +236,12 @@ def read_file(args: dict) -> dict:
             "Project file-read call budget exhausted. Do not retry read_file; "
             "use the source already returned and proceed with implementation or finish."
         )
+    FILE_READ_CALLS += 1
     try:
-        if path.stat().st_size > MAX_FILE_BYTES:
-            raise ValueError("File is too large or binary")
+        with path.open("rb") as handle:
+            data = handle.read(MAX_FILE_BYTES + 1)
     except FileNotFoundError as error:
         raise ValueError("File disappeared before it could be read") from error
-    FILE_READ_CALLS += 1
-    data = path.read_bytes()
     if len(data) > MAX_FILE_BYTES or b"\0" in data:
         raise ValueError("File is too large or binary")
     if READ_BYTES + len(data) > MAX_TOTAL_CONTEXT:
@@ -341,9 +340,15 @@ def write_file(args: dict) -> dict:
     if WRITE_COUNT >= MAX_WRITES or WRITTEN_BYTES + len(encoded) > MAX_TOTAL_WRITTEN:
         raise ValueError("Agent write budget exhausted")
     path = safe_path(raw, writing=True)
-    if path.exists() and path.stat().st_size > MAX_FILE_BYTES:
-        raise ValueError("Existing file exceeds the safe compare-before-write read limit")
-    old = path.read_bytes() if path.exists() else None
+    old = None
+    if path.exists():
+        try:
+            with path.open("rb") as handle:
+                old = handle.read(MAX_FILE_BYTES + 1)
+        except FileNotFoundError as error:
+            raise ValueError("File disappeared before compare-before-write") from error
+        if len(old) > MAX_FILE_BYTES:
+            raise ValueError("Existing file exceeds the safe compare-before-write read limit")
     if old is None:
         if expected not in (None, ""):
             raise ValueError("New files must not supply an expected hash")
@@ -674,7 +679,7 @@ def load_usage_ledger() -> None:
                 restored["usage_source"] = source
                 TOKEN_USAGE.update(restored)
                 return
-        except (OSError, ValueError, TypeError, AttributeError):
+        except (OSError, ValueError, TypeError, AttributeError, OverflowError):
             pass
     TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0,
                    "estimated_prompt_tokens": 0, "estimated_neurons": 0.0,
