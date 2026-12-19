@@ -19,9 +19,14 @@ import agent
 class ProviderClassificationTests(unittest.TestCase):
     def test_http_429_is_transient_unless_body_proves_daily_quota(self) -> None:
         self.assertEqual(durable_state.classify_provider_error(429, "Too many requests"), "transient")
+        self.assertEqual(durable_state.classify_provider_error(429, "quota exceeded"), "transient")
         self.assertEqual(
             durable_state.classify_provider_error(429, "Daily Workers AI neuron quota exceeded"),
             "daily_quota",
+        )
+        self.assertEqual(
+            durable_state.classify_provider_error(403, "insufficient credits"),
+            "account_quota",
         )
         self.assertEqual(durable_state.classify_provider_error(503, "upstream unavailable"), "transient")
         self.assertEqual(durable_state.classify_provider_error(401, "invalid token"), "authentication_or_permission")
