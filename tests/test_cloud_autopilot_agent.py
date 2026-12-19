@@ -797,6 +797,7 @@ class DurableAutopilotStateTests(unittest.TestCase):
         self.assertIn("queue: max", workflow)
         self.assertIn("CURRENT_WORKFLOW_ID", workflow)
         self.assertIn("SELECTED_WORKFLOW_ID", workflow)
+        self.assertIn('AGENT_STATUS" = "invalid_checkpoint"', workflow)
         self.assertIn("git merge-base --is-ancestor", workflow)
         self.assertIn("GIT binary patch", workflow)
         self.assertIn("120000|160000", workflow)
@@ -848,6 +849,26 @@ class DurableAutopilotStateTests(unittest.TestCase):
             self.assertFalse(agent.should_defer_provider_retry(50))
         with mock.patch.object(agent, "_execution_deadline", side_effect=ValueError("bad deadline")):
             self.assertTrue(agent.should_defer_provider_retry(1))
+
+    def test_invalid_checkpoint_is_quarantined_without_reupload(self) -> None:
+        original = (agent.ACCOUNT, agent.TOKEN, agent.CHECKPOINT, agent.REPORT, agent.USAGE_LEDGER)
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                agent.ACCOUNT = "test-account"
+                agent.TOKEN = "test-token"
+                agent.CHECKPOINT = root / "checkpoint.json"
+                agent.REPORT = root / "report.json"
+                agent.USAGE_LEDGER = root / "usage.json"
+                agent.CHECKPOINT.write_text("{broken", encoding="utf-8")
+                with mock.patch.object(agent, "load_usage_ledger"):
+                    self.assertEqual(agent.main(), 1)
+                self.assertFalse(agent.CHECKPOINT.exists())
+                self.assertTrue((root / "checkpoint.json.invalid").exists())
+                report = json.loads(agent.REPORT.read_text(encoding="utf-8"))
+                self.assertEqual(report["status"], "invalid_checkpoint")
+        finally:
+            agent.ACCOUNT, agent.TOKEN, agent.CHECKPOINT, agent.REPORT, agent.USAGE_LEDGER = original
 
 if __name__ == "__main__":
     unittest.main()
