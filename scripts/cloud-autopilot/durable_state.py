@@ -193,6 +193,12 @@ def transition_phase(state: dict[str, Any] | None, target: str, reason: str) -> 
     if current not in PHASE_TRANSITIONS or target not in PHASE_TRANSITIONS:
         raise ValueError("Unknown Autopilot lifecycle phase")
     if target == current:
+        raw_history = current_state.get("history", [])
+        raw_sequence = current_state.get("sequence", 0)
+        if not isinstance(raw_history, list) or any(not isinstance(item, dict) for item in raw_history):
+            raise ValueError("Autopilot phase history must be a list of objects")
+        if isinstance(raw_sequence, bool) or not isinstance(raw_sequence, int) or raw_sequence < 0:
+            raise ValueError("Autopilot phase sequence must be a non-negative integer")
         return current_state or {"phase": current, "sequence": 0, "history": []}
     if target not in PHASE_TRANSITIONS[current]:
         raise ValueError(f"Invalid Autopilot phase transition: {current} -> {target}")
@@ -217,6 +223,8 @@ def transition_phase(state: dict[str, Any] | None, target: str, reason: str) -> 
 def phase_for_tool(current_state: dict[str, Any] | None, tool: str,
                    succeeded: bool, output: dict[str, Any]) -> str | None:
     """Map a verified tool outcome to the next workflow phase without regressions."""
+    if current_state is not None and not isinstance(current_state, dict):
+        return None
     current = (current_state or {}).get("phase", "planning")
     if tool in {"list_files", "read_file", "read_files", "search_open_source",
                 "inspect_open_source", "read_open_source_file"}:
@@ -486,6 +494,8 @@ def provider_retry_after(headers: Any, *, now: float | None = None) -> float | N
         try:
             reset = float(str(raw_reset).strip())
         except (TypeError, ValueError, OverflowError):
+            continue
+        if not math.isfinite(reset) or reset < 0:
             continue
         if reset > 1e11:
             reset /= 1000.0
