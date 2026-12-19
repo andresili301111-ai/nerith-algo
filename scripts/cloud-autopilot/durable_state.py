@@ -236,6 +236,8 @@ def validate_plan_update(existing: Any, proposed: Any) -> list[dict[str, Any]]:
         seen.add(task_id)
         normalized.append({"id": task_id, "description": description.strip(),
                            "status": status, "depends_on": list(dependencies)})
+    if sum(item["status"] == "in_progress" for item in normalized) > 1:
+        raise ValueError("Only one engineering plan task may be in progress at a time")
     by_id = {item["id"]: item for item in normalized}
     for item in normalized:
         if any(dep not in by_id for dep in item["depends_on"]):
@@ -267,7 +269,7 @@ def validate_plan_update(existing: Any, proposed: Any) -> list[dict[str, Any]]:
         old_status = old.get("status", "pending")
         new_status = new["status"]
         allowed = {
-            "pending": {"pending", "in_progress", "blocked", "done"},
+            "pending": {"pending", "in_progress", "blocked"},
             "in_progress": {"in_progress", "blocked", "done"},
             "blocked": {"blocked", "in_progress"},
             "done": {"done"},
