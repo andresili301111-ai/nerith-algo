@@ -17,6 +17,7 @@ import hashlib
 import json
 import math
 import os
+import stat
 import tempfile
 import time
 import uuid
@@ -124,10 +125,14 @@ def append_jsonl(path: str | Path, event: dict[str, Any]) -> None:
     encoded = (json.dumps(record, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n").encode("utf-8")
     if len(encoded) > MAX_EVENT_LOG_BYTES:
         raise ValueError("Event journal record exceeds the 2 MiB journal limit")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+    flags = (os.O_WRONLY | os.O_CREAT | os.O_APPEND
+             | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
     descriptor = os.open(str(target), flags, 0o600)
     try:
-        current_size = os.fstat(descriptor).st_size
+        file_stat = os.fstat(descriptor)
+        if not stat.S_ISREG(file_stat.st_mode):
+            raise ValueError("Event journal must be a regular file")
+        current_size = file_stat.st_size
         if current_size + len(encoded) > MAX_EVENT_LOG_BYTES:
             raise ValueError("Event journal reached its 2 MiB retention limit")
         with os.fdopen(descriptor, "ab", closefd=False) as handle:
