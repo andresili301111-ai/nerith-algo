@@ -35,11 +35,56 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         agent.REPO_INSPECTIONS = 0
         agent.INSPECTED_REPOS.clear()
         agent.CHECK_RESULTS.clear()
+        self.original_usage_ledger = agent.USAGE_LEDGER
+        self.original_token_usage = agent.TOKEN_USAGE
+        agent.USAGE_LEDGER = Path(self.temp_dir.name) / "usage-ledger.json"
+        agent.TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0,
+                             "estimated_prompt_tokens": 0, "estimated_neurons": 0.0,
+                             "requests": 0, "usage_source": "pending"}
 
     def tearDown(self) -> None:
         agent.ROOT = self.original_root
+        agent.USAGE_LEDGER = self.original_usage_ledger
+        agent.TOKEN_USAGE = self.original_token_usage
         self.temp_dir.cleanup()
 
+
+    def test_neuron_estimate_uses_published_glm_47_flash_rates(self) -> None:
+        self.assertAlmostEqual(agent.estimate_neurons(1_000_000, 0), 5500.0)
+        self.assertAlmostEqual(agent.estimate_neurons(0, 1_000_000), 36400.0)
+        self.assertAlmostEqual(agent.estimate_neurons(10_000, 1_200), 98.68)
+
+    def test_completion_budget_shrinks_to_fit_remaining_neurons(self) -> None:
+        agent.DAILY_NEURON_BUDGET = 9500
+        agent.TOKEN_USAGE["estimated_neurons"] = 9470.0
+        allowed = agent.completion_budget(1000)
+        self.assertGreaterEqual(allowed, 64)
+        self.assertLess(allowed, agent.MAX_COMPLETION_TOKENS)
+
+    def test_completion_budget_stops_before_exceeding_target(self) -> None:
+        agent.DAILY_NEURON_BUDGET = 9500
+        agent.TOKEN_USAGE["estimated_neurons"] = 9498.0
+        with self.assertRaises(agent.QuotaBudgetReached):
+            agent.completion_budget(1000)
+
+    def test_usage_ledger_round_trip_and_utc_day_reset(self) -> None:
+        agent.TOKEN_USAGE["prompt_tokens"] = 1234
+        agent.TOKEN_USAGE["completion_tokens"] = 321
+        agent.TOKEN_USAGE["estimated_neurons"] = 19.25
+        agent.TOKEN_USAGE["requests"] = 7
+        agent.save_usage_ledger()
+        agent.TOKEN_USAGE["estimated_neurons"] = 0.0
+        agent.load_usage_ledger()
+        self.assertEqual(agent.TOKEN_USAGE["prompt_tokens"], 1234)
+        self.assertEqual(agent.TOKEN_USAGE["requests"], 7)
+        self.assertEqual(agent.TOKEN_USAGE["estimated_neurons"], 19.25)
+
+        ledger = __import__("json").loads(agent.USAGE_LEDGER.read_text(encoding="utf-8"))
+        ledger["utc_date"] = "2000-01-01"
+        agent.USAGE_LEDGER.write_text(__import__("json").dumps(ledger), encoding="utf-8")
+        agent.load_usage_ledger()
+        self.assertEqual(agent.TOKEN_USAGE["estimated_neurons"], 0.0)
+        self.assertEqual(agent.TOKEN_USAGE["requests"], 0)
 
     def test_daily_quota_detection_distinguishes_temporary_rate_limits(self) -> None:
         self.assertTrue(agent.is_daily_quota_error(429, "Daily Workers AI quota exceeded: neurons limit"))
