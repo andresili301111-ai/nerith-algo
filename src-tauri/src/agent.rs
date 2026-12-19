@@ -586,8 +586,8 @@ fn command_for_check(check: &CheckKind) -> (String, Vec<String>, String) {
     match check {
         CheckKind::FrontendBuild => ("npm".into(), vec!["run".into(), "build".into()], "frontend_build".into()),
         CheckKind::BrowserTests => ("npm".into(), vec!["run".into(), "test:e2e".into()], "browser_tests".into()),
-        CheckKind::RustTests => ("cargo".into(), vec!["test".into(), "--locked".into(), "--manifest-path".into(), "src-tauri/Cargo.toml".into(), "--all-targets".into()].into_iter().collect(), "rust_tests".into()),
-        CheckKind::RustCheck => ("cargo".into(), vec!["check".into(), "--locked".into(), "--manifest-path".into(), "src-tauri/Cargo.toml".into(), "--all-targets".into()].into_iter().collect(), "rust_check".into()),
+        CheckKind::RustTests => ("cargo".into(), vec!["test".into(), "--locked".into(), "--manifest-path".into(), "src-tauri/Cargo.toml".into(), "--all-targets".into()], "rust_tests".into()),
+        CheckKind::RustCheck => ("cargo".into(), vec!["check".into(), "--locked".into(), "--manifest-path".into(), "src-tauri/Cargo.toml".into(), "--all-targets".into()], "rust_check".into()),
         CheckKind::RustFormat => ("cargo".into(), vec!["fmt".into(), "--manifest-path".into(), "src-tauri/Cargo.toml".into(), "--all".into(), "--".into(), "--check".into()], "rust_format".into()),
         CheckKind::GitDiffCheck => ("git".into(), vec!["diff".into(), "--check".into()], "git_diff_check".into()),
     }
@@ -602,11 +602,7 @@ async fn run_allowlisted_check(root: &Path, check: &CheckKind) -> Result<RunChec
     } else {
         Command::new(&program)
     };
-    if cfg!(windows) && program == "npm" {
-        command.args(&args);
-    } else {
-        command.args(&args);
-    }
+    command.args(&args);
     command.current_dir(root).stdin(Stdio::null()).kill_on_drop(true).env_clear();
     for key in ["PATH", "HOME", "USERPROFILE", "CARGO_HOME", "RUSTUP_HOME", "TMP", "TEMP", "SYSTEMROOT", "WINDIR", "APPDATA", "LOCALAPPDATA", "PATHEXT", "NPM_CONFIG_CACHE"] {
         if let Some(value) = std::env::var_os(key) {
