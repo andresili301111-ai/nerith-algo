@@ -797,6 +797,7 @@ class DurableAutopilotStateTests(unittest.TestCase):
         workflow = (Path(__file__).resolve().parents[1] / ".github" / "workflows" /
                     "cloud-autopilot.yml").read_text(encoding="utf-8")
         self.assertIn("queue: max", workflow)
+        self.assertIn("--status completed", workflow)
         self.assertIn("CURRENT_WORKFLOW_ID", workflow)
         self.assertIn("SELECTED_WORKFLOW_ID", workflow)
         self.assertIn('AGENT_STATUS" = "invalid_checkpoint"', workflow)
