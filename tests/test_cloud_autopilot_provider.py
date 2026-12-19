@@ -89,6 +89,51 @@ class ProviderClassificationTests(unittest.TestCase):
         self.assertGreater(report["provider_not_before_epoch"], 0)
         self.assertGreaterEqual(report["provider_retry"]["delay_seconds"], 60)
 
+    def test_http_200_provider_error_honors_long_retry_after_without_retrying_early(self) -> None:
+        payload = json.dumps({
+            "success": False,
+            "errors": [{"code": 1015, "message": "Too many requests"}],
+        }).encode()
+
+        class FakeResponse:
+            def __init__(self):
+                self.headers = Message()
+                self.headers["Retry-After"] = "3600"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self, _limit):
+                return payload
+
+        report: dict = {}
+        checkpoints: list[str | None] = []
+        original_usage_ledger = agent.USAGE_LEDGER
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                agent.USAGE_LEDGER = Path(temp) / "usage.json"
+                with mock.patch.object(agent, "ACCOUNT", "test-account"), \\
+                     mock.patch.object(agent, "TOKEN", "test-token"), \\
+                     mock.patch.object(agent, "load_usage_ledger"), \\
+                     mock.patch.object(agent, "compact_messages", return_value=[]), \\
+                     mock.patch.object(agent, "completion_budget", return_value=64), \\
+                     mock.patch.object(agent, "save_checkpoint", side_effect=lambda _m, _r, event_kind=None: checkpoints.append(event_kind)), \\
+                     mock.patch.object(agent.time, "sleep") as sleep, \\
+                     mock.patch.object(agent.urllib.request, "urlopen", return_value=FakeResponse()) as request:
+                    with self.assertRaises(agent.ProviderBackoffDeferred) as raised:
+                        agent.call_model([{"role": "system", "content": "s"}], report)
+        finally:
+            agent.USAGE_LEDGER = original_usage_ledger
+
+        self.assertEqual(request.call_count, 1)
+        sleep.assert_not_called()
+        self.assertEqual(raised.exception.delay_seconds, 3600)
+        self.assertEqual(checkpoints, ["provider_retry_deferred"])
+        self.assertGreater(report["provider_not_before_epoch"], 0)
+
     def test_short_retry_wait_is_checkpointed_before_sleep(self) -> None:
         body = json.dumps({"errors": [{"code": 1015, "message": "Too many requests"}]}).encode()
         completion = json.dumps({
