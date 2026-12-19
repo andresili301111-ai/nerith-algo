@@ -457,6 +457,19 @@ class DurableAutopilotStateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             durable_state.validate_checkpoint({"version": 2, "messages": [{"role": "system"}], "report": {}}, 1)
 
+    def test_agent_checkpoint_persists_each_tool_transition_and_event(self) -> None:
+        checkpoint = Path(self.temp_dir.name) / "checkpoint.json"
+        events = Path(self.temp_dir.name) / "events.jsonl"
+        messages = [{"role": "system", "content": "rules"}, {"role": "user", "content": "task"}]
+        report = {"status": "started", "tool_history": [{"tool": "read_files", "success": True}]}
+        with mock.patch.object(agent, "CHECKPOINT", checkpoint), mock.patch.object(agent, "EVENT_LOG", events):
+            agent.save_checkpoint(messages, report)
+            restored_messages, restored_report = agent.load_checkpoint()
+        self.assertEqual(restored_messages, messages)
+        self.assertEqual(restored_report["status"], "started")
+        event = __import__("json").loads(events.read_text(encoding="utf-8").splitlines()[0])
+        self.assertEqual(event["kind"], "checkpoint_saved")
+        self.assertEqual(event["message_count"], 2)
     def test_failure_fingerprint_is_stable_and_sensitive_to_input(self) -> None:
         first = durable_state.failure_fingerprint("write_file", {"path": "src/a.ts"}, "ValueError", "bad content")
         same = durable_state.failure_fingerprint("write_file", {"path": "src/a.ts"}, "ValueError", "bad content")
