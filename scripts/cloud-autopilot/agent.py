@@ -549,6 +549,8 @@ def load_checkpoint() -> tuple[list | None, dict | None]:
 
 
 def call_model(messages: list, report: dict) -> dict:
+    # A long run may cross 00:00 UTC; refresh the ledger before every inference.
+    load_usage_ledger()
     url = f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}/ai/v1/chat/completions"
     request_messages = compact_messages(messages, report)
     payload_body = {"model": MODEL, "messages": request_messages, "tools": TOOLS,
