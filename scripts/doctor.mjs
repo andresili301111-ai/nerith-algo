@@ -22,6 +22,12 @@ const checks = [
     hint: "Playwright checks the current end-to-end flows in Chromium.",
   },
   {
+    name: "Autonomous repository context safety tests",
+    command: process.execPath,
+    args: ["--test", "scripts/autonomous-engine/context.test.mjs"],
+    hint: "Check repository traversal, credential exclusion, symlink handling, and context budgets.",
+  },
+  {
     name: "Dependency vulnerability audit",
     command: npm,
     args: ["audit", "--audit-level=high"],
