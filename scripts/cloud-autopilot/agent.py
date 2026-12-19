@@ -515,6 +515,15 @@ def is_daily_quota_error(status: int, detail: str) -> bool:
     return any(marker in text for marker in markers)
 
 
+def tool_error_metadata(output: dict, error_type: str | None = None,
+                       error_message: str | None = None) -> tuple[str | None, str | None]:
+    """Return safe diagnostics for both raised exceptions and error-shaped tool results."""
+    if "error" not in output:
+        return None, None
+    return (error_type or "ToolError",
+            error_message or str(output.get("error", "Unknown tool error"))[:500])
+
+
 def mark_turn_limit(report: dict) -> None:
     """Mark both fresh and resumed sessions consistently when their turn slice ends."""
     if report.get("status") in ("started", "resumed"):
@@ -734,8 +743,7 @@ def main() -> int:
                               if key in {"path", "name", "query", "full_name"}}
                 history_item = {"tool": name, "input": safe_input, "success": not failed}
                 if failed:
-                    error_type = error_type or "ToolError"
-                    error_message = error_message or str(output.get("error", "Unknown tool error"))[:500]
+                    error_type, error_message = tool_error_metadata(output, error_type, error_message)
                     history_item["error_type"] = error_type
                     history_item["error_message"] = error_message
                     signature = json.dumps(
