@@ -26,6 +26,10 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         agent.WRITE_COUNT = 0
         agent.WRITTEN_BYTES = 0
         agent.READ_BYTES = 0
+        agent.FILE_READ_CALLS = 0
+        agent.OPEN_SOURCE_FILE_READS = 0
+        agent.TOOL_HISTORY.clear()
+        agent.LIST_FILES_CALLED = False
         agent.RESEARCH_CALLS = 0
         agent.INSPECTED_REPOS.clear()
         agent.CHECK_RESULTS.clear()
@@ -33,6 +37,12 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
     def tearDown(self) -> None:
         agent.ROOT = self.original_root
         self.temp_dir.cleanup()
+
+
+    def test_file_listing_is_bounded_to_one_call(self) -> None:
+        agent.list_files({})
+        with self.assertRaises(ValueError):
+            agent.list_files({})
 
     def test_path_traversal_and_protected_roots_are_rejected(self) -> None:
         with self.assertRaises(ValueError):
@@ -79,6 +89,12 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
             })
         self.assertFalse((agent.ROOT / "src" / "leak.ts").exists())
 
+
+
+    def test_project_file_read_call_budget_is_enforced(self) -> None:
+        agent.FILE_READ_CALLS = agent.MAX_FILE_READ_CALLS
+        with self.assertRaises(ValueError):
+            agent.read_file({"path": "src/not-read.ts"})
 
     def test_total_read_context_budget_is_enforced(self) -> None:
         for index in range(3):
