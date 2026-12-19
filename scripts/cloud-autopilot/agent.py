@@ -18,7 +18,8 @@ import urllib.request
 from durable_state import (
     append_jsonl, atomic_write_json, failure_fingerprint, missing_required_checks,
     incomplete_plan_tasks, phase_for_tool, retry_delay, transition_phase,
-    validate_checkpoint, validate_plan_update,
+    validate_checkpoint, validate_plan_update, classify_provider_error,
+    extract_provider_error_detail, selected_provider_headers,
 )
 
 ROOT = pathlib.Path.cwd().resolve()
@@ -30,6 +31,9 @@ TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0, "estimated_prompt_tok
                "estimated_neurons": 0.0, "requests": 0, "usage_source": "pending"}
 MAX_PROMPT_TOOL_CYCLES = 3
 MAX_COMPLETION_TOKENS = 1200
+MAX_PROVIDER_ATTEMPTS = 5
+PROVIDER_RETRY_BASE_SECONDS = 5.0
+PROVIDER_RETRY_MAX_SECONDS = 300.0
 MODEL_INPUT_NEURONS_PER_MILLION = 5500
 MODEL_OUTPUT_NEURONS_PER_MILLION = 36400
 DAILY_NEURON_BUDGET = max(0, int(os.environ.get("NERITH_DAILY_NEURON_BUDGET", "0")))
@@ -580,11 +584,17 @@ class QuotaExhausted(RuntimeError):
 
 
 class ProviderBackoffDeferred(RuntimeError):
-    """The provider requested a wait longer than this runner should occupy."""
+    """A transient provider failure needs a checkpointed retry in a later run."""
 
-    def __init__(self, delay_seconds: float) -> None:
-        self.delay_seconds = delay_seconds
-        super().__init__(f"Cloudflare requested Retry-After {delay_seconds:.1f}s; checkpointing and deferring instead of retrying early.")
+    def __init__(self, delay_seconds: float, diagnostic: dict | None = None) -> None:
+        self.delay_seconds = max(0.0, float(delay_seconds))
+        self.diagnostic = diagnostic or {}
+        super().__init__(
+            f"Cloudflare temporarily refused inference; checkpointed retry is deferred "
+            f"for {self.delay_seconds:.1f}s. "
+            f"Category: {self.diagnostic.get('category', 'transient')}; "
+            f"HTTP: {self.diagnostic.get('http_status', 'unknown')}."
+        )
 
 
 class QuotaBudgetReached(RuntimeError):
@@ -730,6 +740,25 @@ def load_checkpoint() -> tuple[list | None, dict | None]:
         raise RuntimeError(f"Autopilot checkpoint validation failed; refusing unsafe resume: {error}") from error
 
 
+def record_provider_failure(report: dict, diagnostic: dict, delay_seconds: float | None = None) -> None:
+    """Persist bounded, credential-free provider diagnostics before any retry or exit."""
+    attempts = report.setdefault("provider_diagnostics", [])
+    attempts.append(diagnostic)
+    del attempts[:-12]
+    if delay_seconds is not None:
+        not_before = time.time() + max(0.0, delay_seconds)
+        report["provider_not_before_epoch"] = max(
+            float(report.get("provider_not_before_epoch", 0.0) or 0.0), not_before
+        )
+        report["provider_retry"] = {
+            "delay_seconds": round(delay_seconds, 2),
+            "not_before_utc": time.strftime(
+                "%Y-%m-%dT%H:%M:%SZ", time.gmtime(report["provider_not_before_epoch"])
+            ),
+            "category": diagnostic.get("category", "transient"),
+        }
+
+
 def call_model(messages: list, report: dict) -> dict:
     # A long run may cross 00:00 UTC; refresh the ledger before every inference.
     load_usage_ledger()
@@ -745,16 +774,38 @@ def call_model(messages: list, report: dict) -> dict:
     TOKEN_USAGE["estimated_prompt_tokens"] += prompt_estimate
     request = urllib.request.Request(url, data=encoded, headers={
         "Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json",
+        "Accept": "application/json", "User-Agent": "NERITH-Cloud-Autopilot",
     }, method="POST")
-    for attempt in range(4):
+
+    for attempt in range(MAX_PROVIDER_ATTEMPTS):
         try:
             with urllib.request.urlopen(request, timeout=180) as response:
                 payload = json.loads(response.read(2_000_000))
             if payload.get("success") is False:
-                detail = json.dumps(payload.get("errors", []), ensure_ascii=False)
-                if is_daily_quota_error(200, detail):
+                detail = extract_provider_error_detail(
+                    json.dumps(payload.get("errors", []), ensure_ascii=False)
+                )
+                category = classify_provider_error(200, detail)
+                diagnostic = {
+                    "category": category, "http_status": 200,
+                    "detail": detail[:1200], "attempt": attempt + 1,
+                }
+                record_provider_failure(report, diagnostic)
+                save_checkpoint(messages, report, event_kind="provider_api_error")
+                if category == "daily_quota":
                     raise QuotaExhausted("Cloudflare Workers AI daily quota exhausted: " + detail[:1000])
+                if category == "transient":
+                    delay = min(PROVIDER_RETRY_MAX_SECONDS,
+                                PROVIDER_RETRY_BASE_SECONDS * (2 ** min(attempt, 6)))
+                    if attempt == MAX_PROVIDER_ATTEMPTS - 1:
+                        record_provider_failure(report, diagnostic, max(60.0, delay))
+                        save_checkpoint(messages, report, event_kind="provider_retry_deferred")
+                        raise ProviderBackoffDeferred(max(60.0, delay), diagnostic)
+                    save_checkpoint(messages, report, event_kind="provider_retry")
+                    time.sleep(delay)
+                    continue
                 raise RuntimeError("Cloudflare AI request failed: " + detail[:1200])
+
             result = payload.get("result", payload)
             if "choices" not in result and "choices" in payload:
                 result = payload
@@ -779,32 +830,93 @@ def call_model(messages: list, report: dict) -> dict:
             )
             TOKEN_USAGE["requests"] = int(TOKEN_USAGE.get("requests", 0)) + 1
             save_usage_ledger()
+            report.pop("provider_not_before_epoch", None)
+            report.pop("provider_retry", None)
             return message
+
         except QuotaExhausted:
             raise
+        except ProviderBackoffDeferred:
+            raise
         except urllib.error.HTTPError as error:
-            detail = error.read(3000).decode("utf-8", errors="replace")
-            if is_daily_quota_error(error.code, detail):
+            body = error.read(6000).decode("utf-8", errors="replace")
+            detail = extract_provider_error_detail(body)
+            headers = selected_provider_headers(error.headers)
+            category = classify_provider_error(error.code, detail)
+            diagnostic = {
+                "category": category,
+                "http_status": error.code,
+                "detail": detail[:1200],
+                "headers": headers,
+                "attempt": attempt + 1,
+            }
+            if category == "daily_quota":
+                record_provider_failure(report, diagnostic)
+                save_checkpoint(messages, report, event_kind="provider_quota_rejected")
                 raise QuotaExhausted(
-                    f"Cloudflare Workers AI quota exhausted (HTTP {error.code}); paused without paid fallback."
+                    f"Cloudflare Workers AI daily quota/allowance rejected inference "
+                    f"(HTTP {error.code}): {detail[:900]}"
                 ) from error
-            if error.code == 429:
-                if attempt == 3:
-                    raise RuntimeError("Temporary Cloudflare AI rate limit persisted after bounded retries.") from error
-                delay = retry_delay(attempt, error.headers.get("Retry-After"),
-                                    base_seconds=5.0, max_seconds=300.0)
-                if delay > 300.0:
-                    raise ProviderBackoffDeferred(delay) from error
+
+            if category == "transient":
+                retry_after = headers.get("retry-after")
+                delay = retry_delay(
+                    attempt, retry_after,
+                    base_seconds=PROVIDER_RETRY_BASE_SECONDS,
+                    max_seconds=PROVIDER_RETRY_MAX_SECONDS,
+                )
+                record_provider_failure(report, diagnostic)
+                save_checkpoint(messages, report, event_kind="provider_rate_limited")
+                if delay > PROVIDER_RETRY_MAX_SECONDS:
+                    record_provider_failure(report, diagnostic, delay)
+                    save_checkpoint(messages, report, event_kind="provider_retry_deferred")
+                    raise ProviderBackoffDeferred(delay, diagnostic) from error
+                if attempt == MAX_PROVIDER_ATTEMPTS - 1:
+                    deferred_delay = max(60.0, delay)
+                    record_provider_failure(report, diagnostic, deferred_delay)
+                    save_checkpoint(messages, report, event_kind="provider_retry_deferred")
+                    raise ProviderBackoffDeferred(deferred_delay, diagnostic) from error
                 time.sleep(delay)
                 continue
-            if error.code not in (500, 502, 503, 504) or attempt == 3:
-                raise RuntimeError(f"Cloudflare AI HTTP {error.code}: {detail[:1200]}") from error
-            time.sleep(min(2 ** (attempt + 1), 8))
-        except urllib.error.URLError:
-            if attempt == 3:
-                raise
-            time.sleep(min(2 ** (attempt + 1), 8))
-    raise RuntimeError("Cloudflare AI retry budget exhausted")
+
+            raise RuntimeError(
+                f"Cloudflare AI {category} response (HTTP {error.code}): {detail[:1200]}; "
+                f"headers={json.dumps(headers, ensure_ascii=False)}"
+            ) from error
+
+        except urllib.error.URLError as error:
+            diagnostic = {
+                "category": "network_transient",
+                "http_status": None,
+                "detail": str(getattr(error, "reason", error))[:500],
+                "attempt": attempt + 1,
+            }
+            record_provider_failure(report, diagnostic)
+            save_checkpoint(messages, report, event_kind="provider_network_error")
+            if attempt == MAX_PROVIDER_ATTEMPTS - 1:
+                delay = 60.0
+                record_provider_failure(report, diagnostic, delay)
+                save_checkpoint(messages, report, event_kind="provider_retry_deferred")
+                raise ProviderBackoffDeferred(delay, diagnostic) from error
+            time.sleep(min(PROVIDER_RETRY_BASE_SECONDS * (2 ** attempt), 60.0))
+
+        except (TimeoutError, ConnectionError) as error:
+            diagnostic = {
+                "category": "network_transient",
+                "http_status": None,
+                "detail": str(error)[:500],
+                "attempt": attempt + 1,
+            }
+            record_provider_failure(report, diagnostic)
+            save_checkpoint(messages, report, event_kind="provider_network_error")
+            if attempt == MAX_PROVIDER_ATTEMPTS - 1:
+                delay = 60.0
+                record_provider_failure(report, diagnostic, delay)
+                save_checkpoint(messages, report, event_kind="provider_retry_deferred")
+                raise ProviderBackoffDeferred(delay, diagnostic) from error
+            time.sleep(min(PROVIDER_RETRY_BASE_SECONDS * (2 ** attempt), 60.0))
+
+    raise RuntimeError("Cloudflare AI retry loop ended without a completion")
 
 def main() -> int:
     if not ACCOUNT or not TOKEN:
@@ -852,6 +964,12 @@ def main() -> int:
     last_tool_error_signature = (resumed_report or {}).get("last_tool_error_signature")
     consecutive_tool_errors = int((resumed_report or {}).get("consecutive_tool_errors", 0) or 0)
     try:
+        # A manual resume must never violate the provider's previous Retry-After.
+        not_before = float(report.get("provider_not_before_epoch", 0.0) or 0.0)
+        remaining_backoff = max(0.0, not_before - time.time())
+        if remaining_backoff > 0:
+            diagnostic = (report.get("provider_diagnostics") or [{}])[-1]
+            raise ProviderBackoffDeferred(remaining_backoff, diagnostic)
         for _ in range(MAX_TURNS):
             enforce_time_budget()
             message = call_model(messages, report)
@@ -969,8 +1087,13 @@ def main() -> int:
     except ProviderBackoffDeferred as error:
         report["status"] = "provider_backoff_deferred"
         report["summary"] = str(error)[:2000]
+        report["provider_retry"] = {
+            **(report.get("provider_retry") or {}),
+            "delay_seconds": round(error.delay_seconds, 2),
+            "category": error.diagnostic.get("category", "transient"),
+        }
         report["checkpoint_saved"] = True
-        save_checkpoint(messages, report)
+        save_checkpoint(messages, report, event_kind="provider_retry_deferred")
     except QuotaBudgetReached as error:
         report["status"] = "budget_target_reached"
         report["summary"] = str(error)[:2000]
