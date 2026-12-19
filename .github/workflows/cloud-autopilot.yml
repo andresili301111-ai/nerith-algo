@@ -2,7 +2,7 @@ name: NERITH Cloud Autopilot
 
 on:
   schedule:
-    - cron: "17 6 * * *"
+    - cron: "17 0 * * *"
   workflow_dispatch:
     inputs:
       task:
@@ -30,7 +30,7 @@ jobs:
     name: Cloud AI engineering cycle
     if: github.event_name != 'issues' || (github.event.issue.title == '[NERITH AUTOPILOT RUN]' && github.event.issue.user.login == github.repository_owner)
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 330
     steps:
       - name: Checkout default branch
         uses: actions/checkout@v7
@@ -62,34 +62,67 @@ jobs:
         run: python3 -B -m unittest discover -s tests -p 'test_cloud_autopilot_agent.py' -v
 
       - name: Restore a previous quota checkpoint
-        if: github.event_name == 'workflow_dispatch' && github.event.inputs.resume_run_id != ''
+        id: restore
+        if: (github.event_name == 'workflow_dispatch' && github.event.inputs.resume_run_id != '') || github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
-          RESUME_RUN_ID: ${{ github.event.inputs.resume_run_id }}
+          RESUME_RUN_ID: ${{ github.event.inputs.resume_run_id || '' }}
         run: |
           set -euo pipefail
+          if [ -z "$RESUME_RUN_ID" ] && [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+            RESUME_RUN_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=nerith-autopilot-checkpoint&per_page=100" --jq '.artifacts | map(select(.expired == false)) | sort_by(.created_at) | last | .workflow_run.id // empty')"
+          fi
+          if [ -z "$RESUME_RUN_ID" ]; then
+            echo "No pending Cloud Autopilot checkpoint; starting a fresh scheduled cycle."
+            exit 0
+          fi
           [[ "$RESUME_RUN_ID" =~ ^[0-9]+$ ]] || { echo "Invalid workflow run ID"; exit 1; }
           mkdir -p "$RUNNER_TEMP/nerith-resume"
           gh run download "$RESUME_RUN_ID" --repo "$GITHUB_REPOSITORY" --name nerith-autopilot-checkpoint --dir "$RUNNER_TEMP/nerith-resume"
-          test -s "$RUNNER_TEMP/nerith-resume/checkpoint.json"
+          if [ ! -s "$RUNNER_TEMP/nerith-resume/checkpoint.json" ]; then
+            if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+              echo "Latest checkpoint marker says the previous task was completed; starting a fresh scheduled cycle."
+              exit 0
+            fi
+            echo "The selected run has no resumable checkpoint."
+            exit 1
+          fi
           test -f "$RUNNER_TEMP/nerith-resume/changes.patch"
-          python - "$RUNNER_TEMP/nerith-resume/changes.patch" <<'PY'
+          if [ ! -f "$RUNNER_TEMP/nerith-resume/full-branch.patch" ]; then
+            cp "$RUNNER_TEMP/nerith-resume/changes.patch" "$RUNNER_TEMP/nerith-resume/full-branch.patch"
+          fi
+          python - "$RUNNER_TEMP/nerith-resume/changes.patch" "$RUNNER_TEMP/nerith-resume/full-branch.patch" <<'PY'
           from pathlib import PurePosixPath
           import re
           import sys
 
-          patch = open(sys.argv[1], encoding="utf-8", errors="replace").read()
-          paths = re.findall(r"^\+\+\+ b/(.+)$", patch, flags=re.MULTILINE)
-          for raw in paths:
-              path = PurePosixPath(raw)
-              if path.is_absolute() or ".." in path.parts or not raw.startswith(("src/", "tests/", "docs/")):
-                  raise SystemExit("Checkpoint patch contains a path outside the permitted source roots.")
-          if patch.strip() and not paths:
-              raise SystemExit("Checkpoint patch has no verifiable permitted file paths.")
+          for filename in sys.argv[1:]:
+              patch = open(filename, encoding="utf-8", errors="replace").read()
+              paths = re.findall(r"^(?:\+\+\+ b/|--- a/)(.+)$", patch, flags=re.MULTILINE)
+              for raw in paths:
+                  if raw == "/dev/null":
+                      continue
+                  path = PurePosixPath(raw)
+                  if path.is_absolute() or ".." in path.parts or not raw.startswith(("src/", "tests/", "docs/")):
+                      raise SystemExit("Checkpoint patch contains a path outside the permitted source roots.")
+              if patch.strip() and not paths:
+                  raise SystemExit("Checkpoint patch has no verifiable permitted file paths.")
           PY
-          git apply --check "$RUNNER_TEMP/nerith-resume/changes.patch"
-          git apply "$RUNNER_TEMP/nerith-resume/changes.patch"
+          if [ -s "$RUNNER_TEMP/nerith-resume/branch.txt" ]; then
+            RESUME_BRANCH="$(cat "$RUNNER_TEMP/nerith-resume/branch.txt")"
+            [[ "$RESUME_BRANCH" =~ ^nerith-autopilot/[0-9]+-[0-9]+$ ]] || { echo "Invalid checkpoint branch"; exit 1; }
+            echo "branch=$RESUME_BRANCH" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -s "$RUNNER_TEMP/nerith-resume/branch-head-sha.txt" ]; then
+            RESUME_HEAD_SHA="$(cat "$RUNNER_TEMP/nerith-resume/branch-head-sha.txt")"
+            [[ "$RESUME_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid checkpoint branch SHA"; exit 1; }
+            echo "head_sha=$RESUME_HEAD_SHA" >> "$GITHUB_OUTPUT"
+          fi
           cp "$RUNNER_TEMP/nerith-resume/checkpoint.json" "$RUNNER_TEMP/nerith-autopilot-checkpoint.json"
+          if [ -s "$RUNNER_TEMP/nerith-resume/usage-ledger.json" ]; then
+            cp "$RUNNER_TEMP/nerith-resume/usage-ledger.json" "$RUNNER_TEMP/nerith-autopilot-usage.json"
+          fi
+          echo "restored=true" >> "$GITHUB_OUTPUT"
 
       - name: Run Cloud Autopilot until daily quota is exhausted
         id: agent
@@ -97,27 +130,82 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           NERITH_CHECKPOINT_PATH: ${{ runner.temp }}/nerith-autopilot-checkpoint.json
+          NERITH_USAGE_LEDGER_PATH: ${{ runner.temp }}/nerith-autopilot-usage.json
+          NERITH_DAILY_NEURON_BUDGET: "9500"
+          NERITH_TIME_RESERVE_SECONDS: "1200"
+          NERITH_RESUME_BRANCH: ${{ steps.restore.outputs.branch }}
+          NERITH_RESUME_HEAD_SHA: ${{ steps.restore.outputs.head_sha }}
           NERITH_TASK_INPUT: ${{ github.event_name == 'issues' && github.event.issue.body || github.event.inputs.task || '' }}
         run: |
           set -euo pipefail
 
-          BRANCH="nerith-autopilot/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          AUTOPILOT_BUDGET_SECONDS=$((235 * 60))
+          AUTOPILOT_DEADLINE_EPOCH=$(( $(date +%s) + AUTOPILOT_BUDGET_SECONDS ))
+          export NERITH_DEADLINE_EPOCH="$AUTOPILOT_DEADLINE_EPOCH"
+          RESUME_BRANCH="${NERITH_RESUME_BRANCH:-}"
+          RESUME_HEAD_SHA="${NERITH_RESUME_HEAD_SHA:-}"
+          RESUME_PATCH="$RUNNER_TEMP/nerith-resume/full-branch.patch"
+          if [ -n "$RESUME_BRANCH" ] && git ls-remote --exit-code --heads origin "refs/heads/$RESUME_BRANCH" >/dev/null 2>&1; then
+            git fetch origin "refs/heads/$RESUME_BRANCH:refs/remotes/origin/$RESUME_BRANCH"
+            REMOTE_HEAD="$(git rev-parse "origin/$RESUME_BRANCH")"
+            if [ -n "$RESUME_HEAD_SHA" ] && [ "$REMOTE_HEAD" = "$RESUME_HEAD_SHA" ]; then
+              BRANCH="$RESUME_BRANCH"
+              git switch -c "$BRANCH" "origin/$RESUME_BRANCH"
+              RESUME_PATCH="$RUNNER_TEMP/nerith-resume/changes.patch"
+            else
+              BRANCH="nerith-autopilot/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+              git switch -c "$BRANCH"
+            fi
+          else
+            BRANCH="nerith-autopilot/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            git switch -c "$BRANCH"
+          fi
+          if [ -s "$RESUME_PATCH" ]; then
+            python - "$RUNNER_TEMP/nerith-autopilot-checkpoint.json" "$RESUME_PATCH" <<'PY'
+          import json
+          import re
+          import sys
+
+          checkpoint_path, patch_path = sys.argv[1:]
+          with open(checkpoint_path, encoding="utf-8") as handle:
+              checkpoint = json.load(handle)
+          report = checkpoint.get("report")
+          if not isinstance(report, dict):
+              raise SystemExit("Checkpoint report is malformed.")
+          patch = open(patch_path, encoding="utf-8", errors="replace").read()
+          restored_paths = set(re.findall(r"^\+\+\+ b/(.+)$", patch, flags=re.MULTILINE))
+          report["changed"] = sorted(set(report.get("changed", [])) | restored_paths)
+          with open(checkpoint_path, "w", encoding="utf-8") as handle:
+              json.dump(checkpoint, handle, ensure_ascii=False)
+          PY
+            git apply --check "$RESUME_PATCH"
+            git apply "$RESUME_PATCH"
+          fi
           REPORTS_PATH="$RUNNER_TEMP/nerith-autopilot-iterations.json"
           printf '[]' > "$REPORTS_PATH"
-          git switch -c "$BRANCH"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          MAX_ITERATIONS=12
-          MAX_TOTAL_FILES=40
-          MAX_TOTAL_DIFF_BYTES=1500000
+          ITERATION=0
+          MAX_TOTAL_FILES=80
+          MAX_TOTAL_DIFF_BYTES=3000000
           COMPLETED=0
           QUOTA_EXHAUSTED=false
-          STOP_REASON="iteration_limit"
+          CHECKPOINT_SAVED=false
+          AGENT_ERROR=false
+          STOP_REASON="safe_stop"
           ORIGINAL_TASK="$NERITH_TASK_INPUT"
 
-          for iteration in $(seq 1 "$MAX_ITERATIONS"); do
-            echo "Starting autonomous engineering iteration $iteration/$MAX_ITERATIONS"
+          while true; do
+            REMAINING_SECONDS=$((AUTOPILOT_DEADLINE_EPOCH - $(date +%s)))
+            if [ "$REMAINING_SECONDS" -lt 1200 ]; then
+              STOP_REASON="workflow_time_budget"
+              echo "Stopping before the finalization reserve; no new engineering iteration will start."
+              break
+            fi
+            ITERATION=$((ITERATION + 1))
+            iteration="$ITERATION"
+            echo "Starting autonomous engineering iteration $iteration (continues until quota exhaustion or a safe stop condition)"
             export NERITH_REPORT_PATH="$RUNNER_TEMP/nerith-autopilot-report-$iteration.json"
 
             if [ "$iteration" -eq 1 ] && [ -n "$ORIGINAL_TASK" ]; then
@@ -148,25 +236,41 @@ jobs:
             fi
 
             if [ "$agent_code" -eq 75 ]; then
-              echo "Workers AI daily quota exhausted. Discarding only the unfinished iteration; completed iterations remain eligible for review."
-              git reset --hard HEAD
-              git clean -fd -- src tests docs
-              QUOTA_EXHAUSTED=true
-              STOP_REASON="daily_quota_exhausted"
+              AGENT_STATUS="$(python -c 'import json,os; print(json.load(open(os.environ["NERITH_REPORT_PATH"], encoding="utf-8")).get("status", "unknown"))')"
+              CHECKPOINT_SAVED=true
+              if [ "$AGENT_STATUS" = "quota_exhausted" ]; then
+                QUOTA_EXHAUSTED=true
+                STOP_REASON="cloudflare_daily_quota_exhausted"
+                echo "Cloudflare rejected inference because the account daily quota is exhausted."
+              elif [ "$AGENT_STATUS" = "budget_target_reached" ]; then
+                STOP_REASON="conservative_neuron_budget_reached"
+                echo "The 9,500-Neuron local safety target was reached; preserving the checkpoint."
+              else
+                STOP_REASON="workflow_time_budget"
+                echo "The safe workflow deadline was reached; preserving the checkpoint."
+              fi
               break
             fi
 
             if [ "$agent_code" -eq 76 ]; then
-              echo "Per-iteration model/tool safety budget reached. Discarding the unfinished iteration and keeping only completed work."
-              git reset --hard HEAD
-              git clean -fd -- src tests docs
-              STOP_REASON="iteration_budget_exhausted"
-              break
+              echo "Per-iteration turn/tool budget reached. Resuming the same checkpoint and workspace in a fresh bounded agent session."
+              CHECKPOINT_SAVED=true
+              continue
             fi
 
             if [ "$agent_code" -ne 0 ]; then
-              echo "Cloud Autopilot iteration $iteration failed with exit code $agent_code."
-              exit "$agent_code"
+              AGENT_ERROR=true
+              if [ -s "$NERITH_CHECKPOINT_PATH" ]; then
+                CHECKPOINT_SAVED=true
+                STOP_REASON="agent_error_with_checkpoint"
+                echo "Agent failed, but a prior resumable checkpoint exists; preserving the unfinished task and completed commits."
+              else
+                echo "Agent failed without a checkpoint; discarding only the unfinished iteration and preserving completed commits."
+                git reset --hard HEAD
+                git clean -fd -- src tests docs
+                STOP_REASON="agent_error_discarded_incomplete_iteration"
+              fi
+              break
             fi
 
             python - "$NERITH_REPORT_PATH" <<'PY'
@@ -220,19 +324,21 @@ jobs:
 
             total_files="$(git diff --name-only origin/main -- src tests docs | sort -u | wc -l)"
             total_bytes="$(git diff --binary origin/main -- src tests docs | wc -c)"
+            SESSION_CAP_REACHED=false
             if [ "$total_files" -gt "$MAX_TOTAL_FILES" ] || [ "$total_bytes" -gt "$MAX_TOTAL_DIFF_BYTES" ]; then
-              echo "Session-wide source safety cap reached; discarding this unfinished iteration."
-              git reset --hard HEAD
-              git clean -fd -- src tests docs
+              echo "Session-wide cap reached after a complete, verified iteration; preserving this iteration and stopping before another."
+              SESSION_CAP_REACHED=true
               STOP_REASON="session_safety_cap"
-              break
             fi
 
             git commit -m "chore(autopilot): complete engineering iteration $iteration"
             COMPLETED=$((COMPLETED + 1))
+            if [ "$SESSION_CAP_REACHED" = "true" ]; then
+              break
+            fi
           done
 
-          export REPORTS_PATH STOP_REASON QUOTA_EXHAUSTED COMPLETED BRANCH MAX_ITERATIONS MAX_TOTAL_FILES MAX_TOTAL_DIFF_BYTES
+          export REPORTS_PATH STOP_REASON QUOTA_EXHAUSTED COMPLETED BRANCH MAX_TOTAL_FILES MAX_TOTAL_DIFF_BYTES AGENT_ERROR
           python - "$RUNNER_TEMP/nerith-autopilot-report.json" <<'PY'
           import json
           import os
@@ -259,7 +365,13 @@ jobs:
               "completed_iterations": int(os.environ["COMPLETED"]),
               "stop_reason": os.environ["STOP_REASON"],
               "quota_exhausted": os.environ["QUOTA_EXHAUSTED"] == "true",
-              "iteration_safety_cap": int(os.environ["MAX_ITERATIONS"]),
+              "agent_error": os.environ["AGENT_ERROR"] == "true",
+              "iteration_safety_cap": None,
+              "workflow_timeout_minutes": 330,
+              "autopilot_budget_minutes": 235,
+              "setup_and_finalization_reserve_minutes": 95,
+              "token_usage": reports[-1].get("token_usage", {}) if reports else {},
+              "neuron_budget": reports[-1].get("neuron_budget", {}) if reports else {},
               "session_file_safety_cap": int(os.environ["MAX_TOTAL_FILES"]),
               "session_diff_byte_safety_cap": int(os.environ["MAX_TOTAL_DIFF_BYTES"]),
               "branch": os.environ["BRANCH"],
@@ -273,6 +385,12 @@ jobs:
           echo "quota_exhausted=$QUOTA_EXHAUSTED" >> "$GITHUB_OUTPUT"
           echo "completed_iterations=$COMPLETED" >> "$GITHUB_OUTPUT"
           echo "stop_reason=$STOP_REASON" >> "$GITHUB_OUTPUT"
+          echo "agent_error=$AGENT_ERROR" >> "$GITHUB_OUTPUT"
+          if [ "$CHECKPOINT_SAVED" = "true" ] && [ -s "$NERITH_CHECKPOINT_PATH" ]; then
+            echo "checkpoint_saved=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "checkpoint_saved=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Validate completed iteration reports
         if: success()
@@ -308,13 +426,13 @@ jobs:
           PY
 
       - name: Run independent final validation
-        if: success() && steps.agent.outputs.completed_iterations != '0'
+        if: success() && steps.agent.outputs.completed_iterations != '0' && steps.agent.outputs.checkpoint_saved != 'true'
         run: |
           npm run doctor
           git diff origin/main...HEAD --check
 
       - name: Ensure validation did not mutate source
-        if: success() && steps.agent.outputs.completed_iterations != '0'
+        if: success() && steps.agent.outputs.completed_iterations != '0' && steps.agent.outputs.checkpoint_saved != 'true'
         run: |
           if [ -n "$(git status --porcelain -- src tests docs)" ]; then
             echo "Validation created or modified source files."
@@ -345,15 +463,60 @@ jobs:
           SUMMARY="$(python -c 'import json,os; print(json.load(open(os.environ["REPORT_PATH"], encoding="utf-8")).get("summary", "Automated engineering improvements; see workflow report."))')"
           COMPLETED="$(python -c 'import json,os; print(json.load(open(os.environ["REPORT_PATH"], encoding="utf-8")).get("completed_iterations", 0))')"
           STOP_REASON="$(python -c 'import json,os; print(json.load(open(os.environ["REPORT_PATH"], encoding="utf-8")).get("stop_reason", "unknown"))')"
-          gh pr create \
-            --repo "$REPOSITORY" \
-            --base main \
-            --head "$BRANCH" \
-            --title "NERITH Autopilot: $COMPLETED completed engineering iterations" \
-            --body "$(printf '## NERITH Cloud Autopilot\n\n%s\n\n### Run summary\n- Completed engineering iterations: %s\n- Stop reason: %s\n- Cloudflare daily quota exhaustion is treated as a normal stop condition.\n- An unfinished iteration is discarded; only fully completed and verified iterations are included.\n- Agent doctor + diff checks passed for every included iteration.\n- Independent npm run doctor passed.\n- Source changes are restricted to src/, tests/ and docs/.\n\nThis PR is intentionally not auto-merged. All repository-required checks and human review remain in force.' "$SUMMARY" "$COMPLETED" "$STOP_REASON")" || {
-            echo "::error::GitHub blocked PR creation. Enable Settings → Actions → General → Workflow permissions → Allow GitHub Actions to create and approve pull requests."
-            exit 1
-          }
+          PR_TITLE="NERITH Autopilot: $COMPLETED completed engineering iterations"
+          PR_BODY="$(printf '## NERITH Cloud Autopilot\n\n%s\n\n### Run summary\n- Completed engineering iterations: %s\n- Stop reason: %s\n- Cumulative token and estimated Neuron usage are recorded in the workflow artifact.\n- Account-level usage can include other workloads; Cloudflare quota errors are authoritative.\n- Any unfinished iteration is kept only in a resumable artifact and is never included in the PR.\n- Agent doctor + diff checks passed for every included iteration.\n- Independent npm run doctor passed.\n- Source changes are restricted to src/, tests/ and docs/.\n\nThis PR is intentionally not auto-merged. All repository-required checks and human review remain in force.' "$SUMMARY" "$COMPLETED")"
+          if gh pr view "$BRANCH" --repo "$REPOSITORY" >/dev/null 2>&1; then
+            gh pr edit "$BRANCH" --repo "$REPOSITORY" --title "$PR_TITLE" --body "$PR_BODY"
+          else
+            gh pr create --repo "$REPOSITORY" --base main --head "$BRANCH" --title "$PR_TITLE" --body "$PR_BODY" || {
+              echo "::error::GitHub blocked PR creation. Enable Settings → Actions → General → Workflow permissions → Allow GitHub Actions to create and approve pull requests."
+              exit 1
+            }
+          fi
+
+      - name: Prepare resumable quota checkpoint
+        if: always() && steps.agent.outputs.checkpoint_saved == 'true'
+        env:
+          NERITH_CHECKPOINT_PATH: ${{ runner.temp }}/nerith-autopilot-checkpoint.json
+          NERITH_USAGE_LEDGER_PATH: ${{ runner.temp }}/nerith-autopilot-usage.json
+          BRANCH: ${{ steps.agent.outputs.branch }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/nerith-checkpoint-artifact"
+          test -s "$NERITH_CHECKPOINT_PATH"
+          git add -N src tests docs || true
+          git diff --binary HEAD -- src tests docs > "$RUNNER_TEMP/nerith-checkpoint-artifact/changes.patch"
+          git diff --binary origin/main -- src tests docs > "$RUNNER_TEMP/nerith-checkpoint-artifact/full-branch.patch"
+          cp "$NERITH_CHECKPOINT_PATH" "$RUNNER_TEMP/nerith-checkpoint-artifact/checkpoint.json"
+          printf '%s\n' "$BRANCH" > "$RUNNER_TEMP/nerith-checkpoint-artifact/branch.txt"
+          git rev-parse HEAD > "$RUNNER_TEMP/nerith-checkpoint-artifact/branch-head-sha.txt"
+          if [ -s "$NERITH_USAGE_LEDGER_PATH" ]; then
+            cp "$NERITH_USAGE_LEDGER_PATH" "$RUNNER_TEMP/nerith-checkpoint-artifact/usage-ledger.json"
+          fi
+
+      - name: Upload resumable quota checkpoint
+        if: always() && steps.agent.outputs.checkpoint_saved == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: nerith-autopilot-checkpoint
+          path: ${{ runner.temp }}/nerith-checkpoint-artifact/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Prepare consumed checkpoint marker
+        if: success() && steps.restore.outputs.restored == 'true' && steps.agent.outputs.checkpoint_saved != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/nerith-consumed-checkpoint"
+          printf '{"status":"consumed","completed_at":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$RUNNER_TEMP/nerith-consumed-checkpoint/consumed.json"
+
+      - name: Upload consumed checkpoint marker
+        if: success() && steps.restore.outputs.restored == 'true' && steps.agent.outputs.checkpoint_saved != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: nerith-autopilot-checkpoint
+          path: ${{ runner.temp }}/nerith-consumed-checkpoint/
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Upload agent report
         if: always()
@@ -363,6 +526,12 @@ jobs:
           path: ${{ runner.temp }}/nerith-autopilot-report.json
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: Mark run failed after preserving completed work and checkpoints
+        if: steps.agent.outputs.agent_error == 'true'
+        run: |
+          echo "An agent iteration failed. Completed work and any resumable checkpoint were preserved; inspect the iteration report."
+          exit 1
 
       - name: Write workflow summary
         if: always()

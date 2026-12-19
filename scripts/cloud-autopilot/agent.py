@@ -19,9 +19,14 @@ ROOT = pathlib.Path.cwd().resolve()
 REPORT = pathlib.Path(os.environ.get("NERITH_REPORT_PATH", "/tmp/nerith-autopilot-report.json"))
 CHECKPOINT = pathlib.Path(os.environ.get("NERITH_CHECKPOINT_PATH", "/tmp/nerith-autopilot-checkpoint.json"))
 CHECKPOINT_VERSION = 1
-TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0, "estimated_prompt_tokens": 0}
+TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0, "estimated_prompt_tokens": 0,
+               "estimated_neurons": 0.0, "requests": 0, "usage_source": "pending"}
 MAX_PROMPT_TOOL_CYCLES = 3
 MAX_COMPLETION_TOKENS = 1200
+MODEL_INPUT_NEURONS_PER_MILLION = 5500
+MODEL_OUTPUT_NEURONS_PER_MILLION = 36400
+DAILY_NEURON_BUDGET = int(os.environ.get("NERITH_DAILY_NEURON_BUDGET", "9500"))
+USAGE_LEDGER = pathlib.Path(os.environ.get("NERITH_USAGE_LEDGER_PATH", "/tmp/nerith-autopilot-usage.json"))
 ACCOUNT = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
 TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
 MODEL = "@cf/zai-org/glm-4.7-flash"
@@ -52,6 +57,7 @@ SECRET_WORDS = (
     "private_key", "private-key", "access_key",
 )
 CHECK_RESULTS: list[dict] = []
+CURRENT_CHANGE_CHECKS: list[dict] = []
 WRITE_COUNT = 0
 WRITTEN_BYTES = 0
 READ_BYTES = 0
@@ -248,6 +254,7 @@ def write_file(args: dict) -> dict:
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     WRITE_COUNT += 1
     WRITTEN_BYTES += len(encoded)
+    CURRENT_CHANGE_CHECKS.clear()
     return {"path": raw, "sha256": digest, "created": old is None, "bytes_written": len(encoded)}
 
 def run_check(args: dict) -> dict:
@@ -283,6 +290,7 @@ def run_check(args: dict) -> dict:
         outcome = {"check": name, "success": False, "exit_code": None,
                    "output": (output + "\nCheck timed out after 900 seconds.")[-14000:]}
     CHECK_RESULTS.append(outcome)
+    CURRENT_CHANGE_CHECKS.append(outcome)
     return outcome
 
 def github_get(path: str) -> dict:
@@ -427,11 +435,78 @@ class QuotaExhausted(RuntimeError):
     """The account's daily Workers AI allowance is unavailable."""
 
 
+class QuotaBudgetReached(RuntimeError):
+    """The agent reached its conservative local daily Neuron budget."""
+
+
+class TimeBudgetReached(RuntimeError):
+    """The workflow's reserved execution window is nearly exhausted."""
+
+
+def enforce_time_budget() -> None:
+    deadline = int(os.environ.get("NERITH_DEADLINE_EPOCH", "0") or 0)
+    reserve = max(60, int(os.environ.get("NERITH_TIME_RESERVE_SECONDS", "900") or 900))
+    if deadline and time.time() >= deadline - reserve:
+        raise TimeBudgetReached("Autopilot reached its safe execution deadline; checkpoint saved for a later run.")
+
+
+def estimate_neurons(prompt_tokens: int, completion_tokens: int) -> float:
+    """Estimate model Neurons from Cloudflare published per-token rates."""
+    return (max(0, prompt_tokens) * MODEL_INPUT_NEURONS_PER_MILLION
+            + max(0, completion_tokens) * MODEL_OUTPUT_NEURONS_PER_MILLION) / 1_000_000
+
+
+def load_usage_ledger() -> None:
+    """Restore same-UTC-day usage accumulated by earlier iterations in this job."""
+    global TOKEN_USAGE
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    if USAGE_LEDGER.is_file():
+        try:
+            saved = json.loads(USAGE_LEDGER.read_text(encoding="utf-8"))
+            if saved.get("utc_date") == today:
+                for key in TOKEN_USAGE:
+                    if key in saved:
+                        TOKEN_USAGE[key] = saved[key]
+                return
+        except (OSError, ValueError, TypeError):
+            pass
+    TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0,
+                   "estimated_prompt_tokens": 0, "estimated_neurons": 0.0,
+                   "requests": 0, "usage_source": "pending"}
+    save_usage_ledger()
+
+
+def save_usage_ledger() -> None:
+    USAGE_LEDGER.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"utc_date": time.strftime("%Y-%m-%d", time.gmtime()),
+               "model": MODEL, "daily_budget_neurons": DAILY_NEURON_BUDGET,
+               **TOKEN_USAGE}
+    temporary = USAGE_LEDGER.with_suffix(".tmp")
+    temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(temporary, USAGE_LEDGER)
+
+
+def completion_budget(prompt_tokens: int) -> int:
+    """Fit the next completion into the remaining conservative Neuron budget."""
+    spent = float(TOKEN_USAGE.get("estimated_neurons", 0.0))
+    remaining = DAILY_NEURON_BUDGET - spent
+    input_cost = estimate_neurons(prompt_tokens, 0)
+    output_capacity = remaining - input_cost
+    if output_capacity <= 0:
+        raise QuotaBudgetReached("Local daily Neuron budget reached before the next inference.")
+    allowed = int(output_capacity * 1_000_000 / MODEL_OUTPUT_NEURONS_PER_MILLION)
+    if allowed < 64:
+        raise QuotaBudgetReached("Insufficient safe Neuron budget for a useful model completion.")
+    return min(MAX_COMPLETION_TOKENS, allowed)
+
+
 def is_daily_quota_error(status: int, detail: str) -> bool:
     text = detail.lower()
     markers = ("daily quota", "daily limit", "daily_limit_exceeded",
                "quota exceeded", "quota_exceeded", "quota_limit",
-               "neurons", "insufficient credits", "billing limit",
+               "neuron limit", "neurons limit", "daily neuron", "daily neurons",
+               "neuron allowance", "neurons allowance", "insufficient neurons",
+               "not enough neurons", "insufficient credits", "billing limit",
                "exceeded your plan", "resource exhausted", "usage limit for the day")
     return any(marker in text for marker in markers)
 
@@ -476,13 +551,18 @@ def load_checkpoint() -> tuple[list | None, dict | None]:
 
 
 def call_model(messages: list, report: dict) -> dict:
+    # A long run may cross 00:00 UTC; refresh the ledger before every inference.
+    load_usage_ledger()
     url = f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}/ai/v1/chat/completions"
     request_messages = compact_messages(messages, report)
     payload_body = {"model": MODEL, "messages": request_messages, "tools": TOOLS,
                     "tool_choice": "auto", "parallel_tool_calls": False,
-                    "max_tokens": MAX_COMPLETION_TOKENS, "temperature": 0.12}
+                    "max_completion_tokens": MAX_COMPLETION_TOKENS, "temperature": 0.12}
+    preliminary = json.dumps(payload_body, separators=(",", ":"), ensure_ascii=False).encode()
+    prompt_estimate = max(1, len(preliminary) // 4)
+    payload_body["max_completion_tokens"] = completion_budget(prompt_estimate)
     encoded = json.dumps(payload_body, separators=(",", ":"), ensure_ascii=False).encode()
-    TOKEN_USAGE["estimated_prompt_tokens"] += max(1, len(encoded) // 4)
+    TOKEN_USAGE["estimated_prompt_tokens"] += prompt_estimate
     request = urllib.request.Request(url, data=encoded, headers={
         "Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json",
     }, method="POST")
@@ -501,9 +581,25 @@ def call_model(messages: list, report: dict) -> dict:
             if not result.get("choices"):
                 raise RuntimeError("Cloudflare AI returned no chat completion choices")
             usage = result.get("usage") or payload.get("usage") or {}
-            TOKEN_USAGE["prompt_tokens"] += int(usage.get("prompt_tokens") or 0)
-            TOKEN_USAGE["completion_tokens"] += int(usage.get("completion_tokens") or 0)
-            return result["choices"][0]["message"]
+            prompt_tokens = int(usage.get("prompt_tokens") or 0)
+            completion_tokens = int(usage.get("completion_tokens") or 0)
+            message = result["choices"][0]["message"]
+            if prompt_tokens > 0 and completion_tokens >= 0:
+                TOKEN_USAGE["prompt_tokens"] += prompt_tokens
+                TOKEN_USAGE["completion_tokens"] += completion_tokens
+                billed_prompt, billed_completion = prompt_tokens, completion_tokens
+                TOKEN_USAGE["usage_source"] = "provider_token_usage"
+            else:
+                billed_prompt = prompt_estimate
+                billed_completion = max(1, len(json.dumps(message, ensure_ascii=False)) // 4)
+                TOKEN_USAGE["usage_source"] = "byte_estimate_fallback"
+            TOKEN_USAGE["estimated_neurons"] = round(
+                float(TOKEN_USAGE.get("estimated_neurons", 0.0))
+                + estimate_neurons(billed_prompt, billed_completion), 4
+            )
+            TOKEN_USAGE["requests"] = int(TOKEN_USAGE.get("requests", 0)) + 1
+            save_usage_ledger()
+            return message
         except QuotaExhausted:
             raise
         except urllib.error.HTTPError as error:
@@ -533,6 +629,7 @@ def call_model(messages: list, report: dict) -> dict:
 def main() -> int:
     if not ACCOUNT or not TOKEN:
         raise RuntimeError("Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN GitHub Actions secret")
+    load_usage_ledger()
     requested_task = os.environ.get("NERITH_TASK", "").strip()[:4000]
     if requested_task:
         user_request = (
@@ -555,16 +652,21 @@ def main() -> int:
     if resumed_messages is not None:
         messages = resumed_messages
     report = {"model": MODEL, "status": "started", "summary": "", "changed": [],
-              "checks": CHECK_RESULTS, "limits": {"max_turns": MAX_TURNS, "max_tool_calls": MAX_TOOL_CALLS, "max_file_read_calls": MAX_FILE_READ_CALLS, "max_open_source_file_reads": MAX_OPEN_SOURCE_FILE_READS, "max_search_calls": MAX_SEARCH_CALLS, "max_repo_inspections": MAX_REPO_INSPECTIONS,
+              "checks": CHECK_RESULTS, "current_change_checks": CURRENT_CHANGE_CHECKS, "limits": {"max_turns": MAX_TURNS, "max_tool_calls": MAX_TOOL_CALLS, "max_file_read_calls": MAX_FILE_READ_CALLS, "max_open_source_file_reads": MAX_OPEN_SOURCE_FILE_READS, "max_search_calls": MAX_SEARCH_CALLS, "max_repo_inspections": MAX_REPO_INSPECTIONS,
               "max_writes": MAX_WRITES, "max_total_write_bytes": MAX_TOTAL_WRITTEN, "max_context_bytes": MAX_TOTAL_CONTEXT,
               "max_completion_tokens_per_call": MAX_COMPLETION_TOKENS, "prompt_tool_cycles_kept": MAX_PROMPT_TOOL_CYCLES}}
     if resumed_report is not None:
         report.update(resumed_report)
+        CHECK_RESULTS.extend(resumed_report.get("checks", []))
+        CURRENT_CHANGE_CHECKS.extend(resumed_report.get("current_change_checks", []))
+        report["checks"] = CHECK_RESULTS
+        report["current_change_checks"] = CURRENT_CHANGE_CHECKS
         report["status"] = "resumed"
         report["summary"] = "Resumed from a saved quota checkpoint."
     tool_call_count = 0
     try:
         for _ in range(MAX_TURNS):
+            enforce_time_budget()
             message = call_model(messages, report)
             messages.append(message)
             calls = message.get("tool_calls") or []
@@ -576,7 +678,9 @@ def main() -> int:
                 tool_call_count += 1
                 if tool_call_count > MAX_TOOL_CALLS:
                     report["status"] = "tool_budget_exhausted"
-                    report["summary"] = "The agent reached its bounded tool-call budget."
+                    report["summary"] = "The agent reached its bounded tool-call budget; the same task will resume in a fresh bounded session."
+                    messages.append({"role": "tool", "tool_call_id": call.get("id", ""),
+                                     "content": json.dumps({"error": "Per-session tool-call budget reached; resume from checkpoint."})})
                     break
                 name = call.get("function", {}).get("name")
                 args = {}
@@ -626,6 +730,16 @@ def main() -> int:
         report["summary"] = str(error)[:2000]
         report["checkpoint_saved"] = True
         save_checkpoint(messages, report)
+    except QuotaBudgetReached as error:
+        report["status"] = "budget_target_reached"
+        report["summary"] = str(error)[:2000]
+        report["checkpoint_saved"] = True
+        save_checkpoint(messages, report)
+    except TimeBudgetReached as error:
+        report["status"] = "time_budget_reached"
+        report["summary"] = str(error)[:2000]
+        report["checkpoint_saved"] = True
+        save_checkpoint(messages, report)
     except Exception as error:
         report["status"] = "error"
         report["summary"] = str(error)[:3000]
@@ -633,6 +747,7 @@ def main() -> int:
     finally:
         report["changed"] = sorted(set(report["changed"]))
         report["checks"] = CHECK_RESULTS
+        report["current_change_checks"] = CURRENT_CHANGE_CHECKS
         report["writes"] = {"files": WRITE_COUNT, "bytes": WRITTEN_BYTES}
         report["read_bytes"] = READ_BYTES
         report["research_calls"] = RESEARCH_CALLS
@@ -644,19 +759,27 @@ def main() -> int:
         report["tool_history"] = TOOL_HISTORY[-36:]
         report["tool_calls"] = tool_call_count
         report["token_usage"] = TOKEN_USAGE
+        report["neuron_budget"] = {"daily_target": DAILY_NEURON_BUDGET,
+                                   "estimated_spent": TOKEN_USAGE.get("estimated_neurons", 0.0),
+                                   "remaining_to_target": max(0.0, DAILY_NEURON_BUDGET - float(TOKEN_USAGE.get("estimated_neurons", 0.0))),
+                                   "account_usage_is_shared": True,
+                                   "account_level_exact_neurons_available": False}
+        save_usage_ledger()
         REPORT.parent.mkdir(parents=True, exist_ok=True)
         REPORT.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    if report["status"] == "quota_exhausted":
+    if report["status"] in ("quota_exhausted", "budget_target_reached", "time_budget_reached"):
         return 75
     if report["status"] in ("turn_limit", "tool_budget_exhausted"):
+        report["checkpoint_saved"] = True
+        save_checkpoint(messages, report)
         return 76
     if report["status"] != "finished":
         return 1
     if report["status"] == "finished" and CHECKPOINT.exists():
         CHECKPOINT.unlink()
     if report["changed"]:
-        required = {item["check"] for item in CHECK_RESULTS if item["success"]}
+        required = {item["check"] for item in CURRENT_CHANGE_CHECKS if item["success"]}
         if not {"doctor", "diff"}.issubset(required):
             print("Changed files were not verified by both doctor and diff; refusing to publish a PR.")
             return 1

@@ -35,15 +35,121 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         agent.REPO_INSPECTIONS = 0
         agent.INSPECTED_REPOS.clear()
         agent.CHECK_RESULTS.clear()
+        agent.CURRENT_CHANGE_CHECKS.clear()
+        self.original_usage_ledger = agent.USAGE_LEDGER
+        self.original_token_usage = agent.TOKEN_USAGE
+        self.original_daily_budget = agent.DAILY_NEURON_BUDGET
+        agent.USAGE_LEDGER = Path(self.temp_dir.name) / "usage-ledger.json"
+        agent.TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0,
+                             "estimated_prompt_tokens": 0, "estimated_neurons": 0.0,
+                             "requests": 0, "usage_source": "pending"}
 
     def tearDown(self) -> None:
         agent.ROOT = self.original_root
+        agent.USAGE_LEDGER = self.original_usage_ledger
+        agent.TOKEN_USAGE = self.original_token_usage
+        agent.DAILY_NEURON_BUDGET = self.original_daily_budget
         self.temp_dir.cleanup()
 
+
+    def test_time_budget_preserves_the_finalization_window(self) -> None:
+        deadline = str(int(agent.time.time()) + 30)
+        with mock.patch.dict(os.environ, {
+            "NERITH_DEADLINE_EPOCH": deadline,
+            "NERITH_TIME_RESERVE_SECONDS": "900",
+        }):
+            with self.assertRaises(agent.TimeBudgetReached):
+                agent.enforce_time_budget()
+
+        with mock.patch.dict(os.environ, {"NERITH_DEADLINE_EPOCH": "0"}):
+            agent.enforce_time_budget()
+
+        future_deadline = str(int(agent.time.time()) + 3600)
+        with mock.patch.dict(os.environ, {
+            "NERITH_DEADLINE_EPOCH": future_deadline,
+            "NERITH_TIME_RESERVE_SECONDS": "900",
+        }):
+            agent.enforce_time_budget()
+
+    def test_neuron_estimate_uses_published_glm_47_flash_rates(self) -> None:
+        self.assertAlmostEqual(agent.estimate_neurons(1_000_000, 0), 5500.0)
+        self.assertAlmostEqual(agent.estimate_neurons(0, 1_000_000), 36400.0)
+        self.assertAlmostEqual(agent.estimate_neurons(10_000, 1_200), 98.68)
+
+    def test_completion_budget_shrinks_to_fit_remaining_neurons(self) -> None:
+        agent.DAILY_NEURON_BUDGET = 9500
+        agent.TOKEN_USAGE["estimated_neurons"] = 9470.0
+        allowed = agent.completion_budget(1000)
+        self.assertGreaterEqual(allowed, 64)
+        self.assertLess(allowed, agent.MAX_COMPLETION_TOKENS)
+
+    def test_completion_budget_stops_before_exceeding_target(self) -> None:
+        agent.DAILY_NEURON_BUDGET = 9500
+        agent.TOKEN_USAGE["estimated_neurons"] = 9498.0
+        with self.assertRaises(agent.QuotaBudgetReached):
+            agent.completion_budget(1000)
+
+    def test_call_model_uses_adaptive_completion_limit_and_provider_usage(self) -> None:
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self, _limit):
+                return __import__("json").dumps({
+                    "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+                    "usage": {"prompt_tokens": 1000, "completion_tokens": 20},
+                }).encode("utf-8")
+
+        captured = {}
+
+        def fake_urlopen(request, timeout):
+            captured["payload"] = __import__("json").loads(request.data.decode("utf-8"))
+            captured["timeout"] = timeout
+            return FakeResponse()
+
+        with mock.patch.object(agent, "ACCOUNT", "test-account"), \
+             mock.patch.object(agent, "TOKEN", "test-token"), \
+             mock.patch.object(agent.urllib.request, "urlopen", side_effect=fake_urlopen):
+            message = agent.call_model([
+                {"role": "system", "content": "system"},
+                {"role": "user", "content": "task"},
+            ], {})
+
+        self.assertEqual(message["content"], "ok")
+        self.assertEqual(captured["payload"]["max_completion_tokens"], agent.MAX_COMPLETION_TOKENS)
+        self.assertNotIn("max_tokens", captured["payload"])
+        self.assertEqual(agent.TOKEN_USAGE["prompt_tokens"], 1000)
+        self.assertEqual(agent.TOKEN_USAGE["completion_tokens"], 20)
+        self.assertAlmostEqual(agent.TOKEN_USAGE["estimated_neurons"], 6.228)
+        self.assertEqual(agent.TOKEN_USAGE["usage_source"], "provider_token_usage")
+
+    def test_usage_ledger_round_trip_and_utc_day_reset(self) -> None:
+        agent.TOKEN_USAGE["prompt_tokens"] = 1234
+        agent.TOKEN_USAGE["completion_tokens"] = 321
+        agent.TOKEN_USAGE["estimated_neurons"] = 19.25
+        agent.TOKEN_USAGE["requests"] = 7
+        agent.save_usage_ledger()
+        agent.TOKEN_USAGE["estimated_neurons"] = 0.0
+        agent.load_usage_ledger()
+        self.assertEqual(agent.TOKEN_USAGE["prompt_tokens"], 1234)
+        self.assertEqual(agent.TOKEN_USAGE["requests"], 7)
+        self.assertEqual(agent.TOKEN_USAGE["estimated_neurons"], 19.25)
+
+        ledger = __import__("json").loads(agent.USAGE_LEDGER.read_text(encoding="utf-8"))
+        ledger["utc_date"] = "2000-01-01"
+        agent.USAGE_LEDGER.write_text(__import__("json").dumps(ledger), encoding="utf-8")
+        agent.load_usage_ledger()
+        self.assertEqual(agent.TOKEN_USAGE["estimated_neurons"], 0.0)
+        self.assertEqual(agent.TOKEN_USAGE["requests"], 0)
 
     def test_daily_quota_detection_distinguishes_temporary_rate_limits(self) -> None:
         self.assertTrue(agent.is_daily_quota_error(429, "Daily Workers AI quota exceeded: neurons limit"))
         self.assertTrue(agent.is_daily_quota_error(400, "insufficient credits for this account"))
+        self.assertTrue(agent.is_daily_quota_error(429, "Daily neuron allowance exhausted"))
+        self.assertFalse(agent.is_daily_quota_error(400, "This model uses neurons internally"))
         self.assertFalse(agent.is_daily_quota_error(429, "rate limit exceeded; retry after 5 seconds"))
 
     def test_prompt_compaction_keeps_system_task_and_recent_tool_cycles(self) -> None:
@@ -111,6 +217,7 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         self.assertTrue(agent.looks_secret("".join(map(chr, (45, 45, 45, 45, 45, 66, 69, 71, 73, 78, 32, 80, 82, 73, 86, 65, 84, 69, 32, 75, 69, 89, 45, 45, 45, 45, 45)))))
 
     def test_write_requires_the_exact_previously_read_hash(self) -> None:
+        agent.CURRENT_CHANGE_CHECKS.append({"check": "doctor", "success": True})
         path = agent.ROOT / "src" / "example.ts"
         original = "export const value = 1;\n"
         path.write_text(original, encoding="utf-8")
@@ -131,6 +238,7 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         self.assertEqual(path.read_text(encoding="utf-8"), "export const value = 2;\n")
         self.assertEqual(result["path"], "src/example.ts")
         self.assertFalse(result["created"])
+        self.assertEqual(agent.CURRENT_CHANGE_CHECKS, [])
 
     def test_secret_content_cannot_be_written(self) -> None:
         with self.assertRaises(ValueError):
