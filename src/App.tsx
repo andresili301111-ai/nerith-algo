@@ -24,7 +24,6 @@ function App() {
   const [page, setPage] = useState<Page>("Overview");
   const [strategyTab, setStrategyTab] = useState<StrategyTab>("library");
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [notice, setNotice] = useState("");
 
   const choosePage = (next: Page) => {
     setPage(next);
@@ -77,7 +76,6 @@ function App() {
           <footer className="page-footer"><span>NERITH ALGO <span className="footer-separator">/</span> VERSION 0.2.0</span><span>Local desktop workspace</span></footer>
         </div>
       </main>
-      {notice && <div className="toast" role="status">{notice}<button onClick={() => setNotice("")} aria-label="Dismiss"><X size={15} /></button></div>}
     </div>
   );
 }
