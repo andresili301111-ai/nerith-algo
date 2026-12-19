@@ -466,7 +466,8 @@ def run_check(args: dict, report: dict | None = None) -> dict:
     return outcome
 
 def github_get(path: str) -> dict:
-    if not path.startswith("/") or ".." in path:
+    if (not isinstance(path, str) or not path.startswith("/") or ".." in path
+            or "\\" in path or "\x00" in path or "#" in path or len(path) > 2000):
         raise ValueError("Invalid GitHub API path")
     request = urllib.request.Request("https://api.github.com" + path, headers={
         "Accept": "application/vnd.github+json",
@@ -474,7 +475,16 @@ def github_get(path: str) -> dict:
         "User-Agent": "NERITH-Cloud-Autopilot",
     })
     with urllib.request.urlopen(request, timeout=20) as response:
-        return json.loads(response.read(1_500_000))
+        raw = response.read(1_500_001)
+    if len(raw) > 1_500_000:
+        raise ValueError("GitHub API response exceeds the 1.5 MiB inspection limit")
+    try:
+        payload = json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError("GitHub API returned malformed JSON") from error
+    if not isinstance(payload, dict):
+        raise ValueError("GitHub API returned a non-object response")
+    return payload
 
 def search_open_source(args: dict) -> dict:
     global RESEARCH_CALLS, SEARCH_CALLS
@@ -490,9 +500,16 @@ def search_open_source(args: dict) -> dict:
     params = urllib.parse.urlencode({"q": query.strip() + " archived:false",
                                      "sort": "updated", "order": "desc", "per_page": 6})
     payload = github_get("/search/repositories?" + params)
+    repositories = payload.get("items", [])
+    if not isinstance(repositories, list):
+        raise ValueError("GitHub repository search returned malformed items")
     items = []
-    for item in payload.get("items", [])[:6]:
+    for item in repositories[:6]:
+        if not isinstance(item, dict):
+            continue
         license_data = item.get("license") or {}
+        if not isinstance(license_data, dict):
+            license_data = {}
         items.append({
             "full_name": item.get("full_name"),
             "description": (item.get("description") or "")[:500],
@@ -521,6 +538,8 @@ def inspect_open_source(args: dict) -> dict:
     REPO_INSPECTIONS += 1
     meta = github_get("/repos/" + full_name)
     license_data = meta.get("license") or {}
+    if not isinstance(license_data, dict):
+        license_data = {}
     INSPECTED_REPOS[full_name] = {
         "license": license_data.get("spdx_id"),
         "branch": meta.get("default_branch") or "main",
@@ -543,9 +562,12 @@ def inspect_open_source(args: dict) -> dict:
                                  ("package.json", "package_excerpt", 3500)):
         try:
             item = github_get("/repos/" + full_name + "/contents/" + filename)
-            raw = base64.b64decode(item.get("content", "")).decode("utf-8", errors="replace")
+            if not isinstance(item, dict) or item.get("type") != "file" or item.get("encoding") != "base64":
+                result[key] = None
+                continue
+            raw = base64.b64decode(item.get("content", ""), validate=True).decode("utf-8", errors="replace")
             result[key] = raw[:limit]
-        except (urllib.error.HTTPError, KeyError, ValueError):
+        except (urllib.error.HTTPError, KeyError, ValueError, TypeError):
             result[key] = None
     return result
 
@@ -577,7 +599,10 @@ def read_open_source_file(args: dict) -> dict:
     item = github_get("/repos/" + full_name + "/contents/" + encoded_path + "?ref=" + ref)
     if item.get("type") != "file" or item.get("encoding") != "base64":
         raise ValueError("Only ordinary base64-encoded text files can be inspected")
-    data = base64.b64decode(item.get("content", ""))
+    try:
+        data = base64.b64decode(item.get("content", ""), validate=True)
+    except (ValueError, TypeError) as error:
+        raise ValueError("GitHub returned malformed base64 source content") from error
     if len(data) > 20_000 or b"\0" in data:
         raise ValueError("Open-source file exceeds the 20 KiB text inspection limit or is binary")
     content = data.decode("utf-8")
@@ -756,9 +781,13 @@ def mark_turn_limit(report: dict) -> None:
 
 def compact_messages(messages: list, report: dict) -> list:
     """Keep the system/task and latest complete tool cycles to reduce repeated prompt tokens."""
+    if not isinstance(messages, list) or len(messages) < 2 or any(
+        not isinstance(item, dict) for item in messages[:2]
+    ):
+        raise ValueError("Conversation must contain valid system and task messages")
     if len(messages) <= 12:
         return messages
-    if len(messages) < 2 or any(not isinstance(item, dict) for item in messages[:2]):
+    if any(not isinstance(item, dict) for item in messages):
         raise ValueError("Conversation is malformed; refusing unsafe prompt compaction")
     starts = [i for i, item in enumerate(messages)
               if isinstance(item, dict) and item.get("role") == "assistant" and item.get("tool_calls")]
