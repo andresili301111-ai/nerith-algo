@@ -7,10 +7,15 @@ import os
 import subprocess
 import tempfile
 import unittest
+import sys
+from email.utils import format_datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
 AGENT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "cloud-autopilot" / "agent.py"
+sys.path.insert(0, str(AGENT_PATH.parent))
+import durable_state
 SPEC = importlib.util.spec_from_file_location("nerith_cloud_agent", AGENT_PATH)
 assert SPEC and SPEC.loader
 agent = importlib.util.module_from_spec(SPEC)
@@ -404,3 +409,57 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class DurableAutopilotStateTests(unittest.TestCase):
+    def test_retry_after_accepts_delta_seconds(self) -> None:
+        self.assertEqual(durable_state.parse_retry_after("12.5", now=100), 12.5)
+
+    def test_retry_after_accepts_http_date(self) -> None:
+        target = datetime.fromtimestamp(160, tz=timezone.utc)
+        header = format_datetime(target, usegmt=True)
+        self.assertEqual(durable_state.parse_retry_after(header, now=100), 60.0)
+
+    def test_retry_after_rejects_invalid_values(self) -> None:
+        self.assertIsNone(durable_state.parse_retry_after("not-a-date", now=100))
+        self.assertIsNone(durable_state.parse_retry_after(None, now=100))
+
+    def test_retry_delay_honors_provider_value_with_a_hard_cap(self) -> None:
+        self.assertEqual(durable_state.retry_delay(3, "45", max_seconds=60), 45.0)
+        self.assertEqual(durable_state.retry_delay(3, "900", max_seconds=300), 300.0)
+
+    def test_retry_delay_uses_bounded_exponential_backoff(self) -> None:
+        self.assertEqual(durable_state.retry_delay(0, base_seconds=3, max_seconds=20), 3)
+        self.assertEqual(durable_state.retry_delay(3, base_seconds=3, max_seconds=20), 20)
+
+    def test_atomic_json_write_produces_complete_readable_state(self) -> None:
+        path = Path(self.temp_dir.name) / "state" / "checkpoint.json"
+        durable_state.atomic_write_json(path, {"version": 1, "messages": [], "report": {"status": "saved"}})
+        self.assertEqual(__import__("json").loads(path.read_text(encoding="utf-8"))["report"]["status"], "saved")
+        self.assertEqual(list(path.parent.glob("*.tmp")), [])
+
+    def test_append_jsonl_preserves_prior_events(self) -> None:
+        path = Path(self.temp_dir.name) / "events.jsonl"
+        durable_state.append_jsonl(path, {"kind": "tool_completed", "tool": "read_file"})
+        durable_state.append_jsonl(path, {"kind": "checkpoint_saved"})
+        events = [__import__("json").loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([event["kind"] for event in events], ["tool_completed", "checkpoint_saved"])
+        self.assertTrue(all(event.get("event_id") for event in events))
+
+    def test_checkpoint_validation_rejects_invalid_messages(self) -> None:
+        valid = {"version": 1, "messages": [{"role": "system"}, {"role": "user"}], "report": {}}
+        self.assertEqual(len(durable_state.validate_checkpoint(valid, 1)[0]), 2)
+        with self.assertRaises(ValueError):
+            durable_state.validate_checkpoint({"version": 1, "messages": [{"role": "user"}], "report": {}}, 1)
+
+    def test_checkpoint_validation_rejects_unsupported_versions(self) -> None:
+        with self.assertRaises(ValueError):
+            durable_state.validate_checkpoint({"version": 2, "messages": [{"role": "system"}], "report": {}}, 1)
+
+    def test_failure_fingerprint_is_stable_and_sensitive_to_input(self) -> None:
+        first = durable_state.failure_fingerprint("write_file", {"path": "src/a.ts"}, "ValueError", "bad content")
+        same = durable_state.failure_fingerprint("write_file", {"path": "src/a.ts"}, "ValueError", "bad content")
+        changed = durable_state.failure_fingerprint("write_file", {"path": "src/b.ts"}, "ValueError", "bad content")
+        self.assertEqual(first, same)
+        self.assertNotEqual(first, changed)
