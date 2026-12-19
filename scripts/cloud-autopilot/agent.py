@@ -307,7 +307,7 @@ def tool_recovery_hint(name: str, error_type: str, error_message: str) -> str:
             return "Fallback: reread the exact file, confirm the unique target text and current SHA-256, then retry once with the precise replacement. Do not broaden the edit silently."
         if "content must be" in message or "content blocks" in message or "plain utf-8" in message:
             return ("Fallback: resend the complete file content as one plain JSON string. "
-                    "If the text cannot be represented faithfully, do not write; explain the blocker and finish.")
+                    "If the text cannot be represented faithfully, stop safely; do not write, and explain the blocker.")
         if "compare-before-write" in message or "compare-before-edit" in message:
             return "Fallback: reread this exact file once, then retry with its newly returned SHA-256."
         if "secret" in message or "binary" in message:
