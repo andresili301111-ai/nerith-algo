@@ -156,6 +156,14 @@ jobs:
               break
             fi
 
+            if [ "$agent_code" -eq 76 ]; then
+              echo "Per-iteration model/tool safety budget reached. Discarding the unfinished iteration and keeping only completed work."
+              git reset --hard HEAD
+              git clean -fd -- src tests docs
+              STOP_REASON="iteration_budget_exhausted"
+              break
+            fi
+
             if [ "$agent_code" -ne 0 ]; then
               echo "Cloud Autopilot iteration $iteration failed with exit code $agent_code."
               exit "$agent_code"
