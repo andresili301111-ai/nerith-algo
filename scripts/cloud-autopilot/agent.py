@@ -800,7 +800,7 @@ def call_model(messages: list, report: dict) -> dict:
                         record_provider_failure(report, diagnostic, deferred_delay)
                         save_checkpoint(messages, report, event_kind="provider_retry_deferred")
                         raise ProviderBackoffDeferred(deferred_delay, diagnostic)
-                    record_provider_failure(report, diagnostic)
+                    record_provider_failure(report, diagnostic, delay)
                     save_checkpoint(messages, report, event_kind="provider_retry")
                     time.sleep(delay)
                     continue
@@ -882,7 +882,7 @@ def call_model(messages: list, report: dict) -> dict:
                     record_provider_failure(report, diagnostic, deferred_delay)
                     save_checkpoint(messages, report, event_kind="provider_retry_deferred")
                     raise ProviderBackoffDeferred(deferred_delay, diagnostic) from error
-                record_provider_failure(report, diagnostic)
+                record_provider_failure(report, diagnostic, delay)
                 save_checkpoint(messages, report, event_kind="provider_rate_limited")
                 time.sleep(delay)
                 continue
@@ -899,14 +899,15 @@ def call_model(messages: list, report: dict) -> dict:
                 "detail": str(getattr(error, "reason", error))[:500],
                 "attempt": attempt + 1,
             }
-            record_provider_failure(report, diagnostic)
-            save_checkpoint(messages, report, event_kind="provider_network_error")
+            delay = min(PROVIDER_RETRY_BASE_SECONDS * (2 ** attempt), 60.0)
             if attempt == MAX_PROVIDER_ATTEMPTS - 1:
                 delay = 60.0
                 record_provider_failure(report, diagnostic, delay)
                 save_checkpoint(messages, report, event_kind="provider_retry_deferred")
                 raise ProviderBackoffDeferred(delay, diagnostic) from error
-            time.sleep(min(PROVIDER_RETRY_BASE_SECONDS * (2 ** attempt), 60.0))
+            record_provider_failure(report, diagnostic, delay)
+            save_checkpoint(messages, report, event_kind="provider_network_error")
+            time.sleep(delay)
 
         except (TimeoutError, ConnectionError) as error:
             diagnostic = {
@@ -915,14 +916,15 @@ def call_model(messages: list, report: dict) -> dict:
                 "detail": str(error)[:500],
                 "attempt": attempt + 1,
             }
-            record_provider_failure(report, diagnostic)
-            save_checkpoint(messages, report, event_kind="provider_network_error")
+            delay = min(PROVIDER_RETRY_BASE_SECONDS * (2 ** attempt), 60.0)
             if attempt == MAX_PROVIDER_ATTEMPTS - 1:
                 delay = 60.0
                 record_provider_failure(report, diagnostic, delay)
                 save_checkpoint(messages, report, event_kind="provider_retry_deferred")
                 raise ProviderBackoffDeferred(delay, diagnostic) from error
-            time.sleep(min(PROVIDER_RETRY_BASE_SECONDS * (2 ** attempt), 60.0))
+            record_provider_failure(report, diagnostic, delay)
+            save_checkpoint(messages, report, event_kind="provider_network_error")
+            time.sleep(delay)
 
     raise RuntimeError("Cloudflare AI retry loop ended without a completion")
 
