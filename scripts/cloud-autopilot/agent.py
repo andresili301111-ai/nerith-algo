@@ -650,6 +650,8 @@ def main() -> int:
               "max_completion_tokens_per_call": MAX_COMPLETION_TOKENS, "prompt_tool_cycles_kept": MAX_PROMPT_TOOL_CYCLES}}
     if resumed_report is not None:
         report.update(resumed_report)
+        CHECK_RESULTS.extend(resumed_report.get("checks", []))
+        report["checks"] = CHECK_RESULTS
         report["status"] = "resumed"
         report["summary"] = "Resumed from a saved quota checkpoint."
     tool_call_count = 0
@@ -667,7 +669,9 @@ def main() -> int:
                 tool_call_count += 1
                 if tool_call_count > MAX_TOOL_CALLS:
                     report["status"] = "tool_budget_exhausted"
-                    report["summary"] = "The agent reached its bounded tool-call budget."
+                    report["summary"] = "The agent reached its bounded tool-call budget; the same task will resume in a fresh bounded session."
+                    messages.append({"role": "tool", "tool_call_id": call.get("id", ""),
+                                     "content": json.dumps({"error": "Per-session tool-call budget reached; resume from checkpoint."})})
                     break
                 name = call.get("function", {}).get("name")
                 args = {}
