@@ -597,11 +597,13 @@ class DurableAutopilotStateTests(unittest.TestCase):
             {"id": "T1", "description": "Inspect current architecture", "status": "pending", "depends_on": []},
             {"id": "T2", "description": "Implement the feature", "status": "pending", "depends_on": ["T1"]},
         ]
+        invalid_start = [dict(item) for item in initial]
+        invalid_start[1]["status"] = "in_progress"
+        with self.assertRaisesRegex(ValueError, "cannot start before dependencies"):
+            durable_state.validate_plan_update(initial, invalid_start)
         started = [dict(item) for item in initial]
         started[0]["status"] = "in_progress"
-        with self.assertRaisesRegex(ValueError, "cannot start before dependencies"):
-            durable_state.validate_plan_update(initial, [{**started[0], "status": "done"},
-                                                       {**started[1], "status": "in_progress"}])
+        started = durable_state.validate_plan_update(initial, started)
         updated = [dict(item) for item in started]
         updated[0]["status"] = "done"
         updated[1]["status"] = "in_progress"
