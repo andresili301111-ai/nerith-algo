@@ -42,3 +42,7 @@ data/
 coverage/
 .playwright/
 test-results/
+
+# Python test/runtime cache
+__pycache__/
+*.py[cod]
