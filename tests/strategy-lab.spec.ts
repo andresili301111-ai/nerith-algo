@@ -8,7 +8,7 @@ test.beforeEach(async ({ page }) => {
 
 test("visual strategy builder adds and persists nodes", async ({ page }) => {
   await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Builder", exact: true }).click();
-  await expect(page.getByRole("heading", { name: /Strategy Builder/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Strategy Builder" })).toBeVisible();\n  await expect(page.locator(".react-flow__node-condition .react-flow__handle")).toHaveCount(3);\n  await expect(page.locator(".builder-condition-inputs").getByText("Fast SMA")).toBeVisible();\n  await expect(page.locator(".builder-condition-inputs").getByText("Slow SMA")).toBeVisible();
   await page.getByRole("button", { name: "RSI indicator" }).click();
   await expect(page.locator(".builder-canvas").getByText("RSI indicator")).toBeVisible();
   await page.getByRole("button", { name: "Save flow" }).click();
