@@ -115,13 +115,13 @@ class ProviderClassificationTests(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as temp:
                 agent.USAGE_LEDGER = Path(temp) / "usage.json"
-                with mock.patch.object(agent, "ACCOUNT", "test-account"), \\
-                     mock.patch.object(agent, "TOKEN", "test-token"), \\
-                     mock.patch.object(agent, "load_usage_ledger"), \\
-                     mock.patch.object(agent, "compact_messages", return_value=[]), \\
-                     mock.patch.object(agent, "completion_budget", return_value=64), \\
-                     mock.patch.object(agent, "save_checkpoint", side_effect=lambda _m, _r, event_kind=None: checkpoints.append(event_kind)), \\
-                     mock.patch.object(agent.time, "sleep") as sleep, \\
+                with mock.patch.object(agent, "ACCOUNT", "test-account"), \
+                     mock.patch.object(agent, "TOKEN", "test-token"), \
+                     mock.patch.object(agent, "load_usage_ledger"), \
+                     mock.patch.object(agent, "compact_messages", return_value=[]), \
+                     mock.patch.object(agent, "completion_budget", return_value=64), \
+                     mock.patch.object(agent, "save_checkpoint", side_effect=lambda _m, _r, event_kind=None: checkpoints.append(event_kind)), \
+                     mock.patch.object(agent.time, "sleep") as sleep, \
                      mock.patch.object(agent.urllib.request, "urlopen", return_value=FakeResponse()) as request:
                     with self.assertRaises(agent.ProviderBackoffDeferred) as raised:
                         agent.call_model([{"role": "system", "content": "s"}], report)
