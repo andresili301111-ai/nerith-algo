@@ -580,7 +580,7 @@ TOOLS = [
 ]
 
 class QuotaExhausted(RuntimeError):
-    """The account's daily Workers AI allowance is unavailable."""
+    """The account's Workers AI usage or billing allowance is unavailable."""
 
 
 class ProviderBackoffDeferred(RuntimeError):
@@ -792,10 +792,12 @@ def call_model(messages: list, report: dict) -> dict:
                     "headers": selected_provider_headers(response.headers),
                     "attempt": attempt + 1,
                 }
-                if category == "daily_quota":
+                if category in ("daily_quota", "account_quota"):
                     record_provider_failure(report, diagnostic)
                     save_checkpoint(messages, report, event_kind="provider_quota_rejected")
-                    raise QuotaExhausted("Cloudflare Workers AI daily quota exhausted: " + detail[:1000])
+                    raise QuotaExhausted(
+                        f"Cloudflare Workers AI {category.replace('_', ' ')} rejected inference: {detail[:1000]}"
+                    )
                 if category == "transient":
                     delay = min(PROVIDER_RETRY_MAX_SECONDS,
                                 PROVIDER_RETRY_BASE_SECONDS * (2 ** min(attempt, 6)))
@@ -859,11 +861,11 @@ def call_model(messages: list, report: dict) -> dict:
                 "headers": headers,
                 "attempt": attempt + 1,
             }
-            if category == "daily_quota":
+            if category in ("daily_quota", "account_quota"):
                 record_provider_failure(report, diagnostic)
                 save_checkpoint(messages, report, event_kind="provider_quota_rejected")
                 raise QuotaExhausted(
-                    f"Cloudflare Workers AI daily quota/allowance rejected inference "
+                    f"Cloudflare Workers AI {category.replace('_', ' ')} rejected inference "
                     f"(HTTP {error.code}): {detail[:900]}"
                 ) from error
 
