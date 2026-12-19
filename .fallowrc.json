@@ -87,6 +87,12 @@
       {
         "from": "shared",
         "allow": []
+      },
+      {
+        "from": "feature-agent",
+        "allow": [
+          "shared"
+        ]
       }
     ],
     "coverage": {
