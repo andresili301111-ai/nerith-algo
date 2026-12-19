@@ -18,6 +18,7 @@ if (!validProfiles.has(profile)) {
 }
 
 function commandExists(command) {
+  if (command.includes("/") || command.includes("\\\\") || command.includes(":")) return existsSync(command);
   const probe = isWindows ? "where.exe" : "which";
   const result = spawnSync(probe, [command], { stdio: "ignore", shell: false });
   return result.status === 0;
