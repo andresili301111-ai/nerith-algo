@@ -8,9 +8,9 @@ NERITH sends the Cloudflare Workers AI model the current working conversation on
 - The system message and original task remain pinned.
 - History compaction keeps recent complete tool-call cycles and includes a compact progress record with the engineering plan, changed files, successful checks and phase.
 - Exact duplicate tool outputs are collapsed only when the same complete UTF-8 payload also remains later in the same request. The latest copy remains verbatim; earlier copies become digest-bearing markers.
-- Near-duplicates, non-tool messages, short outputs and code content are not rewritten by the duplicate pass.
+- Near-duplicates, non-tool messages and short outputs are not rewritten. No code or log is semantically summarized; an exact duplicate payload may be stubbed only when its full identical copy remains later in the same request.
 - No model call, embedding call, paid provider, alternate model or external compression service is introduced.
-- The hard prompt-size ceiling remains a safety ceiling. The lower target is a trigger for history compaction, not permission to truncate a live result.
+- The 80,000-character target triggers history compaction; it never truncates an individual live tool result. If the newest retained cycle alone exceeds the target, that cycle remains intact.
 
 ## Measurement
 
