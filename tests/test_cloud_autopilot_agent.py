@@ -777,5 +777,19 @@ class DurableAutopilotStateTests(unittest.TestCase):
         result = agent.list_files({})
         self.assertNotIn("src/secret.ts", result["files"])
 
+    def test_daily_budget_parser_defaults_safely_for_invalid_values(self) -> None:
+        with mock.patch.dict(os.environ, {"NERITH_DAILY_NEURON_BUDGET": "not-a-number"}):
+            self.assertEqual(agent._read_daily_neuron_budget(), 0)
+        with mock.patch.dict(os.environ, {"NERITH_DAILY_NEURON_BUDGET": "-5"}):
+            self.assertEqual(agent._read_daily_neuron_budget(), 0)
+        with mock.patch.dict(os.environ, {"NERITH_DAILY_NEURON_BUDGET": str(10 ** 30)}):
+            self.assertEqual(agent._read_daily_neuron_budget(), 1_000_000_000_000)
+
+    def test_estimate_neurons_rejects_unbounded_provider_token_counts(self) -> None:
+        with self.assertRaisesRegex(ValueError, "safe bounds"):
+            agent.estimate_neurons(10 ** 30, 1)
+        with self.assertRaisesRegex(ValueError, "safe bounds"):
+            agent.estimate_neurons(True, 1)
+
 if __name__ == "__main__":
     unittest.main()
