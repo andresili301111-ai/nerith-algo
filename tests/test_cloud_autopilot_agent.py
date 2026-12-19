@@ -412,6 +412,34 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
 
 
 class DurableAutopilotStateTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.original_root = agent.ROOT
+        agent.ROOT = Path(self.temp_dir.name)
+        (agent.ROOT / "src").mkdir()
+        self.original_write_count = agent.WRITE_COUNT
+        self.original_written_bytes = agent.WRITTEN_BYTES
+        self.original_read_bytes = agent.READ_BYTES
+        self.original_file_read_calls = agent.FILE_READ_CALLS
+        self.original_current_change_checks = list(agent.CURRENT_CHANGE_CHECKS)
+        self.original_check_results = list(agent.CHECK_RESULTS)
+        agent.WRITE_COUNT = 0
+        agent.WRITTEN_BYTES = 0
+        agent.READ_BYTES = 0
+        agent.FILE_READ_CALLS = 0
+        agent.READ_FILE_CACHE.clear()
+        agent.CURRENT_CHANGE_CHECKS.clear()
+        agent.CHECK_RESULTS.clear()
+
+    def tearDown(self) -> None:
+        agent.ROOT = self.original_root
+        agent.WRITE_COUNT = self.original_write_count
+        agent.WRITTEN_BYTES = self.original_written_bytes
+        agent.READ_BYTES = self.original_read_bytes
+        agent.FILE_READ_CALLS = self.original_file_read_calls
+        agent.CURRENT_CHANGE_CHECKS[:] = self.original_current_change_checks
+        agent.CHECK_RESULTS[:] = self.original_check_results
+        self.temp_dir.cleanup()
     def test_retry_after_accepts_delta_seconds(self) -> None:
         self.assertEqual(durable_state.parse_retry_after("12.5", now=100), 12.5)
 
