@@ -135,7 +135,7 @@ const nativeChecks = [
   },
   {
     name: "Rust dependency vulnerability audit",
-    command: "cargo-audit",
+    command: "cargo",
     args: ["audit", "--file", "src-tauri/Cargo.lock", "--deny", "warnings"],
     hint: "Review RustSec advisories and update affected crates where possible.",
     optional: true,
@@ -143,8 +143,8 @@ const nativeChecks = [
   },
   {
     name: "Rust dependency policy (cargo-deny)",
-    command: "cargo-deny",
-    args: ["check", "advisories", "bans", "sources", "--manifest-path", "src-tauri/Cargo.toml"],
+    command: "cargo",
+    args: ["deny", "check", "advisories", "bans", "sources", "--manifest-path", "src-tauri/Cargo.toml"],
     hint: "Review vulnerable, duplicate, unknown-source, or disallowed dependency findings.",
     optional: true,
     timeout: 10 * 60 * 1000,
