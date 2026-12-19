@@ -691,10 +691,11 @@ def read_open_source_file(args: dict) -> dict:
     if license_id not in PERMISSIVE_LICENSES:
         raise ValueError("Source reuse is blocked because the repository does not have a GitHub-reported allowlisted permissive SPDX license")
     if (not isinstance(raw_path, str) or not raw_path or len(raw_path) > 180
-            or "\\" in raw_path or "\x00" in raw_path):
+            or "\\" in raw_path or any(ord(char) < 32 for char in raw_path)):
         raise ValueError("Invalid source file path")
+    raw_parts = raw_path.split("/")
     path = pathlib.PurePosixPath(raw_path)
-    if path.is_absolute() or any(part in ("", ".", "..") for part in path.parts):
+    if path.is_absolute() or any(part in ("", ".", "..") for part in raw_parts):
         raise ValueError("Absolute paths and traversal are blocked")
     if RESEARCH_CALLS >= MAX_RESEARCH_CALLS:
         raise ValueError("Open-source research budget exhausted")
