@@ -46,15 +46,18 @@ jobs:
           NERITH_REPORT_PATH: \${{ runner.temp }}/nerith-autopilot-report.json
         run: python scripts/cloud-autopilot/agent.py
 
+      - name: Stage permitted source changes
+        run: git add src tests docs
+
       - name: Validate generated changes
         run: |
           npm run build
-          git diff --check
+          git diff --cached --check
 
       - name: Detect source changes
         id: changes
         run: |
-          if [ -n "$(git status --porcelain --untracked-files=all)" ]; then
+          if ! git diff --cached --quiet; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"
