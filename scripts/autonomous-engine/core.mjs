@@ -25,7 +25,7 @@ function overlapsPath(left, right) {
 
 function isSafeRelativePath(value) {
   if (typeof value !== "string" || value.length === 0 || value.length > 240) return false;
-  if (value.includes("\\\\") || value.startsWith("/") || /^[a-zA-Z]:/.test(value)) return false;
+  if (value.includes("\\") || value.startsWith("/") || /^[a-zA-Z]:/.test(value)) return false;
   return value.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 }
 
