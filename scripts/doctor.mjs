@@ -240,7 +240,7 @@ const nativeChecks = [
 if (!jsonMode) {
   console.log("\nNERITH ALGO — DOCTOR");
   console.log("Profile: " + profile + (strictTools ? " · strict tools" : ""));
-  console.log("Read-only diagnostics: Doctor does not auto-edit source files or dependency manifests.");
+  console.log("Source-read-only diagnostics: Doctor does not auto-edit source files or dependency manifests; build and test outputs may be generated.");
 }
 
 if (profile === "frontend" || profile === "all") {
