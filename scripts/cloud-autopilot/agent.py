@@ -829,9 +829,10 @@ def mark_turn_limit(report: dict) -> None:
 
 def compact_messages(messages: list, report: dict) -> list:
     """Keep the system/task and latest complete tool cycles to reduce repeated prompt tokens."""
-    if not isinstance(messages, list) or len(messages) < 2 or any(
-        not isinstance(item, dict) for item in messages[:2]
-    ):
+    if (not isinstance(messages, list) or len(messages) < 2
+            or any(not isinstance(item, dict) for item in messages[:2])
+            or messages[0].get("role") != "system"
+            or messages[1].get("role") not in {"user", "assistant"}):
         raise ValueError("Conversation must contain valid system and task messages")
     if len(messages) <= 12:
         return messages
@@ -927,7 +928,10 @@ def load_checkpoint() -> tuple[list | None, dict | None]:
         if len(raw) > 5_000_000:
             raise ValueError("Autopilot checkpoint exceeds the 5 MiB size limit")
         payload = json.loads(raw.decode("utf-8"))
-        return validate_checkpoint(payload, CHECKPOINT_VERSION)
+        messages, report = validate_checkpoint(payload, CHECKPOINT_VERSION)
+        if report.get("model") not in (None, MODEL):
+            raise ValueError("Checkpoint model does not match the configured Cloudflare model")
+        return messages, report
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError) as error:
         raise RuntimeError(f"Autopilot checkpoint validation failed; refusing unsafe resume: {error}") from error
 
@@ -1244,6 +1248,7 @@ def main() -> int:
         report["summary"] = "Resumed from a saved checkpoint."
         report.setdefault("phase_state", {"phase": "planning", "sequence": 0, "history": []})
         TOOL_HISTORY.extend(resumed_report.get("tool_history", [])[-36:])
+    report["token_usage"] = TOKEN_USAGE
     session_start_writes = WRITE_COUNT
     session_start_checks = len(CHECK_RESULTS)
     tool_call_count = 0
