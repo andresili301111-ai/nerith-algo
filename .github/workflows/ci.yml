@@ -30,6 +30,8 @@ jobs:
         run: npm ci
       - name: Validate cloud agent Python syntax
         run: python3 -m py_compile scripts/cloud-autopilot/agent.py
+      - name: Run cloud agent safety tests
+        run: python3 -m unittest discover -s tests -p 'test_cloud_autopilot_agent.py' -v
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
       - name: Run full doctor validation
