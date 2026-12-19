@@ -62,6 +62,7 @@ jobs:
         run: python3 -B -m unittest discover -s tests -p 'test_cloud_autopilot_agent.py' -v
 
       - name: Restore a previous quota checkpoint
+        id: restore
         if: github.event_name == 'workflow_dispatch' && github.event.inputs.resume_run_id != ''
         env:
           GH_TOKEN: ${{ github.token }}
@@ -79,16 +80,21 @@ jobs:
           import sys
 
           patch = open(sys.argv[1], encoding="utf-8", errors="replace").read()
-          paths = re.findall(r"^\+\+\+ b/(.+)$", patch, flags=re.MULTILINE)
+          paths = re.findall(r"^(?:\+\+\+ b/|--- a/)(.+)$", patch, flags=re.MULTILINE)
           for raw in paths:
+              if raw == "/dev/null":
+                  continue
               path = PurePosixPath(raw)
               if path.is_absolute() or ".." in path.parts or not raw.startswith(("src/", "tests/", "docs/")):
                   raise SystemExit("Checkpoint patch contains a path outside the permitted source roots.")
           if patch.strip() and not paths:
               raise SystemExit("Checkpoint patch has no verifiable permitted file paths.")
           PY
-          git apply --check "$RUNNER_TEMP/nerith-resume/changes.patch"
-          git apply "$RUNNER_TEMP/nerith-resume/changes.patch"
+          if [ -s "$RUNNER_TEMP/nerith-resume/branch.txt" ]; then
+            RESUME_BRANCH="$(cat "$RUNNER_TEMP/nerith-resume/branch.txt")"
+            [[ "$RESUME_BRANCH" =~ ^nerith-autopilot/[0-9]+-[0-9]+$ ]] || { echo "Invalid checkpoint branch"; exit 1; }
+            echo "branch=$RESUME_BRANCH" >> "$GITHUB_OUTPUT"
+          fi
           cp "$RUNNER_TEMP/nerith-resume/checkpoint.json" "$RUNNER_TEMP/nerith-autopilot-checkpoint.json"
           if [ -s "$RUNNER_TEMP/nerith-resume/usage-ledger.json" ]; then
             cp "$RUNNER_TEMP/nerith-resume/usage-ledger.json" "$RUNNER_TEMP/nerith-autopilot-usage.json"
@@ -103,6 +109,7 @@ jobs:
           NERITH_USAGE_LEDGER_PATH: ${{ runner.temp }}/nerith-autopilot-usage.json
           NERITH_DAILY_NEURON_BUDGET: "9500"
           NERITH_TIME_RESERVE_SECONDS: "900"
+          NERITH_RESUME_BRANCH: ${{ steps.restore.outputs.branch }}
           NERITH_TASK_INPUT: ${{ github.event_name == 'issues' && github.event.issue.body || github.event.inputs.task || '' }}
         run: |
           set -euo pipefail
@@ -110,10 +117,21 @@ jobs:
           AUTOPILOT_BUDGET_SECONDS=$((265 * 60))
           AUTOPILOT_DEADLINE_EPOCH=$(( $(date +%s) + AUTOPILOT_BUDGET_SECONDS ))
           export NERITH_DEADLINE_EPOCH="$AUTOPILOT_DEADLINE_EPOCH"
-          BRANCH="nerith-autopilot/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          RESUME_BRANCH="${NERITH_RESUME_BRANCH:-}"
+          if [ -n "$RESUME_BRANCH" ] && git ls-remote --exit-code --heads origin "refs/heads/$RESUME_BRANCH" >/dev/null 2>&1; then
+            git fetch origin "refs/heads/$RESUME_BRANCH:refs/remotes/origin/$RESUME_BRANCH"
+            BRANCH="$RESUME_BRANCH"
+            git switch -c "$BRANCH" "origin/$RESUME_BRANCH"
+          else
+            BRANCH="nerith-autopilot/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            git switch -c "$BRANCH"
+          fi
+          if [ -s "$RUNNER_TEMP/nerith-resume/changes.patch" ]; then
+            git apply --check "$RUNNER_TEMP/nerith-resume/changes.patch"
+            git apply "$RUNNER_TEMP/nerith-resume/changes.patch"
+          fi
           REPORTS_PATH="$RUNNER_TEMP/nerith-autopilot-iterations.json"
           printf '[]' > "$REPORTS_PATH"
-          git switch -c "$BRANCH"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
@@ -399,8 +417,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/nerith-checkpoint-artifact"
           test -s "$NERITH_CHECKPOINT_PATH"
           git add -N src tests docs || true
-          git diff --binary origin/main -- src tests docs > "$RUNNER_TEMP/nerith-checkpoint-artifact/changes.patch"
+          git diff --binary HEAD -- src tests docs > "$RUNNER_TEMP/nerith-checkpoint-artifact/changes.patch"
           cp "$NERITH_CHECKPOINT_PATH" "$RUNNER_TEMP/nerith-checkpoint-artifact/checkpoint.json"
+          printf '%s\n' "$BRANCH" > "$RUNNER_TEMP/nerith-checkpoint-artifact/branch.txt"
           if [ -s "$NERITH_USAGE_LEDGER_PATH" ]; then
             cp "$NERITH_USAGE_LEDGER_PATH" "$RUNNER_TEMP/nerith-checkpoint-artifact/usage-ledger.json"
           fi
