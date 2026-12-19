@@ -152,6 +152,16 @@ export default function StrategyBuilder() {
   };
 
   const save = () => {
+    const incompleteCondition = nodes.find((node) =>
+      node.type === "condition" &&
+      (!edges.some((edge) => edge.target === node.id && edge.targetHandle === "fast") ||
+        !edges.some((edge) => edge.target === node.id && edge.targetHandle === "slow"))
+    );
+    if (incompleteCondition) {
+      setSaved(false);
+      setSaveError("Connect both inputs before saving a Cross above condition.");
+      return;
+    }
     try {
       localStorage.setItem(KEY, JSON.stringify({ nodes, edges }));
       setSaved(true);
