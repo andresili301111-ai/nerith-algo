@@ -7,6 +7,12 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      build_installers:
+        description: 'Build Windows and macOS installers (only when desktop app changes need verification)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,14 +43,26 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
           PUSH_HEAD_SHA: ${{ github.sha }}
+          MANUAL_BUILD_INSTALLERS: ${{ inputs.build_installers }}
         shell: bash
         run: |
           set -euo pipefail
 
-          # Releases and an explicit manual run always build both platforms.
-          if [[ "$EVENT_NAME" == "workflow_dispatch" || "$REF_NAME" == refs/tags/v* ]]; then
+          # Release tags always build. Manual runs are opt-in to avoid accidental platform builds.
+          if [[ "$REF_NAME" == refs/tags/v* ]]; then
             echo "build_required=true" >> "$GITHUB_OUTPUT"
-            echo "Desktop builds required: release tag or manual dispatch."
+            echo "Desktop builds required: release tag."
+            exit 0
+          fi
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            if [[ "$MANUAL_BUILD_INSTALLERS" == "true" ]]; then
+              echo "build_required=true" >> "$GITHUB_OUTPUT"
+              echo "Desktop builds explicitly requested by manual dispatch."
+            else
+              echo "build_required=false" >> "$GITHUB_OUTPUT"
+              echo "Manual dispatch without build_installers=true: skipping platform builds."
+            fi
             exit 0
           fi
 
