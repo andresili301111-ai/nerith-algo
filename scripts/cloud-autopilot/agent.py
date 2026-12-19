@@ -897,7 +897,8 @@ def main() -> int:
         report["current_change_checks"] = CURRENT_CHANGE_CHECKS
         report["writes"] = {"files": WRITE_COUNT, "bytes": WRITTEN_BYTES}
         report["session_progress"] = bool(
-            WRITE_COUNT > session_start_writes or len(CHECK_RESULTS) > session_start_checks
+            WRITE_COUNT > session_start_writes
+            or any(item.get("success") is True for item in CHECK_RESULTS[session_start_checks:])
         )
         report["read_bytes"] = READ_BYTES
         report["research_calls"] = RESEARCH_CALLS
