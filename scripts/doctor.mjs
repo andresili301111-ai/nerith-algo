@@ -171,6 +171,19 @@ const nativeChecks = [
     timeout: 10 * 60 * 1000,
   },
   {
+    name: "Tauri CSP and capability security review",
+    command: process.execPath,
+    args: ["scripts/doctor/tauri-security.mjs"],
+    hint: "Review CSP warnings; sensitive Tauri capabilities and unsafe CSP directives are blocking.",
+    advisoryExitCodes: [1],
+  },
+  {
+    name: "Doctor Tauri security rule tests",
+    command: process.execPath,
+    args: ["--test", "scripts/doctor/tauri-security.test.mjs"],
+    hint: "Fix regressions in the custom Tauri security policy checks.",
+  },
+  {
     name: "GitHub Actions workflow correctness",
     command: "arbitre",
     args: ["--profile", "correctness"],
