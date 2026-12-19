@@ -519,6 +519,7 @@ jobs:
         env:
           NERITH_CHECKPOINT_PATH: ${{ runner.temp }}/nerith-autopilot-checkpoint.json
           NERITH_USAGE_LEDGER_PATH: ${{ runner.temp }}/nerith-autopilot-usage.json
+          NERITH_EVENT_LOG_PATH: ${{ runner.temp }}/nerith-autopilot-checkpoint.events.jsonl
           BRANCH: ${{ steps.agent.outputs.branch }}
         run: |
           set -euo pipefail
