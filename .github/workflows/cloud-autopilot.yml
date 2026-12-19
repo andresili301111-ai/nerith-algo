@@ -30,7 +30,7 @@ jobs:
     name: Cloud AI engineering cycle
     if: github.event_name != 'issues' || (github.event.issue.title == '[NERITH AUTOPILOT RUN]' && github.event.issue.user.login == github.repository_owner)
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 180
     steps:
       - name: Checkout default branch
         uses: actions/checkout@v7
@@ -108,7 +108,9 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          MAX_ITERATIONS=20
+          MAX_ITERATIONS=12
+          MAX_TOTAL_FILES=40
+          MAX_TOTAL_DIFF_BYTES=1500000
           COMPLETED=0
           QUOTA_EXHAUSTED=false
           STOP_REASON="iteration_limit"
@@ -207,11 +209,22 @@ jobs:
               STOP_REASON="no_net_change"
               break
             fi
+
+            total_files="$(git diff --name-only origin/main -- src tests docs | sort -u | wc -l)"
+            total_bytes="$(git diff --binary origin/main -- src tests docs | wc -c)"
+            if [ "$total_files" -gt "$MAX_TOTAL_FILES" ] || [ "$total_bytes" -gt "$MAX_TOTAL_DIFF_BYTES" ]; then
+              echo "Session-wide source safety cap reached; discarding this unfinished iteration."
+              git reset --hard HEAD
+              git clean -fd -- src tests docs
+              STOP_REASON="session_safety_cap"
+              break
+            fi
+
             git commit -m "chore(autopilot): complete engineering iteration $iteration"
             COMPLETED=$((COMPLETED + 1))
           done
 
-          export REPORTS_PATH STOP_REASON QUOTA_EXHAUSTED COMPLETED BRANCH MAX_ITERATIONS
+          export REPORTS_PATH STOP_REASON QUOTA_EXHAUSTED COMPLETED BRANCH MAX_ITERATIONS MAX_TOTAL_FILES MAX_TOTAL_DIFF_BYTES
           python - "$RUNNER_TEMP/nerith-autopilot-report.json" <<'PY'
           import json
           import os
@@ -239,6 +252,8 @@ jobs:
               "stop_reason": os.environ["STOP_REASON"],
               "quota_exhausted": os.environ["QUOTA_EXHAUSTED"] == "true",
               "iteration_safety_cap": int(os.environ["MAX_ITERATIONS"]),
+              "session_file_safety_cap": int(os.environ["MAX_TOTAL_FILES"]),
+              "session_diff_byte_safety_cap": int(os.environ["MAX_TOTAL_DIFF_BYTES"]),
               "branch": os.environ["BRANCH"],
           }
           with open(sys.argv[1], "w", encoding="utf-8") as handle:
