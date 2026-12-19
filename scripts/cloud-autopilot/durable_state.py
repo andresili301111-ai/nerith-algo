@@ -27,11 +27,11 @@ from typing import Any
 
 
 def parse_retry_after(value: str | None, *, now: float | None = None) -> float | None:
-    """Parse Retry-After as delta-seconds or HTTP-date without losing precision."""
+    """Parse Retry-After as finite delta-seconds or HTTP-date."""
     if value is None:
         return None
     raw = str(value).strip()
-    if not raw:
+    if not raw or len(raw) > 256:
         return None
     try:
         seconds = float(raw)
@@ -39,11 +39,16 @@ def parse_retry_after(value: str | None, *, now: float | None = None) -> float |
     except (TypeError, ValueError, OverflowError):
         pass
     try:
+        current = time.time() if now is None else float(now)
+        if not math.isfinite(current):
+            return None
         target = parsedate_to_datetime(raw)
         if target.tzinfo is None:
             target = target.replace(tzinfo=timezone.utc)
-        current = time.time() if now is None else float(now)
-        return max(0.0, target.timestamp() - current)
+        timestamp = target.timestamp()
+        if not math.isfinite(timestamp):
+            return None
+        return max(0.0, timestamp - current)
     except (TypeError, ValueError, OverflowError, OSError):
         return None
 
@@ -51,16 +56,22 @@ def parse_retry_after(value: str | None, *, now: float | None = None) -> float |
 def retry_delay(attempt: int, retry_after: str | None = None, *,
                 base_seconds: float = 2.0, max_seconds: float = 300.0) -> float:
     """Return bounded exponential backoff, honoring a valid provider Retry-After."""
-    if (isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 0
-            or not math.isfinite(float(base_seconds)) or not math.isfinite(float(max_seconds))
-            or base_seconds < 0 or max_seconds < 0):
+    if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 0:
+        raise ValueError("retry attempt must be a non-negative integer")
+    if (isinstance(base_seconds, bool) or not isinstance(base_seconds, (int, float))
+            or isinstance(max_seconds, bool) or not isinstance(max_seconds, (int, float))):
+        raise ValueError("retry bounds must be finite non-negative numbers")
+    try:
+        base = float(base_seconds)
+        maximum = float(max_seconds)
+    except (TypeError, ValueError, OverflowError) as error:
+        raise ValueError("retry bounds must be finite non-negative numbers") from error
+    if not math.isfinite(base) or not math.isfinite(maximum) or base < 0 or maximum < 0:
         raise ValueError("retry bounds must be finite and non-negative")
     explicit = parse_retry_after(retry_after)
     if explicit is not None:
-        # Never retry earlier than the provider explicitly requested. The caller
-        # can defer long waits to a later checkpointed workflow run.
         return explicit
-    return min(max_seconds, base_seconds * (2 ** min(attempt, 20)))
+    return min(maximum, base * (2 ** min(attempt, 20)))
 
 
 def atomic_write_json(path: str | Path, payload: dict[str, Any]) -> None:
@@ -117,37 +128,71 @@ def append_jsonl(path: str | Path, event: dict[str, Any]) -> None:
 
 
 def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict]:
-    """Validate durable state before any resumed model or tool operation."""
+    """Validate all persisted state and complete tool-call cycles before resume."""
     if not isinstance(payload, dict):
         raise ValueError("Autopilot checkpoint root must be an object")
-    if payload.get("version") != expected_version:
+    version = payload.get("version")
+    if isinstance(version, bool) or not isinstance(version, int) or version != expected_version:
         raise ValueError("Unsupported Autopilot checkpoint version; start a fresh run")
     messages = payload.get("messages")
     report = payload.get("report")
     if not isinstance(messages, list) or not isinstance(report, dict):
         raise ValueError("Autopilot checkpoint is malformed; refusing unsafe resume")
-    if not 1 <= len(messages) <= 512:
+    if not 2 <= len(messages) <= 512:
         raise ValueError("Autopilot checkpoint message count is outside safe bounds")
     if not isinstance(messages[0], dict) or messages[0].get("role") != "system":
         raise ValueError("Autopilot checkpoint conversation is invalid")
+    if not isinstance(messages[1], dict) or messages[1].get("role") not in {"user", "assistant"}:
+        raise ValueError("Autopilot checkpoint is missing its initial task message")
+
     allowed_roles = {"system", "user", "assistant", "tool"}
-    for message in messages:
+    pending_calls: dict[str, str] = {}
+    for index, message in enumerate(messages):
         if not isinstance(message, dict) or message.get("role") not in allowed_roles:
             raise ValueError("Autopilot checkpoint contains an invalid message role")
-        if "content" in message and message["content"] is not None and not isinstance(message["content"], str):
+        role = message["role"]
+        content = message.get("content")
+        if content is not None and not isinstance(content, str):
             raise ValueError("Autopilot checkpoint message content must be text")
-        if message.get("role") == "tool" and (not isinstance(message.get("tool_call_id"), str) or not message["tool_call_id"]):
-            raise ValueError("Autopilot checkpoint tool message has no tool_call_id")
-        if message.get("role") == "assistant" and "tool_calls" in message:
+        if isinstance(content, str) and len(content.encode("utf-8")) > 2_000_000:
+            raise ValueError("Autopilot checkpoint message exceeds the safe size limit")
+        if role == "system" and index != 0:
+            raise ValueError("Autopilot checkpoint contains an unexpected system message")
+        if role == "tool":
+            call_id = message.get("tool_call_id")
+            if not isinstance(call_id, str) or not call_id or call_id not in pending_calls:
+                raise ValueError("Autopilot checkpoint contains an unmatched tool response")
+            if not isinstance(content, str):
+                raise ValueError("Autopilot checkpoint tool response content must be text")
+            del pending_calls[call_id]
+            continue
+        if role == "assistant" and "tool_calls" in message:
             calls = message["tool_calls"]
-            if not isinstance(calls, list) or any(
-                not isinstance(call, dict) or not isinstance(call.get("id"), str)
-                or not isinstance(call.get("function"), dict)
-                or not isinstance(call["function"].get("name"), str)
-                or not isinstance(call["function"].get("arguments"), str)
-                for call in calls
-            ):
-                raise ValueError("Autopilot checkpoint contains malformed assistant tool calls")
+            if not isinstance(calls, list) or not calls:
+                raise ValueError("Autopilot checkpoint contains an empty or malformed tool-call list")
+            if pending_calls:
+                raise ValueError("Autopilot checkpoint contains an unfinished previous tool-call cycle")
+            for call in calls:
+                if (not isinstance(call, dict) or not isinstance(call.get("id"), str)
+                        or not call["id"] or len(call["id"]) > 200
+                        or call["id"] in pending_calls
+                        or not isinstance(call.get("function"), dict)
+                        or not isinstance(call["function"].get("name"), str)
+                        or not call["function"]["name"]
+                        or not isinstance(call["function"].get("arguments"), str)):
+                    raise ValueError("Autopilot checkpoint contains malformed assistant tool calls")
+                try:
+                    arguments = json.loads(call["function"]["arguments"])
+                except (TypeError, ValueError) as error:
+                    raise ValueError("Autopilot checkpoint contains invalid tool-call JSON") from error
+                if not isinstance(arguments, dict):
+                    raise ValueError("Autopilot checkpoint tool-call arguments must be objects")
+                pending_calls[call["id"]] = call["function"]["name"]
+        elif role in {"assistant", "user"} and pending_calls:
+            raise ValueError("Autopilot checkpoint contains an incomplete tool-call cycle")
+    if pending_calls:
+        raise ValueError("Autopilot checkpoint ends with unanswered tool calls")
+
     list_fields = ("changed", "checks", "current_change_checks", "tool_history", "provider_diagnostics")
     for field in list_fields:
         value = report.get(field)
@@ -155,38 +200,89 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
             raise ValueError(f"Autopilot checkpoint report field {field} must be a list")
     for field in ("checks", "current_change_checks", "tool_history", "provider_diagnostics"):
         value = report.get(field) or []
-        if any(not isinstance(item, dict) for item in value):
-            raise ValueError(f"Autopilot checkpoint report field {field} contains a non-object")
+        if len(value) > 500 or any(not isinstance(item, dict) for item in value):
+            raise ValueError(f"Autopilot checkpoint report field {field} contains invalid entries")
+    for field in ("checks", "current_change_checks"):
+        for item in report.get(field) or []:
+            if (not isinstance(item.get("check"), str)
+                    or not isinstance(item.get("success"), bool)):
+                raise ValueError(f"Autopilot checkpoint {field} entry is malformed")
     changed = report.get("changed") or []
-    if any(not isinstance(path, str) for path in changed):
-        raise ValueError("Autopilot checkpoint changed paths must be strings")
+    if len(changed) > 500 or any(not isinstance(path, str) or not path
+                                  or Path(path).is_absolute()
+                                  or ".." in Path(path).parts
+                                  or Path(path).parts[0] not in {"src", "tests", "docs"}
+                                  for path in changed):
+        raise ValueError("Autopilot checkpoint changed paths are invalid")
+    if len(set(changed)) != len(changed):
+        raise ValueError("Autopilot checkpoint contains duplicate changed paths")
+
     error_count = report.get("consecutive_tool_errors", 0)
-    if isinstance(error_count, bool) or not isinstance(error_count, int) or error_count < 0:
+    if isinstance(error_count, bool) or not isinstance(error_count, int) or not 0 <= error_count <= 100:
         raise ValueError("Autopilot checkpoint tool error counter is invalid")
     not_before = report.get("provider_not_before_epoch", 0)
     try:
         valid_not_before = (
-            not isinstance(not_before, bool)
-            and isinstance(not_before, (int, float))
-            and math.isfinite(float(not_before))
-            and not_before >= 0
+            not isinstance(not_before, bool) and isinstance(not_before, (int, float))
+            and math.isfinite(float(not_before)) and not_before >= 0
         )
     except (OverflowError, TypeError, ValueError):
         valid_not_before = False
     if not valid_not_before:
         raise ValueError("Autopilot checkpoint provider retry timestamp is invalid")
-    if len(json.dumps(report, ensure_ascii=False)) > 1_000_000:
-        raise ValueError("Autopilot checkpoint report exceeds the safe size limit")
-    phase_state = report.get("phase_state")
-    if phase_state is not None and (
-        not isinstance(phase_state, dict)
-        or phase_state.get("phase") not in {"planning", "discovery", "implementation", "verification", "repair", "blocked", "completed"}
-    ):
-        raise ValueError("Autopilot checkpoint contains an invalid lifecycle phase")
-    if len(messages) < 2 or not isinstance(messages[1], dict) or messages[1].get("role") not in {"user", "assistant"}:
-        raise ValueError("Autopilot checkpoint is missing its initial task message")
-    return messages, report
 
+    phase_state = report.get("phase_state")
+    if phase_state is not None:
+        phases = {"planning", "discovery", "implementation", "verification", "repair", "blocked", "completed"}
+        if not isinstance(phase_state, dict) or not isinstance(phase_state.get("phase"), str) or phase_state["phase"] not in phases:
+            raise ValueError("Autopilot checkpoint contains an invalid lifecycle phase")
+        sequence = phase_state.get("sequence", 0)
+        history = phase_state.get("history", [])
+        if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 0:
+            raise ValueError("Autopilot checkpoint phase sequence is invalid")
+        if not isinstance(history, list) or len(history) > 32:
+            raise ValueError("Autopilot checkpoint phase history is invalid")
+        for entry in history:
+            if (not isinstance(entry, dict) or entry.get("from") not in phases
+                    or entry.get("to") not in phases
+                    or not isinstance(entry.get("sequence"), int)
+                    or isinstance(entry.get("sequence"), bool)
+                    or not isinstance(entry.get("reason"), str)
+                    or not isinstance(entry.get("timestamp"), str)):
+                raise ValueError("Autopilot checkpoint phase history entry is malformed")
+        if history and history[-1].get("sequence") != sequence:
+            raise ValueError("Autopilot checkpoint phase history sequence is inconsistent")
+
+    plan = report.get("plan", [])
+    if not isinstance(plan, list) or len(plan) > 20:
+        raise ValueError("Autopilot checkpoint engineering plan is invalid")
+    if plan:
+        validate_plan_update(plan, plan)
+
+    token_usage = report.get("token_usage")
+    if token_usage is not None:
+        if not isinstance(token_usage, dict):
+            raise ValueError("Autopilot checkpoint token usage must be an object")
+        for key in ("prompt_tokens", "completion_tokens", "estimated_prompt_tokens", "requests"):
+            value = token_usage.get(key, 0)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError("Autopilot checkpoint token usage counters are invalid")
+        neurons = token_usage.get("estimated_neurons", 0.0)
+        try:
+            valid_neurons = (not isinstance(neurons, bool) and isinstance(neurons, (int, float))
+                             and math.isfinite(float(neurons)) and neurons >= 0)
+        except (OverflowError, TypeError, ValueError):
+            valid_neurons = False
+        if not valid_neurons:
+            raise ValueError("Autopilot checkpoint Neuron estimate is invalid")
+
+    try:
+        encoded_report = json.dumps(report, ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError, OverflowError) as error:
+        raise ValueError("Autopilot checkpoint report contains non-JSON values") from error
+    if len(encoded_report.encode("utf-8")) > 1_000_000:
+        raise ValueError("Autopilot checkpoint report exceeds the safe size limit")
+    return messages, report
 
 def failure_fingerprint(tool: str, safe_input: dict, error_type: str, error_message: str) -> str:
     """Stable digest for detecting an identical tool failure across process resumes."""
@@ -217,7 +313,8 @@ def transition_phase(state: dict[str, Any] | None, target: str, reason: str) -> 
         raise ValueError("Autopilot phase state must be an object")
     current_state = dict(state or {})
     current = current_state.get("phase", "planning")
-    if current not in PHASE_TRANSITIONS or target not in PHASE_TRANSITIONS:
+    if (not isinstance(current, str) or not isinstance(target, str)
+            or current not in PHASE_TRANSITIONS or target not in PHASE_TRANSITIONS):
         raise ValueError("Unknown Autopilot lifecycle phase")
     if target == current:
         raw_history = current_state.get("history", [])
@@ -253,6 +350,8 @@ def phase_for_tool(current_state: dict[str, Any] | None, tool: str,
     if current_state is not None and not isinstance(current_state, dict):
         return None
     current = (current_state or {}).get("phase", "planning")
+    if not isinstance(current, str) or current not in PHASE_TRANSITIONS or not isinstance(output, dict):
+        return None
     if tool in {"list_files", "read_file", "read_files", "search_open_source",
                 "inspect_open_source", "read_open_source_file"}:
         return "discovery" if current in {"planning", "discovery"} else None
@@ -510,7 +609,12 @@ def provider_retry_after(headers: Any, *, now: float | None = None) -> float | N
         parsed = parse_retry_after(str(raw), now=now)
         if parsed is not None:
             return parsed
-    current = time.time() if now is None else float(now)
+    try:
+        current = time.time() if now is None else float(now)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(current):
+        return None
     for name in ("ratelimit-reset", "x-ratelimit-reset", "x-ratelimit-reset-requests"):
         try:
             raw_reset = headers.get(name)
