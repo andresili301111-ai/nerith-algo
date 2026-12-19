@@ -1134,7 +1134,7 @@ def call_model(messages: list, report: dict) -> dict:
                 reject_provider_payload(messages, report, "top-level JSON value is not an object")
             if payload.get("success") is False:
                 detail = extract_provider_error_detail(
-                    json.dumps(payload.get("errors", []), ensure_ascii=False)
+                    raw_response.decode("utf-8", errors="replace")
                 )
                 category = classify_provider_error(200, detail)
                 diagnostic = {
