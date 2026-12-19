@@ -89,6 +89,78 @@ class ProviderClassificationTests(unittest.TestCase):
         self.assertGreater(report["provider_not_before_epoch"], 0)
         self.assertGreaterEqual(report["provider_retry"]["delay_seconds"], 60)
 
+    def test_short_retry_wait_is_checkpointed_before_sleep(self) -> None:
+        body = json.dumps({"errors": [{"code": 1015, "message": "Too many requests"}]}).encode()
+        completion = json.dumps({
+            "success": True,
+            "result": {
+                "choices": [{"message": {"role": "assistant", "content": "recovered"}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+            },
+        }).encode()
+
+        class FakeResponse:
+            headers = Message()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self, _limit):
+                return completion
+
+        calls = 0
+
+        def fake_urlopen(_request, timeout):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                headers = Message()
+                headers["Retry-After"] = "2"
+                raise urllib.error.HTTPError(
+                    "https://api.cloudflare.com/client/v4/test", 429,
+                    "Too Many Requests", headers, io.BytesIO(body),
+                )
+            return FakeResponse()
+
+        report: dict = {}
+        checkpoints: list[tuple[str | None, float | None]] = []
+        original_usage = dict(agent.TOKEN_USAGE)
+
+        def save_checkpoint(_messages, saved_report, event_kind=None):
+            checkpoints.append((
+                event_kind,
+                saved_report.get("provider_not_before_epoch"),
+            ))
+
+        def sleep_and_assert(delay):
+            self.assertEqual(delay, 2.0)
+            self.assertGreater(report.get("provider_not_before_epoch", 0), time.time())
+
+        import time
+        try:
+            with mock.patch.object(agent, "ACCOUNT", "test-account"), \
+                 mock.patch.object(agent, "TOKEN", "test-token"), \
+                 mock.patch.object(agent, "load_usage_ledger"), \
+                 mock.patch.object(agent, "save_usage_ledger"), \
+                 mock.patch.object(agent, "compact_messages", side_effect=lambda messages, _report: messages), \
+                 mock.patch.object(agent, "completion_budget", return_value=64), \
+                 mock.patch.object(agent, "save_checkpoint", side_effect=save_checkpoint), \
+                 mock.patch.object(agent.time, "sleep", side_effect=sleep_and_assert), \
+                 mock.patch.object(agent.urllib.request, "urlopen", side_effect=fake_urlopen):
+                message = agent.call_model([{"role": "system", "content": "s"}], report)
+        finally:
+            agent.TOKEN_USAGE.clear()
+            agent.TOKEN_USAGE.update(original_usage)
+
+        self.assertEqual(calls, 2)
+        self.assertEqual(message["content"], "recovered")
+        self.assertTrue(checkpoints)
+        self.assertIsNotNone(checkpoints[0][1])
+        self.assertGreater(checkpoints[0][1], time.time())
+
     def test_rate_limit_reset_epoch_is_parsed_as_a_delay(self) -> None:
         headers = Message()
         headers["X-RateLimit-Reset"] = "1700000060"
