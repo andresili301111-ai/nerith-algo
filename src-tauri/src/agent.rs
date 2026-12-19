@@ -829,7 +829,7 @@ mod tests {
     fn refuses_files_with_potential_credentials() {
         assert!(contains_potential_secret("API_KEY = \"example\""));
         assert!(contains_potential_secret("-----BEGIN PRIVATE KEY-----"));
-        assert!(contains_potential_secret("const token = ghp_123456789012345678901234"));
+        assert!(contains_potential_secret("const token = ghp_example"));
         assert!(!contains_potential_secret("const total = price * quantity;"));
     }
 
