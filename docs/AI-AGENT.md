@@ -2,7 +2,7 @@
 
 ## Runtime and provider
 
-The desktop app embeds the Rust components from Goose Open Intelligence Kit (oi-kit), pinned to version 0.1.0-alpha.17. NERITH owns its Tauri integration, session handling, prompt policy, workspace tools and UI.
+The desktop app embeds the Rust components from Goose Open Intelligence Kit (oi-kit), pinned to version 0.1.0-alpha.16. NERITH owns its Tauri integration, session handling, prompt policy, workspace tools and UI.
 
 The first provider is Ollama at http://127.0.0.1:11434. The HTTP client is restricted to loopback HTTP. This keeps inference on the user's machine and avoids API keys, cloud uploads, paid requests and silent provider fallback. Ollama must be installed separately and at least one model must already be downloaded. NERITH does not download models automatically.
 
