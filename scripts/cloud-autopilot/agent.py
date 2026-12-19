@@ -886,6 +886,18 @@ def record_provider_failure(report: dict, diagnostic: dict, delay_seconds: float
         }
 
 
+def reject_provider_payload(messages: list, report: dict, reason: str) -> None:
+    """Persist a bounded diagnostic and resumable state before rejecting bad provider data."""
+    diagnostic = {
+        "category": "malformed_provider_response",
+        "http_status": 200,
+        "detail": str(reason)[:500],
+    }
+    record_provider_failure(report, diagnostic)
+    save_checkpoint(messages, report, event_kind="provider_malformed_response")
+    raise RuntimeError("Cloudflare AI returned an invalid response: " + str(reason)[:500])
+
+
 def call_model(messages: list, report: dict) -> dict:
     # A long run may cross 00:00 UTC; refresh the ledger before every inference.
     load_usage_ledger()
@@ -907,9 +919,13 @@ def call_model(messages: list, report: dict) -> dict:
     for attempt in range(MAX_PROVIDER_ATTEMPTS):
         try:
             with urllib.request.urlopen(request, timeout=180) as response:
-                payload = json.loads(response.read(2_000_000))
+                raw_response = response.read(2_000_000)
+                try:
+                    payload = json.loads(raw_response)
+                except (UnicodeDecodeError, json.JSONDecodeError, TypeError) as error:
+                    reject_provider_payload(messages, report, "response body is not valid UTF-8 JSON")
             if not isinstance(payload, dict):
-                raise RuntimeError("Cloudflare AI returned a non-object JSON response")
+                reject_provider_payload(messages, report, "top-level JSON value is not an object")
             if payload.get("success") is False:
                 detail = extract_provider_error_detail(
                     json.dumps(payload.get("errors", []), ensure_ascii=False)
@@ -954,16 +970,35 @@ def call_model(messages: list, report: dict) -> dict:
 
             result = payload.get("result", payload)
             if not isinstance(result, dict):
-                raise RuntimeError("Cloudflare AI returned a malformed result object")
+                reject_provider_payload(messages, report, "result field is not an object")
             if "choices" not in result and "choices" in payload:
                 result = payload
             choices = result.get("choices")
             if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-                raise RuntimeError("Cloudflare AI returned malformed or empty chat completion choices")
+                reject_provider_payload(messages, report, "choices is missing or malformed")
             message = choices[0].get("message")
             if (not isinstance(message, dict) or message.get("role") not in (None, "assistant")
                     or (message.get("content") is not None and not isinstance(message.get("content"), str))):
-                raise RuntimeError("Cloudflare AI returned a malformed assistant message")
+                reject_provider_payload(messages, report, "assistant message is malformed")
+            raw_calls = message.get("tool_calls") or []
+            if not isinstance(raw_calls, list):
+                reject_provider_payload(messages, report, "tool_calls is not a list")
+            seen_call_ids = set()
+            for call in raw_calls:
+                if (not isinstance(call, dict) or not isinstance(call.get("id"), str)
+                        or not call["id"] or call["id"] in seen_call_ids
+                        or not isinstance(call.get("function"), dict)
+                        or not isinstance(call["function"].get("name"), str)
+                        or not call["function"]["name"]
+                        or not isinstance(call["function"].get("arguments"), str)):
+                    reject_provider_payload(messages, report, "tool call structure or ID is invalid")
+                seen_call_ids.add(call["id"])
+                try:
+                    call_args = json.loads(call["function"]["arguments"])
+                except (TypeError, ValueError):
+                    reject_provider_payload(messages, report, "tool call arguments are not valid JSON")
+                if not isinstance(call_args, dict):
+                    reject_provider_payload(messages, report, "tool call arguments are not a JSON object")
             usage = result.get("usage") or payload.get("usage") or {}
             if not isinstance(usage, dict):
                 usage = {}
@@ -1047,6 +1082,8 @@ def call_model(messages: list, report: dict) -> dict:
                 time.sleep(delay)
                 continue
 
+            record_provider_failure(report, diagnostic)
+            save_checkpoint(messages, report, event_kind="provider_fatal_http_error")
             raise RuntimeError(
                 f"Cloudflare AI {category} response (HTTP {error.code}): {detail[:1200]}; "
                 f"headers={json.dumps(headers, ensure_ascii=False)}"
@@ -1289,6 +1326,11 @@ def main() -> int:
     except Exception as error:
         report["status"] = "error"
         report["summary"] = str(error)[:3000]
+        try:
+            save_checkpoint(messages, report, event_kind="agent_error_checkpoint")
+            report["checkpoint_saved"] = True
+        except Exception as checkpoint_error:
+            report["checkpoint_error"] = f"{type(checkpoint_error).__name__}: {str(checkpoint_error)[:300]}"
         raise
     finally:
         report["changed"] = sorted(set(report["changed"]))
