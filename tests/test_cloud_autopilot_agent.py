@@ -52,6 +52,18 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         self.temp_dir.cleanup()
 
 
+    def test_time_budget_preserves_the_finalization_window(self) -> None:
+        deadline = str(int(agent.time.time()) + 30)
+        with mock.patch.dict(os.environ, {
+            "NERITH_DEADLINE_EPOCH": deadline,
+            "NERITH_TIME_RESERVE_SECONDS": "900",
+        }):
+            with self.assertRaises(agent.TimeBudgetReached):
+                agent.enforce_time_budget()
+
+        with mock.patch.dict(os.environ, {"NERITH_DEADLINE_EPOCH": "0"}):
+            agent.enforce_time_budget()
+
     def test_neuron_estimate_uses_published_glm_47_flash_rates(self) -> None:
         self.assertAlmostEqual(agent.estimate_neurons(1_000_000, 0), 5500.0)
         self.assertAlmostEqual(agent.estimate_neurons(0, 1_000_000), 36400.0)
