@@ -16,3 +16,6 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
     <App />
   </React.StrictMode>,
 );
+
+// Temporary Ruleset verification: intentional TypeScript type error.
+const __rulesetIntentionalFailure: number = "expected failing check";
