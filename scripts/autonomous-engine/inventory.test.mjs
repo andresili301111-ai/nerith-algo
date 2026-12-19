@@ -20,7 +20,7 @@ test("creates a sorted read-only context pack and omits protected locations", as
   await writeFile(join(root, "README.md"), "# Project\n");
   await writeFile(join(root, "src", "z.ts"), "export const z = 1;\n");
   await writeFile(join(root, "src", "a.ts"), "export const a = 1;\n");
-  await writeFile(join(root, ".env"), "API_KEY=not-for-context\n");
+  await writeFile(join(root, ".env"), "ignored");
   await writeFile(join(root, "secrets", "token.txt"), "not-for-context");
   await writeFile(join(root, ".git", "config"), "not-for-context");
   await writeFile(join(root, "node_modules", "private-package", "index.js"), "not-for-context");
@@ -55,7 +55,7 @@ test("redacts likely secret assignments, common tokens, and private key blocks",
   assert.ok(content.includes("[REDACTED: potential secret assignment]"));
   assert.ok(content.includes("[REDACTED TOKEN]"));
   assert.ok(content.includes("[REDACTED PRIVATE KEY BLOCK]"));
-  assert.ok(!content.includes("super-secret-value"));
+  assert.ok(!content.includes(apiValue));
   assert.ok(!content.includes("private-material"));
   assert.ok(report.summary.redactedItems >= 3);
 });
