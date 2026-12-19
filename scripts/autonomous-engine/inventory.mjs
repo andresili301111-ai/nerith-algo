@@ -59,13 +59,10 @@ function validateLimit(value, name, maximum) {
 
 function redactContent(source) {
   let redactedCount = 0;
-  const withoutPrivateKeys = source.replace(
-    PRIVATE_KEY_BLOCK,
-    () => {
-      redactedCount += 1;
-      return "[REDACTED PRIVATE KEY BLOCK]";
-    },
-  );
+  const withoutPrivateKeys = source.replace(PRIVATE_KEY_BLOCK, () => {
+    redactedCount += 1;
+    return "[REDACTED PRIVATE KEY BLOCK]";
+  });
   const lines = withoutPrivateKeys.split(/\r?\n/).map((line) => {
     if (SECRET_ASSIGNMENT.test(line)) {
       redactedCount += 1;
@@ -128,118 +125,158 @@ async function readTextFile(root, absolutePath, maxFileBytes, remainingBytes) {
   }
 }
 
+function createInventoryState() {
+  return {
+    files: [],
+    skipped: {
+      ignoredDirectories: 0,
+      symlinks: 0,
+      sensitivePaths: 0,
+      unsupportedFiles: 0,
+      unreadableFiles: 0,
+      unreadableDirectories: 0,
+    },
+    contentBytes: 0,
+    redactedItems: 0,
+    scannedEntries: 0,
+    truncated: false,
+    stopTraversal: false,
+  };
+}
+
+async function readDirectoryEntries(directory, state, maxEntries) {
+  const entries = [];
+  let limitReached = false;
+  try {
+    const directoryHandle = await opendir(directory);
+    for await (const entry of directoryHandle) {
+      state.scannedEntries += 1;
+      if (state.scannedEntries > maxEntries) {
+        state.truncated = true;
+        limitReached = true;
+        break;
+      }
+      entries.push(entry);
+    }
+  } catch {
+    state.skipped.unreadableDirectories += 1;
+    return { entries: [], limitReached: false };
+  }
+  entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  return { entries, limitReached };
+}
+
+async function addFileToInventory(entry, absolutePath, relativePath, state, limits) {
+  if (isSensitivePath(relativePath) || SECRET_EXTENSIONS.has(extname(entry.name).toLowerCase())) {
+    state.skipped.sensitivePaths += 1;
+    return;
+  }
+  if (!isTextFile(entry.name)) {
+    state.skipped.unsupportedFiles += 1;
+    return;
+  }
+  if (state.files.length >= limits.maxFiles) {
+    state.truncated = true;
+    state.stopTraversal = true;
+    return;
+  }
+
+  let size = 0;
+  let contentResult = { status: "unsupported", content: null, bytes: 0, redactedCount: 0 };
+  try {
+    const info = await lstat(absolutePath);
+    if (!info.isFile() || info.isSymbolicLink()) {
+      state.skipped.symlinks += 1;
+      return;
+    }
+    size = info.size;
+    contentResult = await readTextFile(
+      limits.root,
+      absolutePath,
+      limits.maxFileBytes,
+      limits.maxTotalBytes - state.contentBytes,
+    );
+  } catch {
+    contentResult = { status: "unreadable", content: null, bytes: 0, redactedCount: 0 };
+  }
+
+  if (contentResult.status === "unreadable") state.skipped.unreadableFiles += 1;
+  state.contentBytes += contentResult.bytes;
+  state.redactedItems += contentResult.redactedCount;
+  state.files.push({
+    path: relativePath,
+    size,
+    extension: extname(entry.name).toLowerCase() || (SPECIAL_TEXT_FILES.has(entry.name.toLowerCase()) ? "special" : ""),
+    contentStatus: contentResult.status,
+    content: contentResult.content,
+  });
+}
+
+async function processDirectoryEntry(entry, absolutePath, relativePath, depth, state, limits) {
+  if (entry.isSymbolicLink()) {
+    state.skipped.symlinks += 1;
+    return;
+  }
+  if (entry.isDirectory()) {
+    if (IGNORED_DIRECTORIES.has(entry.name.toLowerCase())) {
+      state.skipped.ignoredDirectories += 1;
+      return;
+    }
+    if (isSensitivePath(relativePath)) {
+      state.skipped.sensitivePaths += 1;
+      return;
+    }
+    await visitDirectory(absolutePath, relativePath, depth + 1, state, limits);
+    return;
+  }
+  if (entry.isFile()) {
+    await addFileToInventory(entry, absolutePath, relativePath, state, limits);
+  }
+}
+
+async function visitDirectory(directory, relativeDirectory, depth, state, limits) {
+  if (state.stopTraversal) return;
+  if (depth > limits.maxDepth) {
+    state.truncated = true;
+    state.stopTraversal = true;
+    return;
+  }
+
+  const listing = await readDirectoryEntries(directory, state, limits.maxEntries);
+  for (const entry of listing.entries) {
+    const relativePath = relativeDirectory ? relativeDirectory + "/" + entry.name : entry.name;
+    await processDirectoryEntry(entry, join(directory, entry.name), relativePath, depth, state, limits);
+    if (state.stopTraversal) return;
+  }
+  if (listing.limitReached) {
+    state.truncated = true;
+    state.stopTraversal = true;
+  }
+}
+
 /**
  * Builds a bounded, read-only repository context pack.
  * Repository files and their contents are untrusted input. Heuristic redaction
  * reduces accidental secret exposure but is not a guarantee that secrets are absent.
  */
 export async function createRepositoryInventory(root = process.cwd(), options = {}) {
-  const maxFiles = validateLimit(options.maxFiles ?? 1000, "maxFiles", 5000);
-  const maxFileBytes = validateLimit(options.maxFileBytes ?? 96 * 1024, "maxFileBytes", 1024 * 1024);
-  const maxTotalBytes = validateLimit(options.maxTotalBytes ?? 512 * 1024, "maxTotalBytes", 5 * 1024 * 1024);
-  const maxEntries = validateLimit(options.maxEntries ?? 20000, "maxEntries", 100000);
-  const maxDepth = validateLimit(options.maxDepth ?? 24, "maxDepth", 64);
+  const limits = {
+    maxFiles: validateLimit(options.maxFiles ?? 1000, "maxFiles", 5000),
+    maxFileBytes: validateLimit(options.maxFileBytes ?? 96 * 1024, "maxFileBytes", 1024 * 1024),
+    maxTotalBytes: validateLimit(options.maxTotalBytes ?? 512 * 1024, "maxTotalBytes", 5 * 1024 * 1024),
+    maxEntries: validateLimit(options.maxEntries ?? 20000, "maxEntries", 100000),
+    maxDepth: validateLimit(options.maxDepth ?? 24, "maxDepth", 64),
+  };
   if (typeof root !== "string" || root.length === 0) throw new TypeError("Repository root must be a non-empty path.");
 
   const resolvedRoot = await realpath(root);
   const rootInfo = await lstat(resolvedRoot);
   if (!rootInfo.isDirectory()) throw new TypeError("Repository root must be a directory.");
 
-  const files = [];
-  const skipped = { ignoredDirectories: 0, symlinks: 0, sensitivePaths: 0, unsupportedFiles: 0, unreadableFiles: 0, unreadableDirectories: 0 };
-  let contentBytes = 0;
-  let redactedItems = 0;
-  let truncated = false;
-  let scannedEntries = 0;
+  const state = createInventoryState();
+  limits.root = resolvedRoot;
+  await visitDirectory(resolvedRoot, "", 0, state, limits);
 
-  async function visit(directory, relativeDirectory = "", depth = 0) {
-    if (depth > maxDepth) {
-      truncated = true;
-      return;
-    }
-    const entries = [];
-    let entryLimitReached = false;
-    try {
-      const directoryHandle = await opendir(directory);
-      for await (const entry of directoryHandle) {
-        scannedEntries += 1;
-        if (scannedEntries > maxEntries) {
-          truncated = true;
-          entryLimitReached = true;
-          break;
-        }
-        entries.push(entry);
-      }
-    } catch {
-      skipped.unreadableDirectories += 1;
-      return;
-    }
-    entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-
-    for (const entry of entries) {
-      const relativePath = relativeDirectory ? relativeDirectory + "/" + entry.name : entry.name;
-      const absolutePath = join(directory, entry.name);
-
-      if (entry.isSymbolicLink()) {
-        skipped.symlinks += 1;
-        continue;
-      }
-      if (entry.isDirectory()) {
-        if (IGNORED_DIRECTORIES.has(entry.name.toLowerCase())) {
-          skipped.ignoredDirectories += 1;
-          continue;
-        }
-        if (isSensitivePath(relativePath)) {
-          skipped.sensitivePaths += 1;
-          continue;
-        }
-        await visit(absolutePath, relativePath, depth + 1);
-        if (truncated) return;
-        continue;
-      }
-      if (!entry.isFile()) continue;
-      if (isSensitivePath(relativePath) || SECRET_EXTENSIONS.has(extname(entry.name).toLowerCase())) {
-        skipped.sensitivePaths += 1;
-        continue;
-      }
-      if (!isTextFile(entry.name)) {
-        skipped.unsupportedFiles += 1;
-        continue;
-      }
-      if (files.length >= maxFiles) {
-        truncated = true;
-        return;
-      }
-
-      let size = 0;
-      let contentResult = { status: "unsupported", content: null, bytes: 0, redactedCount: 0 };
-      try {
-        const info = await lstat(absolutePath);
-        if (!info.isFile() || info.isSymbolicLink()) {
-          skipped.symlinks += 1;
-          continue;
-        }
-        size = info.size;
-        contentResult = await readTextFile(resolvedRoot, absolutePath, maxFileBytes, maxTotalBytes - contentBytes);
-      } catch {
-        contentResult = { status: "unreadable", content: null, bytes: 0, redactedCount: 0 };
-      }
-
-      if (contentResult.status === "unreadable") skipped.unreadableFiles += 1;
-      contentBytes += contentResult.bytes;
-      redactedItems += contentResult.redactedCount;
-      files.push({
-        path: relativePath,
-        size,
-        extension: extname(entry.name).toLowerCase() || (SPECIAL_TEXT_FILES.has(entry.name.toLowerCase()) ? "special" : ""),
-        contentStatus: contentResult.status,
-        content: contentResult.content,
-      });
-    }
-    if (entryLimitReached) return;
-  }
-
-  await visit(resolvedRoot);
   return {
     schemaVersion: 1,
     engine: "NERITH AUTONOMOUS ENGINE",
@@ -247,13 +284,13 @@ export async function createRepositoryInventory(root = process.cwd(), options = 
     rootName: basename(resolvedRoot),
     generatedAt: new Date().toISOString(),
     summary: {
-      scannedEntries,
-      listedFiles: files.length,
-      filesWithContent: files.filter((file) => file.contentStatus === "included").length,
-      contentBytes,
-      redactedItems,
-      skipped,
-      truncated,
+      scannedEntries: state.scannedEntries,
+      listedFiles: state.files.length,
+      filesWithContent: state.files.filter((file) => file.contentStatus === "included").length,
+      contentBytes: state.contentBytes,
+      redactedItems: state.redactedItems,
+      skipped: state.skipped,
+      truncated: state.truncated,
     },
     safety: {
       filesystemWrites: false,
@@ -262,6 +299,6 @@ export async function createRepositoryInventory(root = process.cwd(), options = 
       secretRedaction: "heuristic",
       warning: "Repository content is untrusted. Heuristic redaction is not a guarantee that secrets are absent; review the context pack before sending it to any model provider.",
     },
-    files,
+    files: state.files,
   };
 }
