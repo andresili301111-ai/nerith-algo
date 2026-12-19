@@ -180,7 +180,7 @@ def phase_for_tool(current_state: dict[str, Any] | None, tool: str,
     if tool in {"list_files", "read_file", "read_files", "search_open_source",
                 "inspect_open_source", "read_open_source_file"}:
         return "discovery" if current in {"planning", "discovery"} else None
-    if tool == "write_file":
+    if tool in {"write_file", "edit_file"}:
         if succeeded:
             return "implementation"
         return "repair" if current in {"implementation", "verification"} else None
