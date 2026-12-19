@@ -584,11 +584,43 @@ class DurableAutopilotStateTests(unittest.TestCase):
     def test_finish_refuses_to_complete_before_required_checks(self) -> None:
         with self.assertRaisesRegex(ValueError, "Completion gate blocked"):
             agent.finish({"summary": "done"}, {"changed": ["src/a.ts"]})
+        report = {"changed": ["src/a.ts"]}
+        agent.set_plan({"tasks": [{"id": "T1", "description": "Implement the change", "status": "done", "depends_on": []}]}, report)
         agent.CURRENT_CHANGE_CHECKS.extend([
             {"check": "doctor", "success": True},
             {"check": "diff", "success": True},
         ])
-        self.assertTrue(agent.finish({"summary": "done"}, {"changed": ["src/a.ts"]})["finished"])
+        self.assertTrue(agent.finish({"summary": "done"}, report)["finished"])
+    def test_plan_requires_dependencies_to_finish_before_task_starts(self) -> None:
+        tasks = [
+            {"id": "T1", "description": "Inspect current architecture", "status": "pending", "depends_on": []},
+            {"id": "T2", "description": "Implement the feature", "status": "in_progress", "depends_on": ["T1"]},
+        ]
+        with self.assertRaisesRegex(ValueError, "cannot start before dependencies"):
+            durable_state.validate_plan_update([], tasks)
+        tasks[0]["status"] = "done"
+        self.assertEqual(durable_state.validate_plan_update([], tasks)[1]["status"], "in_progress")
+
+    def test_plan_rejects_cycles_and_unknown_dependencies(self) -> None:
+        cycle = [{"id": "A", "description": "A", "depends_on": ["B"]},
+                 {"id": "B", "description": "B", "depends_on": ["A"]}]
+        with self.assertRaisesRegex(ValueError, "cycle"):
+            durable_state.validate_plan_update([], cycle)
+        with self.assertRaisesRegex(ValueError, "unknown dependency"):
+            durable_state.validate_plan_update([], [{"id": "A", "description": "A", "depends_on": ["missing"]}])
+
+    def test_plan_cannot_remove_or_rewrite_committed_tasks(self) -> None:
+        initial = [{"id": "A", "description": "Inspect", "status": "done", "depends_on": []}]
+        with self.assertRaisesRegex(ValueError, "cannot be added, removed, or renumbered"):
+            durable_state.validate_plan_update(initial, [{"id": "B", "description": "Replace", "depends_on": []}])
+        with self.assertRaisesRegex(ValueError, "cannot be rewritten"):
+            durable_state.validate_plan_update(initial, [{"id": "A", "description": "Changed", "depends_on": []}])
+
+    def test_finish_requires_all_plan_tasks_done_after_changes(self) -> None:
+        report = {"changed": ["src/a.ts"], "plan": [{"id": "A", "description": "Implement",
+                  "status": "in_progress", "depends_on": []}]}
+        with self.assertRaisesRegex(ValueError, "unfinished"):
+            agent.finish({"summary": "done"}, report)
     def test_failure_fingerprint_is_stable_and_sensitive_to_input(self) -> None:
         first = durable_state.failure_fingerprint("write_file", {"path": "src/a.ts"}, "ValueError", "bad content")
         same = durable_state.failure_fingerprint("write_file", {"path": "src/a.ts"}, "ValueError", "bad content")
