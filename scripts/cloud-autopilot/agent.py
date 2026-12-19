@@ -536,7 +536,16 @@ def read_open_source_file(args: dict) -> dict:
     return {"full_name": full_name, "path": path.as_posix(), "license_spdx": license_id,
             "content": content, "bytes": len(data)}
 
-def set_plan(args: dict, report: dict) -> dict:\n    """Persist an immutable, dependency-aware engineering task plan."""\n    proposed = args.get("tasks")\n    plan = validate_plan_update(report.get("plan"), proposed)\n    report["plan"] = plan\n    return {"tasks": plan, "completed": sum(item["status"] == "done" for item in plan),\n            "total": len(plan), "remaining": [item["id"] for item in plan if item["status"] != "done"]}\n\ndef finish(args: dict, report: dict | None = None) -> dict:
+def set_plan(args: dict, report: dict) -> dict:
+    """Persist an immutable, dependency-aware engineering task plan."""
+    proposed = args.get("tasks")
+    plan = validate_plan_update(report.get("plan"), proposed)
+    report["plan"] = plan
+    return {"tasks": plan, "completed": sum(item["status"] == "done" for item in plan),
+            "total": len(plan), "remaining": [item["id"] for item in plan if item["status"] != "done"]}
+
+
+def finish(args: dict, report: dict | None = None) -> dict:
     summary = args.get("summary", "")
     if not isinstance(summary, str) or len(summary) > 4000:
         raise ValueError("Summary must be at most 4000 characters")
