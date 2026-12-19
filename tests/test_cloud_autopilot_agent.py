@@ -95,13 +95,9 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         self.assertEqual(agent.completion_budget(1000), agent.MAX_COMPLETION_TOKENS)
 
     def test_error_dict_without_exception_has_safe_diagnostics(self) -> None:
-        output = {"error": "Content must be UTF-8 text"}
-        error_type = None
-        error_message = None
-        failed = "error" in output
-        if failed:
-            error_type = error_type or "ToolError"
-            error_message = error_message or str(output.get("error", "Unknown tool error"))[:500]
+        error_type, error_message = agent.tool_error_metadata(
+            {"error": "Content must be UTF-8 text"}
+        )
         self.assertEqual(error_type, "ToolError")
         self.assertEqual(error_message, "Content must be UTF-8 text")
 
