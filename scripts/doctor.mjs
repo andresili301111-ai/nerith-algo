@@ -112,7 +112,7 @@ const frontendChecks = [
   {
     name: "npm dependency vulnerability audit",
     command: npm,
-    args: ["audit", "--audit-level=high"],
+    args: ["audit", "--audit-level=moderate"],
     hint: "Upgrade or replace vulnerable dependencies; do not suppress advisories without a documented reason.",
     timeout: 10 * 60 * 1000,
   },
