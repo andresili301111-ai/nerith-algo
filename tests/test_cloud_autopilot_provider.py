@@ -55,7 +55,7 @@ class ProviderClassificationTests(unittest.TestCase):
             headers = Message()
             headers["Retry-After"] = "2"
             headers["CF-Ray"] = "test-ray"
-            return urllib.error.HTTPError(
+            raise urllib.error.HTTPError(
                 "https://api.cloudflare.com/client/v4/test", 429,
                 "Too Many Requests", headers, io.BytesIO(body),
             )
