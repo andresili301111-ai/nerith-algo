@@ -130,7 +130,7 @@ const nativeChecks = [
   {
     name: "Rust workspace tests",
     command: "cargo",
-    args: ["test", "--locked", "--manifest-path", "src-tauri/Cargo.toml"],
+    args: ["test", "--locked", "--manifest-path", "src-tauri/Cargo.toml", "--all-targets", "--all-features"],
     hint: "Fix failing native unit and integration tests.",
     optional: true,
     timeout: 20 * 60 * 1000,
@@ -165,7 +165,7 @@ const nativeChecks = [
     name: "Rust dependency policy (cargo-deny)",
     command: "cargo",
     tool: isWindows ? "cargo-deny.exe" : "cargo-deny",
-    args: ["deny", "--manifest-path", "src-tauri/Cargo.toml", "check", "advisories", "bans", "licenses", "sources"],
+    args: ["deny", "--manifest-path", "src-tauri/Cargo.toml", "--all-features", "check", "advisories", "bans", "licenses", "sources"],
     hint: "Review vulnerable, duplicate, unknown-source, or disallowed dependency findings.",
     optional: true,
     timeout: 10 * 60 * 1000,
