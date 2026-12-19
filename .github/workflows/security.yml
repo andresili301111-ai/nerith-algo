@@ -34,6 +34,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - run: npm install
+      - run: npm ci
       - name: Fail on high or critical npm advisories
         run: npm audit --audit-level=high
