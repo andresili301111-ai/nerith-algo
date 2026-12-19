@@ -35,6 +35,7 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         agent.REPO_INSPECTIONS = 0
         agent.INSPECTED_REPOS.clear()
         agent.CHECK_RESULTS.clear()
+        agent.CURRENT_CHANGE_CHECKS.clear()
         self.original_usage_ledger = agent.USAGE_LEDGER
         self.original_token_usage = agent.TOKEN_USAGE
         self.original_daily_budget = agent.DAILY_NEURON_BUDGET
@@ -195,6 +196,7 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         self.assertTrue(agent.looks_secret("".join(map(chr, (45, 45, 45, 45, 45, 66, 69, 71, 73, 78, 32, 80, 82, 73, 86, 65, 84, 69, 32, 75, 69, 89, 45, 45, 45, 45, 45)))))
 
     def test_write_requires_the_exact_previously_read_hash(self) -> None:
+        agent.CURRENT_CHANGE_CHECKS.append({"check": "doctor", "success": True})
         path = agent.ROOT / "src" / "example.ts"
         original = "export const value = 1;\n"
         path.write_text(original, encoding="utf-8")
@@ -215,6 +217,7 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         self.assertEqual(path.read_text(encoding="utf-8"), "export const value = 2;\n")
         self.assertEqual(result["path"], "src/example.ts")
         self.assertFalse(result["created"])
+        self.assertEqual(agent.CURRENT_CHANGE_CHECKS, [])
 
     def test_secret_content_cannot_be_written(self) -> None:
         with self.assertRaises(ValueError):
