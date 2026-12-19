@@ -31,7 +31,7 @@ jobs:
       - name: Validate cloud agent Python syntax
         run: python3 -B -c "import ast, pathlib; ast.parse(pathlib.Path('scripts/cloud-autopilot/agent.py').read_text(encoding='utf-8'))"
       - name: Run cloud agent safety tests
-        run: python3 -B -m unittest discover -s tests -p 'test_cloud_autopilot_agent.py' -v
+        run: python3 -B -m unittest discover -s tests -p 'test_cloud_autopilot_*.py' -v
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
       - name: Run full doctor validation
