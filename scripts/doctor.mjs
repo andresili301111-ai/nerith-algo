@@ -129,6 +129,12 @@ const frontendChecks = [
     hint: "Fix task-schema, path-safety, queue-selection, or dry-run regressions.",
   },
   {
+    name: "Autonomous engine dry-run CLI",
+    command: "npm",
+    args: ["run", "autonomous:dry-run"],
+    hint: "Fix queue loading or dry-run report regressions.",
+  },
+  {
     name: "Fallow pull request regression gate",
     command: "npx",
     args: ["--yes", "fallow@3.36.0", "audit", "--base", "origin/main", "--format", "json", "--quiet", "--no-cache", "--fail-on-parse-error"],
