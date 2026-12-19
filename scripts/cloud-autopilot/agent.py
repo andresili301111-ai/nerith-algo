@@ -148,7 +148,7 @@ def safe_path(raw: str, *, writing: bool = False) -> pathlib.Path:
         raise ValueError("Absolute paths and traversal are blocked")
     if any(p.lower() in EXCLUDED or p.lower().startswith(".env") for p in rel.parts):
         raise ValueError("Protected path")
-    if rel.parts[0] not in ALLOWED_ROOTS:
+    if not rel.parts or rel.parts[0] not in ALLOWED_ROOTS:
         raise ValueError("Path is outside the agent's allowed source roots")
     if writing and rel.as_posix() in PROTECTED_WRITE_PATHS:
         raise ValueError("Agent safety tests are immutable to the model")
@@ -241,6 +241,12 @@ def read_file(args: dict) -> dict:
             raise ValueError("File is too large or binary")
     except FileNotFoundError as error:
         raise ValueError("File disappeared before it could be read") from error
+    FILE_READ_CALLS += 1
+    try:
+        if path.stat().st_size > MAX_FILE_BYTES:
+            raise ValueError("File is too large or binary")
+    except FileNotFoundError as error:
+        raise ValueError("File disappeared before it could be read") from error
     data = path.read_bytes()
     if len(data) > MAX_FILE_BYTES or b"\0" in data:
         raise ValueError("File is too large or binary")
@@ -251,7 +257,6 @@ def read_file(args: dict) -> dict:
         raise ValueError("Potential secret detected; file withheld")
     result = {"path": cache_key, "content": content, "sha256": hashlib.sha256(data).hexdigest()}
     READ_BYTES += len(data)
-    FILE_READ_CALLS += 1
     READ_FILE_CACHE[cache_key] = result
     return dict(result)
 
@@ -770,6 +775,8 @@ def load_checkpoint() -> tuple[list | None, dict | None]:
     if not CHECKPOINT.is_file():
         return None, None
     try:
+        if CHECKPOINT.stat().st_size > 5_000_000:
+            raise ValueError("Autopilot checkpoint exceeds the 5 MiB size limit")
         payload = json.loads(CHECKPOINT.read_text(encoding="utf-8"))
         return validate_checkpoint(payload, CHECKPOINT_VERSION)
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError) as error:
@@ -779,18 +786,30 @@ def load_checkpoint() -> tuple[list | None, dict | None]:
 def record_provider_failure(report: dict, diagnostic: dict, delay_seconds: float | None = None) -> None:
     """Persist bounded, credential-free provider diagnostics before any retry or exit."""
     attempts = report.setdefault("provider_diagnostics", [])
+    if not isinstance(attempts, list):
+        attempts = []
+        report["provider_diagnostics"] = attempts
     attempts.append(diagnostic)
     del attempts[:-12]
     if delay_seconds is not None:
+        existing = report.get("provider_not_before_epoch", 0.0)
+        try:
+            existing = float(existing or 0.0)
+        except (TypeError, ValueError, OverflowError):
+            existing = 0.0
+        if not math.isfinite(existing) or existing < 0:
+            existing = 0.0
         not_before = time.time() + max(0.0, delay_seconds)
-        report["provider_not_before_epoch"] = max(
-            float(report.get("provider_not_before_epoch", 0.0) or 0.0), not_before
-        )
+        report["provider_not_before_epoch"] = max(existing, not_before)
+        try:
+            not_before_utc = time.strftime(
+                "%Y-%m-%dT%H:%M:%SZ", time.gmtime(report["provider_not_before_epoch"])
+            )
+        except (OverflowError, OSError, ValueError):
+            not_before_utc = "beyond-supported-calendar-range"
         report["provider_retry"] = {
             "delay_seconds": round(delay_seconds, 2),
-            "not_before_utc": time.strftime(
-                "%Y-%m-%dT%H:%M:%SZ", time.gmtime(report["provider_not_before_epoch"])
-            ),
+            "not_before_utc": not_before_utc,
             "category": diagnostic.get("category", "transient"),
         }
 
@@ -870,7 +889,8 @@ def call_model(messages: list, report: dict) -> dict:
             if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
                 raise RuntimeError("Cloudflare AI returned malformed or empty chat completion choices")
             message = choices[0].get("message")
-            if not isinstance(message, dict) or message.get("role") not in (None, "assistant"):
+            if (not isinstance(message, dict) or message.get("role") not in (None, "assistant")
+                    or (message.get("content") is not None and not isinstance(message.get("content"), str))):
                 raise RuntimeError("Cloudflare AI returned a malformed assistant message")
             usage = result.get("usage") or payload.get("usage") or {}
             if not isinstance(usage, dict):
@@ -1069,13 +1089,17 @@ def main() -> int:
                     messages.append({"role": "tool", "tool_call_id": call.get("id", ""),
                                      "content": json.dumps({"error": "Per-session tool-call budget reached; resume from checkpoint."})})
                     break
-                name = call.get("function", {}).get("name")
+                if not isinstance(call, dict) or not isinstance(call.get("function"), dict):
+                    raise RuntimeError("Cloudflare AI returned a malformed tool call structure")
+                if not isinstance(call.get("id"), str) or not call["id"]:
+                    raise RuntimeError("Cloudflare AI returned a tool call without an ID")
+                name = call["function"].get("name")
+                if not isinstance(name, str) or not name:
+                    raise RuntimeError("Cloudflare AI returned a tool call without a function name")
                 args = {}
                 error_type = None
                 error_message = None
                 try:
-                    if not isinstance(call, dict) or not isinstance(call.get("function"), dict):
-                        raise ValueError("Malformed tool call structure")
                     args = json.loads(call["function"].get("arguments") or "{}")
                     if not isinstance(args, dict):
                         raise ValueError("Tool arguments must decode to a JSON object")
