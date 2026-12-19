@@ -759,5 +759,21 @@ class DurableAutopilotStateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "malformed base64"):
                 agent.read_open_source_file({"full_name": "owner/repo", "path": "src/index.ts"})
 
+    def test_safe_path_rejects_dangling_symlinks(self) -> None:
+        target = Path(self.temp_dir.name) / "outside-missing"
+        link = agent.ROOT / "src" / "dangling"
+        link.symlink_to(target)
+        with self.assertRaisesRegex(ValueError, "Symlinks are blocked"):
+            agent.safe_path("src/dangling")
+
+    def test_file_listing_does_not_follow_symlinked_allowed_root(self) -> None:
+        external = Path(self.temp_dir.name) / "external"
+        external.mkdir()
+        (external / "secret.ts").write_text("export const safe = true;", encoding="utf-8")
+        (agent.ROOT / "src").rmdir()
+        (agent.ROOT / "src").symlink_to(external, target_is_directory=True)
+        result = agent.list_files({})
+        self.assertNotIn("src/secret.ts", result["files"])
+
 if __name__ == "__main__":
     unittest.main()
