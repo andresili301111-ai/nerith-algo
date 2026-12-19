@@ -392,3 +392,35 @@ def selected_provider_headers(headers: Any) -> dict[str, str]:
         if value is not None:
             selected[key] = str(value)[:240]
     return selected
+
+
+def provider_retry_after(headers: Any, *, now: float | None = None) -> float | None:
+    """Read Retry-After or common rate-limit reset headers as a delay in seconds."""
+    if headers is None:
+        return None
+    try:
+        raw = headers.get("retry-after") or headers.get("Retry-After")
+    except AttributeError:
+        raw = None
+    if raw is not None:
+        parsed = parse_retry_after(str(raw), now=now)
+        if parsed is not None:
+            return parsed
+    current = time.time() if now is None else float(now)
+    for name in ("ratelimit-reset", "x-ratelimit-reset", "x-ratelimit-reset-requests"):
+        try:
+            raw_reset = headers.get(name)
+        except AttributeError:
+            raw_reset = None
+        if raw_reset is None:
+            continue
+        try:
+            reset = float(str(raw_reset).strip())
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if reset > 1e11:
+            reset /= 1000.0
+        if reset > 1e9:
+            return max(0.0, reset - current)
+        return max(0.0, reset)
+    return None
