@@ -86,8 +86,16 @@ function hasFindingData(value) {
 
 function getFallowArchitectureStatus(result) {
   const report = parseFallowAudit(result);
-  if (!report) return "failed";
-  return hasFindingData(report) ? "failed" : "passed";
+  if (!report || report.kind !== "architecture") return "failed";
+  const summary = report.summary ?? {};
+  const issueKeys = [
+    "boundary_violations",
+    "boundary_coverage_violations",
+    "boundary_call_violations",
+    "policy_violations",
+    "circular_dependencies",
+  ];
+  return issueKeys.some((key) => (summary[key] ?? 0) > 0) ? "failed" : "passed";
 }
 
 function getFallowFullStatus(result) {
