@@ -622,13 +622,13 @@ def extract_provider_error_detail(body: str, *, limit: int = 1800) -> str:
         "[REDACTED]", detail,
     )
     detail = re.sub(r"(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}(?![A-Za-z0-9])", "[REDACTED_AWS_KEY]", detail)
-    detail = re.sub(r"(?<![A-Za-z0-9])mfa\\.[A-Za-z0-9_-]{20,}", "[REDACTED_DISCORD_TOKEN]", detail)
+    detail = re.sub(r"(?<![A-Za-z0-9])mfa\.[A-Za-z0-9_-]{20,}", "[REDACTED_DISCORD_TOKEN]", detail)
     detail = re.sub(
         r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
         "[REDACTED_PRIVATE_KEY]", detail, flags=re.DOTALL,
     )
     detail = re.sub(
-        r"(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}",
+        r"(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",
         "[REDACTED_JWT]", detail,
     )
     return detail[:limit]
