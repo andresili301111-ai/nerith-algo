@@ -236,6 +236,7 @@ jobs:
           ITERATION=0
           MAX_TOTAL_FILES=80
           MAX_TOTAL_DIFF_BYTES=3000000
+          MAX_ITERATIONS=12
           COMPLETED=0
           QUOTA_EXHAUSTED=false
           CHECKPOINT_SAVED=false
@@ -248,6 +249,11 @@ jobs:
           ORIGINAL_TASK="$NERITH_TASK_INPUT"
 
           while true; do
+            if [ "$ITERATION" -ge "$MAX_ITERATIONS" ]; then
+              STOP_REASON="iteration_safety_cap"
+              echo "Maximum autonomous iteration count reached; stopping before another model call."
+              break
+            fi
             REMAINING_SECONDS=$((AUTOPILOT_DEADLINE_EPOCH - $(date +%s)))
             if [ "$REMAINING_SECONDS" -lt 1200 ]; then
               STOP_REASON="workflow_time_budget"
@@ -424,7 +430,7 @@ jobs:
             fi
           done
 
-          export REPORTS_PATH STOP_REASON QUOTA_EXHAUSTED COMPLETED BRANCH MAX_TOTAL_FILES MAX_TOTAL_DIFF_BYTES AGENT_ERROR
+          export REPORTS_PATH STOP_REASON QUOTA_EXHAUSTED COMPLETED BRANCH MAX_TOTAL_FILES MAX_TOTAL_DIFF_BYTES MAX_ITERATIONS AGENT_ERROR
           python - "$RUNNER_TEMP/nerith-autopilot-report.json" <<'PY'
           import json
           import os
@@ -453,7 +459,7 @@ jobs:
               "stop_reason": os.environ["STOP_REASON"],
               "quota_exhausted": os.environ["QUOTA_EXHAUSTED"] == "true",
               "agent_error": os.environ["AGENT_ERROR"] == "true",
-              "iteration_safety_cap": None,
+              "iteration_safety_cap": int(os.environ["MAX_ITERATIONS"]),
               "workflow_timeout_minutes": 330,
               "autopilot_budget_minutes": 235,
               "setup_and_finalization_reserve_minutes": 95,
