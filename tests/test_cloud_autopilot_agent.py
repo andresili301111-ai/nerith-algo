@@ -33,6 +33,8 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         agent.WRITE_COUNT = 0
         agent.WRITTEN_BYTES = 0
         agent.READ_BYTES = 0
+        agent.READ_ATTEMPT_BYTES = 0
+        agent.FILE_READ_ATTEMPTS = 0
         agent.FILE_READ_CALLS = 0
         agent.READ_FILE_CACHE.clear()
         agent.OPEN_SOURCE_FILE_READS = 0
@@ -874,9 +876,11 @@ class DurableAutopilotStateTests(unittest.TestCase):
         path = agent.ROOT / "src" / "invalid-utf8.txt"
         path.write_bytes(b"\xff\xfe")
         before = agent.FILE_READ_CALLS
+        attempts_before = agent.FILE_READ_ATTEMPTS
         with self.assertRaisesRegex(ValueError, "valid UTF-8"):
             agent.read_file({"path": "src/invalid-utf8.txt"})
         self.assertEqual(agent.FILE_READ_CALLS, before)
+        self.assertEqual(agent.FILE_READ_ATTEMPTS, attempts_before + 1)
 
     def test_read_open_source_file_rejects_invalid_utf8(self) -> None:
         agent.INSPECTED_REPOS["owner/repo"] = {"license": "MIT", "branch": "main"}
