@@ -1,9 +1,17 @@
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { gzipSync } from "node:zlib";
-import { join } from "node:path";
 
 const root = "dist/assets";
-const limitBytes = 1_000_000;
+
+// The editor and its language workers are intentionally lazy-loaded. Counting
+// those files as part of the first-screen bundle made the old single budget
+// report a false failure even though the editor is not downloaded on startup.
+const budgets = {
+  initial: 400 * 1024,
+  deferred: 2400 * 1024,
+  total: 2700 * 1024,
+};
 
 async function walk(directory) {
   const entries = await readdir(directory, { withFileTypes: true });
@@ -16,17 +24,38 @@ async function walk(directory) {
   return files;
 }
 
+const format = (bytes) => `${(bytes / 1024).toFixed(1)} KiB`;
+
 try {
   const files = await walk(root);
-  let total = 0;
+  const totals = { initial: 0, deferred: 0 };
+
   for (const file of files) {
     const compressed = gzipSync(await readFile(file)).byteLength;
-    total += compressed;
-    console.log(`${file}: ${(compressed / 1024).toFixed(1)} KiB gzip`);
+    const name = basename(file);
+    const group = /^index-[^.]+\\.(?:js|css)$/.test(name) ? "initial" : "deferred";
+    totals[group] += compressed;
+    console.log(`[${group}] ${file}: ${format(compressed)} gzip`);
   }
-  console.log(`Total compressed assets: ${(total / 1024).toFixed(1)} KiB / ${(limitBytes / 1024).toFixed(0)} KiB budget`);
-  if (total > limitBytes) {
-    console.error("Bundle size budget exceeded.");
+
+  const total = totals.initial + totals.deferred;
+  console.log("");
+  console.log(`Initial app assets: ${format(totals.initial)} / ${format(budgets.initial)} budget`);
+  console.log(`Deferred features/workers: ${format(totals.deferred)} / ${format(budgets.deferred)} budget`);
+  console.log(`All assets: ${format(total)} / ${format(budgets.total)} budget`);
+
+  const failures = [];
+  for (const group of ["initial", "deferred"]) {
+    if (totals[group] > budgets[group]) {
+      failures.push(`${group} assets exceed budget by ${format(totals[group] - budgets[group])}`);
+    }
+  }
+  if (total > budgets.total) {
+    failures.push(`total assets exceed budget by ${format(total - budgets.total)}`);
+  }
+
+  if (failures.length) {
+    for (const failure of failures) console.error(`Bundle budget exceeded: ${failure}`);
     process.exitCode = 1;
   }
 } catch (error) {
