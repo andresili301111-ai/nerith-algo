@@ -565,6 +565,14 @@ class QuotaExhausted(RuntimeError):
     """The account's daily Workers AI allowance is unavailable."""
 
 
+class ProviderBackoffDeferred(RuntimeError):
+    """The provider requested a wait longer than this runner should occupy."""
+
+    def __init__(self, delay_seconds: float) -> None:
+        self.delay_seconds = delay_seconds
+        super().__init__(f"Cloudflare requested Retry-After {delay_seconds:.1f}s; checkpointing and deferring instead of retrying early.")
+
+
 class QuotaBudgetReached(RuntimeError):
     """An explicitly configured optional local Neuron budget was reached."""
 
@@ -765,6 +773,8 @@ def call_model(messages: list, report: dict) -> dict:
                     raise RuntimeError("Temporary Cloudflare AI rate limit persisted after bounded retries.") from error
                 delay = retry_delay(attempt, error.headers.get("Retry-After"),
                                     base_seconds=5.0, max_seconds=300.0)
+                if delay > 300.0:
+                    raise ProviderBackoffDeferred(delay) from error
                 time.sleep(delay)
                 continue
             if error.code not in (500, 502, 503, 504) or attempt == 3:
@@ -934,6 +944,11 @@ def main() -> int:
         report["summary"] = str(error)[:2000]
         report["checkpoint_saved"] = True
         save_checkpoint(messages, report)
+    except ProviderBackoffDeferred as error:
+        report["status"] = "provider_backoff_deferred"
+        report["summary"] = str(error)[:2000]
+        report["checkpoint_saved"] = True
+        save_checkpoint(messages, report)
     except QuotaBudgetReached as error:
         report["status"] = "budget_target_reached"
         report["summary"] = str(error)[:2000]
@@ -982,7 +997,7 @@ def main() -> int:
         REPORT.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_json(REPORT, report)
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    if report["status"] in ("quota_exhausted", "budget_target_reached", "time_budget_reached"):
+    if report["status"] in ("quota_exhausted", "budget_target_reached", "time_budget_reached", "provider_backoff_deferred"):
         return 75
     if report["status"] in ("turn_limit", "tool_budget_exhausted", "tool_error_loop"):
         report["checkpoint_saved"] = True
