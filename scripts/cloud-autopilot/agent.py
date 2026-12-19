@@ -788,11 +788,13 @@ def call_model(messages: list, report: dict) -> dict:
                 category = classify_provider_error(200, detail)
                 diagnostic = {
                     "category": category, "http_status": 200,
-                    "detail": detail[:1200], "attempt": attempt + 1,
+                    "detail": detail[:1200],
+                    "headers": selected_provider_headers(response.headers),
+                    "attempt": attempt + 1,
                 }
-                record_provider_failure(report, diagnostic)
-                save_checkpoint(messages, report, event_kind="provider_api_error")
                 if category == "daily_quota":
+                    record_provider_failure(report, diagnostic)
+                    save_checkpoint(messages, report, event_kind="provider_quota_rejected")
                     raise QuotaExhausted("Cloudflare Workers AI daily quota exhausted: " + detail[:1000])
                 if category == "transient":
                     delay = min(PROVIDER_RETRY_MAX_SECONDS,
@@ -806,6 +808,8 @@ def call_model(messages: list, report: dict) -> dict:
                     save_checkpoint(messages, report, event_kind="provider_retry")
                     time.sleep(delay)
                     continue
+                record_provider_failure(report, diagnostic)
+                save_checkpoint(messages, report, event_kind="provider_api_error")
                 raise RuntimeError("Cloudflare AI request failed: " + detail[:1200])
 
             result = payload.get("result", payload)
