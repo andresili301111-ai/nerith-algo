@@ -69,6 +69,8 @@ MAX_RESEARCH_CALLS = 6
 MAX_SEARCH_CALLS = 1
 MAX_REPO_INSPECTIONS = 2
 MAX_FILE_READ_CALLS = 24
+MAX_FILE_READ_ATTEMPTS = 48
+MAX_TOTAL_ATTEMPT_BYTES = 1_000_000
 MAX_OPEN_SOURCE_FILE_READS = 3
 ALLOWED_ROOTS = ("src", "tests", "docs")
 PROTECTED_WRITE_PATHS = {"tests/test_cloud_autopilot_agent.py"}
@@ -86,6 +88,8 @@ CURRENT_CHANGE_CHECKS: list[dict] = []
 WRITE_COUNT = 0
 WRITTEN_BYTES = 0
 READ_BYTES = 0
+READ_ATTEMPT_BYTES = 0
+FILE_READ_ATTEMPTS = 0
 RESEARCH_CALLS = 0
 SEARCH_CALLS = 0
 REPO_INSPECTIONS = 0
@@ -255,22 +259,28 @@ def list_files(_args: dict) -> dict:
     }
 
 def read_file(args: dict) -> dict:
-    global READ_BYTES, FILE_READ_CALLS
+    global READ_BYTES, FILE_READ_CALLS, READ_ATTEMPTS_BYTES, FILE_READ_ATTEMPTS
     path = safe_path(args.get("path"))
     cache_key = path.relative_to(ROOT).as_posix()
     cached = READ_FILE_CACHE.get(cache_key)
     if cached is not None:
         return dict(cached)
+    if FILE_READ_ATTEMPTS >= MAX_FILE_READ_ATTEMPTS:
+        raise ValueError("Project file-read attempt budget exhausted; stop retrying unreadable files.")
     if FILE_READ_CALLS >= MAX_FILE_READ_CALLS:
         raise ValueError(
             "Project file-read call budget exhausted. Do not retry read_file; "
             "use the source already returned and proceed with implementation or finish."
         )
+    FILE_READ_ATTEMPTS += 1
     try:
         with path.open("rb") as handle:
             data = handle.read(MAX_FILE_BYTES + 1)
     except FileNotFoundError as error:
         raise ValueError("File disappeared before it could be read") from error
+    READ_ATTEMPT_BYTES += len(data)
+    if READ_ATTEMPT_BYTES > MAX_TOTAL_ATTEMPT_BYTES:
+        raise ValueError("Total attempted file-read byte budget exhausted")
     if len(data) > MAX_FILE_BYTES or b"\0" in data:
         raise ValueError("File is too large or binary")
     if READ_BYTES + len(data) > MAX_TOTAL_CONTEXT:
