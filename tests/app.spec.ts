@@ -9,6 +9,7 @@ test.beforeEach(async ({ page }) => {
 test("restored dashboard explains the local demo and exposes all workspace sections", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
   await expect(page.getByText("LOCAL WORKSPACE", { exact: true })).toBeVisible();
+  await expect(page.getByText("Designed for clarity. Built for control.", { exact: true })).toHaveCount(0);
   await expect(page.getByText(/Exchange accounts, live balances and order execution are not connected/)).toBeVisible();
 
   const navigation = page.getByRole("navigation", { name: "Main navigation" });
