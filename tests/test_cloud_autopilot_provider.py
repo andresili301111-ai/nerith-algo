@@ -422,5 +422,17 @@ class ProviderClassificationTests(unittest.TestCase):
             checkpoint.assert_called_once()
             sleep.assert_not_called()
 
+    def test_event_journal_is_bounded_and_rejects_symlinks(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            journal = root / "events.jsonl"
+            journal.write_bytes(b"x" * durable_state.MAX_EVENT_LOG_BYTES)
+            with self.assertRaisesRegex(ValueError, "retention limit"):
+                durable_state.append_jsonl(journal, {"kind": "test"})
+            link = root / "events-link.jsonl"
+            link.symlink_to(journal)
+            with self.assertRaisesRegex(ValueError, "symlinks"):
+                durable_state.append_jsonl(link, {"kind": "test"})
+
 if __name__ == "__main__":
     unittest.main()
