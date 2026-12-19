@@ -307,6 +307,12 @@ const frontendChecks = [
     hint: "Fix queue loading or dry-run report regressions.",
   },
   {
+    name: "Autonomous repository context safety tests",
+    command: "node",
+    args: ["--test", "scripts/autonomous-engine/context.test.mjs"],
+    hint: "Fix repository traversal, secret exclusion, symlink, and context-budget regressions.",
+  },
+  {
     name: "Fallow pull request regression gate",
     reportType: "fallow-audit",
     command: "npx",
