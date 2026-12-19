@@ -18,7 +18,7 @@ import urllib.parse
 import urllib.request
 
 from durable_state import (
-    append_jsonl, atomic_write_json, failure_fingerprint, missing_required_checks,
+    MAX_CHECKPOINT_BYTES, append_jsonl, atomic_write_json, failure_fingerprint, missing_required_checks,
     incomplete_plan_tasks, phase_for_tool, retry_delay, transition_phase,
     validate_checkpoint, validate_plan_update, classify_provider_error,
     extract_provider_error_detail, selected_provider_headers, provider_retry_after,
@@ -1034,7 +1034,7 @@ def load_checkpoint() -> tuple[list | None, dict | None]:
     try:
         with CHECKPOINT.open("rb") as handle:
             raw = handle.read(5_000_001)
-        if len(raw) > durable_state.MAX_CHECKPOINT_BYTES:
+        if len(raw) > MAX_CHECKPOINT_BYTES:
             raise ValueError("Autopilot checkpoint exceeds the 5 MiB size limit")
         payload = _strict_json_loads(raw.decode("utf-8"))
         messages, report = validate_checkpoint(payload, CHECKPOINT_VERSION)
