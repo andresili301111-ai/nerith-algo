@@ -16,8 +16,8 @@ import urllib.parse
 import urllib.request
 
 from durable_state import (
-    append_jsonl, atomic_write_json, failure_fingerprint, retry_delay,
-    validate_checkpoint,
+    append_jsonl, atomic_write_json, failure_fingerprint, missing_required_checks,
+    phase_for_tool, retry_delay, transition_phase, validate_checkpoint,
 )
 
 ROOT = pathlib.Path.cwd().resolve()
@@ -509,10 +509,17 @@ def read_open_source_file(args: dict) -> dict:
     return {"full_name": full_name, "path": path.as_posix(), "license_spdx": license_id,
             "content": content, "bytes": len(data)}
 
-def finish(args: dict) -> dict:
+def finish(args: dict, report: dict | None = None) -> dict:
     summary = args.get("summary", "")
     if not isinstance(summary, str) or len(summary) > 4000:
         raise ValueError("Summary must be at most 4000 characters")
+    changed = bool((report or {}).get("changed")) or WRITE_COUNT > 0
+    missing = missing_required_checks(CURRENT_CHANGE_CHECKS, changed)
+    if missing:
+        raise ValueError(
+            "Completion gate blocked: successful checks are still required: "
+            + ", ".join(missing) + ". Run these checks after the latest write before finishing."
+        )
     return {"finished": True, "summary": summary}
 
 TOOLS = [
@@ -654,6 +661,7 @@ def save_checkpoint(messages: list, report: dict, *, event_kind: str = "checkpoi
         "changed": sorted(set(report.get("changed", []))),
         "last_tool": (report.get("tool_history") or [])[-1] if report.get("tool_history") else None,
         "consecutive_tool_errors": report.get("consecutive_tool_errors", 0),
+        "phase_state": report.get("phase_state", {"phase": "planning", "sequence": 0}),
     })
 
 
@@ -778,6 +786,7 @@ def main() -> int:
         report["current_change_checks"] = CURRENT_CHANGE_CHECKS
         report["status"] = "resumed"
         report["summary"] = "Resumed from a saved checkpoint."
+        report.setdefault("phase_state", {"phase": "planning", "sequence": 0, "history": []})
         TOOL_HISTORY.extend(resumed_report.get("tool_history", [])[-36:])
     session_start_writes = WRITE_COUNT
     session_start_checks = len(CHECK_RESULTS)
@@ -827,7 +836,7 @@ def main() -> int:
                     elif name == "run_check":
                         output = run_check(args)
                     elif name == "finish":
-                        output = finish(args)
+                        output = finish(args, report)
                         report["status"] = "finished"
                         report["summary"] = output["summary"]
                     else:
@@ -860,6 +869,12 @@ def main() -> int:
                     last_tool_error_signature = None
                     consecutive_tool_errors = 0
                 TOOL_HISTORY.append(history_item)
+                phase_target = phase_for_tool(report.get("phase_state"), name or "", not failed, output)
+                if phase_target:
+                    report["phase_state"] = transition_phase(
+                        report.get("phase_state"), phase_target,
+                        f"{name}: {error_message or output.get(chr(115)+chr(117)+chr(99)+chr(99)+chr(101)+chr(115)+chr(115))}"
+                    )
                 report["last_tool_error_signature"] = last_tool_error_signature
                 report["consecutive_tool_errors"] = consecutive_tool_errors
                 messages.append({"role":"tool","tool_call_id":call.get("id",""),
