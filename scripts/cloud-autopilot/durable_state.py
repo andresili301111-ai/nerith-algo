@@ -138,3 +138,67 @@ def failure_fingerprint(tool: str, safe_input: dict, error_type: str, error_mess
     }
     canonical = json.dumps(material, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+PHASE_TRANSITIONS = {
+    "planning": {"discovery", "implementation", "completed", "blocked"},
+    "discovery": {"implementation", "completed", "blocked"},
+    "implementation": {"verification", "repair", "blocked"},
+    "verification": {"implementation", "repair", "completed", "blocked"},
+    "repair": {"implementation", "verification", "blocked"},
+    "blocked": {"discovery", "implementation"},
+    "completed": set(),
+}
+
+
+def transition_phase(state: dict[str, Any] | None, target: str, reason: str) -> dict[str, Any]:
+    """Apply a validated, auditable state-machine transition."""
+    current_state = dict(state or {})
+    current = current_state.get("phase", "planning")
+    if current not in PHASE_TRANSITIONS or target not in PHASE_TRANSITIONS:
+        raise ValueError("Unknown Autopilot lifecycle phase")
+    if target == current:
+        return current_state or {"phase": current, "sequence": 0, "history": []}
+    if target not in PHASE_TRANSITIONS[current]:
+        raise ValueError(f"Invalid Autopilot phase transition: {current} -> {target}")
+    history = list(current_state.get("history") or [])
+    sequence = int(current_state.get("sequence", 0)) + 1
+    history.append({
+        "sequence": sequence,
+        "from": current,
+        "to": target,
+        "reason": str(reason)[:240],
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    })
+    return {"phase": target, "sequence": sequence, "history": history[-32:]}
+
+
+def phase_for_tool(current_state: dict[str, Any] | None, tool: str,
+                   succeeded: bool, output: dict[str, Any]) -> str | None:
+    """Map a verified tool outcome to the next workflow phase without regressions."""
+    current = (current_state or {}).get("phase", "planning")
+    if tool in {"list_files", "read_file", "read_files", "search_open_source",
+                "inspect_open_source", "read_open_source_file"}:
+        return "discovery" if current in {"planning", "discovery"} else None
+    if tool == "write_file":
+        if succeeded:
+            return "implementation"
+        return "repair" if current in {"implementation", "verification"} else None
+    if tool == "run_check":
+        if output.get("success") is True:
+            return "verification"
+        return "repair"
+    if tool == "finish" and succeeded:
+        return "completed"
+    return None
+
+
+def missing_required_checks(checks: list[dict[str, Any]], has_changes: bool) -> list[str]:
+    """Keep operator-required checks immutable and independent from model claims."""
+    if not has_changes:
+        return []
+    passed = {
+        item.get("check") for item in checks
+        if isinstance(item, dict) and item.get("success") is True
+    }
+    return sorted({"doctor", "diff"} - passed)
