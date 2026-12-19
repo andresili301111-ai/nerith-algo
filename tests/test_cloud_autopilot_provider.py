@@ -409,7 +409,7 @@ class ProviderClassificationTests(unittest.TestCase):
         with mock.patch.object(agent, "load_usage_ledger"), \
              mock.patch.object(agent, "compact_messages", return_value=[]), \
              mock.patch.object(agent, "completion_budget", return_value=64), \
-             mock.patch.object(agent, "_execution_deadline", return_value=2000), \
+             mock.patch.object(agent, "_execution_deadline", return_value=1800), \
              mock.patch.object(agent, "_time_reserve_seconds", return_value=900), \
              mock.patch.object(agent.time, "time", return_value=1000), \
              mock.patch.object(agent, "save_checkpoint") as checkpoint, \
