@@ -800,6 +800,7 @@ class DurableAutopilotStateTests(unittest.TestCase):
         self.assertIn("--status completed", workflow)
         self.assertIn("CURRENT_WORKFLOW_ID", workflow)
         self.assertIn("SELECTED_WORKFLOW_ID", workflow)
+        self.assertIn('find "$RUNNER_TEMP/nerith-resume" -type l', workflow)
         self.assertIn('AGENT_STATUS" = "invalid_checkpoint"', workflow)
         self.assertIn("CHECKPOINT_SAVED=false", workflow)
         self.assertIn("git merge-base --is-ancestor", workflow)
