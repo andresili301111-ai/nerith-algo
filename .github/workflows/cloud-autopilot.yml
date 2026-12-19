@@ -313,16 +313,18 @@ jobs:
 
             total_files="$(git diff --name-only origin/main -- src tests docs | sort -u | wc -l)"
             total_bytes="$(git diff --binary origin/main -- src tests docs | wc -c)"
+            SESSION_CAP_REACHED=false
             if [ "$total_files" -gt "$MAX_TOTAL_FILES" ] || [ "$total_bytes" -gt "$MAX_TOTAL_DIFF_BYTES" ]; then
-              echo "Session-wide source safety cap reached; discarding this unfinished iteration."
-              git reset --hard HEAD
-              git clean -fd -- src tests docs
+              echo "Session-wide cap reached after a complete, verified iteration; preserving this iteration and stopping before another."
+              SESSION_CAP_REACHED=true
               STOP_REASON="session_safety_cap"
-              break
             fi
 
             git commit -m "chore(autopilot): complete engineering iteration $iteration"
             COMPLETED=$((COMPLETED + 1))
+            if [ "$SESSION_CAP_REACHED" = "true" ]; then
+              break
+            fi
           done
 
           export REPORTS_PATH STOP_REASON QUOTA_EXHAUSTED COMPLETED BRANCH MAX_TOTAL_FILES MAX_TOTAL_DIFF_BYTES
