@@ -14,7 +14,7 @@ npm run doctor -- --json
 ```
 
 - `frontend`: TypeScript/production build, bundle budget, Playwright regression tests, autonomous-engine tests, Fallow codebase analysis, Oxlint source-level static analysis, and npm advisory audit.
-- `native`: Rust formatting, tests, all-target/all-feature compilation, Clippy, RustSec audit, cargo-deny advisory, duplicate-dependency, source and license-policy checks, a custom Tauri CSP/capability security review, and Arbitre's correctness gate plus a deeper pedantic security/policy review (advisory until triaged).
+- `native`: Rust formatting, tests, all-target/all-feature compilation, Rust documentation build, Clippy, RustSec audit, cargo-deny advisory, duplicate-dependency, source and license-policy checks, a custom Tauri CSP/capability security review, and Arbitre's correctness gate plus a deeper pedantic security/policy review (advisory until triaged).
 - `all`: both profiles.
 - `--strict`: missing optional native tools become failures. CI uses strict mode so a missing scanner cannot silently turn into a green check.
 - `--json`: emits a machine-readable JSON report to stdout, including per-check status, duration, exit code and captured output. This is the interface for future automation.
