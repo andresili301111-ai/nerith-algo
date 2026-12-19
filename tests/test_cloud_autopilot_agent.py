@@ -41,6 +41,8 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
             agent.safe_path(".github/workflows/ci.yml")
         with self.assertRaises(ValueError):
             agent.safe_path("/tmp/secret.txt")
+        with self.assertRaises(ValueError):
+            agent.safe_path("tests/test_cloud_autopilot_agent.py", writing=True)
 
     def test_secret_markers_are_detected(self) -> None:
         self.assertTrue(agent.looks_secret("CLOUDFLARE_API_" + "TOKEN=" + "placeholder"))
