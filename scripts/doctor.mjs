@@ -1,83 +1,201 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 
-const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-const checks = [
-  {
-    name: "TypeScript + production build",
-    command: npm,
-    args: ["run", "build"],
-    hint: "Check TypeScript errors and Vite production-build output.",
-  },
-  {
-    name: "Compressed bundle budget",
-    command: npm,
-    args: ["run", "check:bundle"],
-    hint: "The production assets must stay within the configured gzip budget.",
-  },
-  {
-    name: "Browser + application regression tests",
-    command: npm,
-    args: ["run", "test:e2e"],
-    hint: "Playwright checks the current end-to-end flows in Chromium.",
-  },
-  {
-    name: "Autonomous engine core tests",
-    command: process.execPath,
-    args: ["--test", "scripts/autonomous-engine/core.test.mjs"],
-    hint: "Check task validation, safe path handling, queue selection, and dry-run reporting.",
-  },
-  {
-    name: "Dependency vulnerability audit",
-    command: npm,
-    args: ["audit", "--audit-level=high"],
-    hint: "Requires network access to the npm advisory registry.",
-  },
-];
+const isWindows = process.platform === "win32";
+const npm = isWindows ? "npm.cmd" : "npm";
+const npx = isWindows ? "npx.cmd" : "npx";
+const root = process.cwd();
+const strictTools = process.argv.includes("--strict") || process.env.DOCTOR_STRICT_TOOLS === "1";
+const profileArg = process.argv.find((arg) => arg.startsWith("--profile="));
+const profileIndex = process.argv.indexOf("--profile");
+const profile = profileArg?.split("=")[1] ?? (profileIndex >= 0 ? process.argv[profileIndex + 1] : "frontend");
+const validProfiles = new Set(["frontend", "native", "all"]);
+
+if (!validProfiles.has(profile)) {
+  console.error("Unknown Doctor profile. Use frontend, native, or all.");
+  process.exit(2);
+}
+
+function commandExists(command) {
+  const probe = isWindows ? "where.exe" : "which";
+  const result = spawnSync(probe, [command], { stdio: "ignore", shell: false });
+  return result.status === 0;
+}
 
 const results = [];
 const startedAt = Date.now();
 
-console.log("\nNERITH ALGO — DOCTOR");
-console.log("Running automated checks. This does not modify project files.\n");
+function add(check) {
+  results.push(check);
+}
 
-for (const check of checks) {
-  console.log("\n" + "=".repeat(72));
-  console.log("CHECK: " + check.name);
-  console.log("=".repeat(72));
+function runCheck({ name, command, args = [], hint, optional = false, advisoryExitCodes = [], timeout = 15 * 60 * 1000 }) {
+  console.log("\n" + "=".repeat(76));
+  console.log("CHECK: " + name);
+  console.log("COMMAND: " + command + " " + args.join(" "));
+  console.log("=".repeat(76));
 
-  const result = spawnSync(check.command, check.args, {
+  if (!commandExists(command)) {
+    const status = optional && !strictTools ? "skipped" : "failed";
+    add({ name, status, exitCode: null, durationMs: 0, hint: command + " is not installed." });
+    console.log((status === "skipped" ? "SKIP: " : "FAIL: ") + name);
+    console.log(command + " is not installed." + (strictTools ? " Strict mode requires this tool." : ""));
+    return;
+  }
+
+  const checkStarted = Date.now();
+  const result = spawnSync(command, args, {
+    cwd: root,
     stdio: "inherit",
-    shell: process.platform === "win32",
+    shell: isWindows,
+    timeout,
     env: { ...process.env, CI: process.env.CI ?? "" },
+    windowsHide: true,
   });
+  const durationMs = Date.now() - checkStarted;
+  const exitCode = result.status ?? (result.error ? 1 : 1);
+  const timedOut = result.error?.code === "ETIMEDOUT";
+  const status = exitCode === 0 ? "passed" : advisoryExitCodes.includes(exitCode) ? "warning" : "failed";
+  add({ name, status, exitCode, durationMs, hint, timedOut: timedOut || undefined });
 
-  const passed = result.status === 0;
-  results.push({ ...check, passed, status: result.status, signal: result.signal });
+  const label = status === "passed" ? "PASS" : status === "warning" ? "WARN" : "FAIL";
+  console.log("\n" + label + ": " + name + " (" + (durationMs / 1000).toFixed(1) + "s)");
+  if (status !== "passed" && hint) console.log(hint);
+  if (timedOut) console.error("The check exceeded its timeout.");
+  if (result.error) console.error(result.error.message);
+}
 
-  if (passed) {
-    console.log("\nPASS: " + check.name);
+const frontendChecks = [
+  {
+    name: "TypeScript and production build",
+    command: npm,
+    args: ["run", "build"],
+    hint: "Fix TypeScript diagnostics and production bundler errors.",
+  },
+  {
+    name: "Production bundle budget",
+    command: npm,
+    args: ["run", "check:bundle"],
+    hint: "Inspect unexpectedly large assets and split heavy features without removing functionality.",
+  },
+  {
+    name: "Browser end-to-end regression suite",
+    command: npm,
+    args: ["run", "test:e2e"],
+    hint: "Review Playwright traces and failing user journeys.",
+    timeout: 20 * 60 * 1000,
+  },
+  {
+    name: "Autonomous orchestration core tests",
+    command: process.execPath,
+    args: ["--test", "scripts/autonomous-engine/core.test.mjs"],
+    hint: "Fix task-schema, path-safety, queue-selection, or dry-run regressions.",
+  },
+  {
+    name: "Fallow codebase intelligence (advisory)",
+    command: npx,
+    args: ["--yes", "fallow@3.59.1", "--format", "json", "--quiet"],
+    hint: "Review unused code, dependency hygiene, circular imports, duplication, complexity, and architecture findings. Findings are advisory until a reviewed baseline is established.",
+    advisoryExitCodes: [1],
+    timeout: 10 * 60 * 1000,
+  },
+  {
+    name: "npm dependency vulnerability audit",
+    command: npm,
+    args: ["audit", "--audit-level=high"],
+    hint: "Upgrade or replace vulnerable dependencies; do not suppress advisories without a documented reason.",
+    timeout: 10 * 60 * 1000,
+  },
+];
+
+const nativeChecks = [
+  {
+    name: "Rust formatting",
+    command: "cargo",
+    args: ["fmt", "--manifest-path", "src-tauri/Cargo.toml", "--all", "--", "--check"],
+    hint: "Run cargo fmt --manifest-path src-tauri/Cargo.toml --all and review the diff.",
+    optional: true,
+  },
+  {
+    name: "Rust workspace tests",
+    command: "cargo",
+    args: ["test", "--locked", "--manifest-path", "src-tauri/Cargo.toml"],
+    hint: "Fix failing native unit and integration tests.",
+    optional: true,
+    timeout: 20 * 60 * 1000,
+  },
+  {
+    name: "Rust static analysis (Clippy)",
+    command: "cargo",
+    args: ["clippy", "--locked", "--manifest-path", "src-tauri/Cargo.toml", "--all-targets", "--all-features", "--", "-D", "warnings"],
+    hint: "Resolve Clippy diagnostics rather than suppressing them globally.",
+    optional: true,
+    timeout: 20 * 60 * 1000,
+  },
+  {
+    name: "Rust dependency vulnerability audit",
+    command: "cargo-audit",
+    args: ["audit", "--file", "src-tauri/Cargo.lock", "--deny", "warnings"],
+    hint: "Review RustSec advisories and update affected crates where possible.",
+    optional: true,
+    timeout: 10 * 60 * 1000,
+  },
+  {
+    name: "Rust dependency policy (cargo-deny)",
+    command: "cargo-deny",
+    args: ["check", "advisories", "bans", "sources", "--manifest-path", "src-tauri/Cargo.toml"],
+    hint: "Review vulnerable, duplicate, unknown-source, or disallowed dependency findings.",
+    optional: true,
+    timeout: 10 * 60 * 1000,
+  },
+  {
+    name: "GitHub Actions workflow correctness",
+    command: "arbitre",
+    args: ["--profile", "correctness"],
+    hint: "Fix invalid workflow syntax, expressions, action inputs, shell issues, and broken job dependencies.",
+    optional: true,
+    timeout: 5 * 60 * 1000,
+  },
+];
+
+console.log("\nNERITH ALGO — DOCTOR");
+console.log("Profile: " + profile + (strictTools ? " · strict tools" : ""));
+console.log("Read-only diagnostics: Doctor does not auto-edit source files or dependency manifests.");
+
+if (profile === "frontend" || profile === "all") {
+  for (const check of frontendChecks) runCheck(check);
+}
+
+if (profile === "native" || profile === "all") {
+  if (!existsSync("src-tauri/Cargo.toml")) {
+    add({ name: "Native project manifest", status: "failed", exitCode: null, durationMs: 0, hint: "src-tauri/Cargo.toml is missing." });
   } else {
-    console.error("\nFAIL: " + check.name);
-    console.error(check.hint);
-    if (result.error) console.error(result.error.message);
+    for (const check of nativeChecks) runCheck(check);
   }
 }
 
+const failed = results.filter((result) => result.status === "failed");
+const warnings = results.filter((result) => result.status === "warning");
+const skipped = results.filter((result) => result.status === "skipped");
+const passed = results.filter((result) => result.status === "passed");
 const durationSeconds = ((Date.now() - startedAt) / 1000).toFixed(1);
-const failed = results.filter((result) => !result.passed);
 
-console.log("\n" + "=".repeat(72));
-console.log("DOCTOR REPORT");
-console.log("=".repeat(72));
+console.log("\n" + "=".repeat(76));
+console.log("NERITH DOCTOR REPORT");
+console.log("=".repeat(76));
 for (const result of results) {
-  console.log((result.passed ? "PASS " : "FAIL ") + result.name);
+  const prefix = result.status === "passed" ? "PASS" : result.status === "warning" ? "WARN" : result.status === "skipped" ? "SKIP" : "FAIL";
+  console.log(prefix + " " + result.name);
 }
-console.log("\n" + (results.length - failed.length) + "/" + results.length + " checks passed · " + durationSeconds + "s");
+console.log("\nPassed: " + passed.length + " · Warnings: " + warnings.length + " · Skipped: " + skipped.length + " · Failed: " + failed.length);
+console.log("Duration: " + durationSeconds + "s");
 
-if (failed.length) {
-  console.error("\nDoctor found " + failed.length + " failing check(s). Review the first error in each failed section.");
+if (failed.length > 0) {
+  console.error("\nDoctor found blocking failures. Fix the first concrete error in each failed section.");
   process.exitCode = 1;
+} else if (warnings.length > 0 || skipped.length > 0) {
+  console.log("\nDoctor completed with advisory findings or unavailable optional tools. Review the report before release.");
 } else {
-  console.log("\nAll configured checks passed. This is strong automated coverage, not a proof that every logical bug is absent.");
+  console.log("\nAll configured checks passed. Automated checks reduce risk but cannot prove the absence of every defect.");
 }
