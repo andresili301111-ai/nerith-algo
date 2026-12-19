@@ -638,7 +638,8 @@ def inspect_open_source(args: dict) -> dict:
     if RESEARCH_CALLS >= MAX_RESEARCH_CALLS:
         raise ValueError("Open-source research budget exhausted")
     full_name = args.get("full_name")
-    if not isinstance(full_name, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", full_name):
+    if (not isinstance(full_name, str) or len(full_name) > 200
+            or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", full_name)):
         raise ValueError("Repository must be specified as owner/name")
     RESEARCH_CALLS += 1
     REPO_INSPECTIONS += 1
@@ -682,7 +683,8 @@ def read_open_source_file(args: dict) -> dict:
         raise ValueError("Open-source source-file read budget exhausted")
     full_name = args.get("full_name")
     raw_path = args.get("path")
-    if not isinstance(full_name, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", full_name):
+    if (not isinstance(full_name, str) or len(full_name) > 200
+            or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", full_name)):
         raise ValueError("Repository must be specified as owner/name")
     inspected = INSPECTED_REPOS.get(full_name)
     if not inspected:
