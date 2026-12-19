@@ -23,7 +23,7 @@ npm run doctor -- --json
 
 | Project | License | Purpose in Doctor |
 |---|---|---|
-| [Fallow](https://github.com/fallow-rs/fallow) | MIT | Static codebase intelligence: unused code/dependencies, circular imports, duplication, complexity and architecture signals. |
+| [Fallow](https://github.com/fallow-rs/fallow) | MIT | Changed-code quality gate, architecture boundaries, rule-pack policy, dead-code, dependency, duplication and complexity analysis. |
 | [Oxlint](https://github.com/oxc-project/oxc) | MIT | JavaScript/TypeScript linting for correctness, React, imports and accessibility. |
 | [Arbitre](https://github.com/jdx/arbitre) | MIT | GitHub Actions workflow correctness and security-policy analysis. |
 | [cargo-audit / RustSec](https://github.com/RustSec/rustsec) | Apache-2.0 OR MIT | Rust dependency vulnerability checks against RustSec advisories. |
@@ -31,7 +31,7 @@ npm run doctor -- --json
 | [Playwright](https://github.com/microsoft/playwright) | Apache-2.0 | Browser-level end-to-end regression tests. |
 | Node.js built-in test runner | Node.js | Tests the autonomous task validator and Doctor security rules without another test framework. |
 
-Tools are invoked at pinned versions in CI. Fallow's initial repository-wide findings are advisory rather than release-blocking, while its changed-code audit blocks new regressions: we must review them and establish a justified baseline before turning every pre-existing finding into a hard gate. A scanner reporting findings is not the same as a scanner failing to run; Doctor distinguishes warnings from execution failures.
+Tools are invoked at pinned versions in CI. Fallow's repository-wide and security-candidate findings remain advisory. Its changed-code audit treats newly introduced findings as errors, while inherited findings are reported without blocking. The explicit architecture command enforces the configured zone boundaries and security rule pack. A scanner reporting findings is not the same as a scanner failing to run; Doctor distinguishes warnings from execution failures.
 
 ## What Doctor does not claim
 
