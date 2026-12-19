@@ -1194,11 +1194,13 @@ def call_model(messages: list, report: dict) -> dict:
             seen_call_ids = set()
             for call in raw_calls:
                 if (not isinstance(call, dict) or not isinstance(call.get("id"), str)
-                        or not call["id"] or call["id"] in seen_call_ids
+                        or not call["id"] or len(call["id"]) > 200 or call["id"] in seen_call_ids
+                        or (call.get("type") is not None and call.get("type") != "function")
                         or not isinstance(call.get("function"), dict)
                         or not isinstance(call["function"].get("name"), str)
-                        or not call["function"]["name"]
-                        or not isinstance(call["function"].get("arguments"), str)):
+                        or not call["function"]["name"] or len(call["function"]["name"]) > 80
+                        or not isinstance(call["function"].get("arguments"), str)
+                        or len(call["function"]["arguments"]) > 100_000):
                     reject_provider_payload(messages, report, "tool call structure or ID is invalid")
                 seen_call_ids.add(call["id"])
                 try:
