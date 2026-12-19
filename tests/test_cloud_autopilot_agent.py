@@ -902,5 +902,20 @@ class DurableAutopilotStateTests(unittest.TestCase):
         finally:
             agent.CHECKPOINT = original
 
+    def test_usage_ledger_rejects_non_finite_json_numbers(self) -> None:
+        original = agent.USAGE_LEDGER
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                agent.USAGE_LEDGER = Path(temp) / "usage.json"
+                today = agent.time.strftime("%Y-%m-%d", agent.time.gmtime())
+                agent.USAGE_LEDGER.write_text(
+                    '{"utc_date":"' + today + '","model":"' + agent.MODEL + '","estimated_neurons":NaN}',
+                    encoding="utf-8",
+                )
+                agent.load_usage_ledger()
+                self.assertEqual(agent.TOKEN_USAGE["requests"], 0)
+        finally:
+            agent.USAGE_LEDGER = original
+
 if __name__ == "__main__":
     unittest.main()
