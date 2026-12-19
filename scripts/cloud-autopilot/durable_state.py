@@ -232,7 +232,14 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
         for item in report.get(field) or []:
             if (not isinstance(item.get("check"), str)
                     or item.get("check") not in {"doctor", "build", "e2e", "bundle", "diff"}
-                    or not isinstance(item.get("success"), bool)):
+                    or not isinstance(item.get("success"), bool)
+                    or (item.get("exit_code") is not None and (
+                        isinstance(item.get("exit_code"), bool)
+                        or not isinstance(item.get("exit_code"), int)
+                    ))
+                    or (item.get("output") is not None and (
+                        not isinstance(item.get("output"), str) or len(item.get("output")) > 16000
+                    ))):
                 raise ValueError(f"Autopilot checkpoint {field} entry is malformed")
     changed = report.get("changed") or []
     if len(changed) > 500 or any(
@@ -316,7 +323,16 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
     for diagnostic in report.get("provider_diagnostics") or []:
         if (not isinstance(diagnostic.get("category"), str)
                 or not isinstance(diagnostic.get("detail"), str)
-                or len(diagnostic.get("detail", "")) > 1800):
+                or len(diagnostic.get("detail", "")) > 1800
+                or (diagnostic.get("http_status") is not None and (
+                    isinstance(diagnostic.get("http_status"), bool)
+                    or not isinstance(diagnostic.get("http_status"), int)
+                ))
+                or (diagnostic.get("attempt") is not None and (
+                    isinstance(diagnostic.get("attempt"), bool)
+                    or not isinstance(diagnostic.get("attempt"), int)
+                    or diagnostic.get("attempt") < 0
+                ))):
             raise ValueError("Autopilot checkpoint provider diagnostic is malformed")
         headers = diagnostic.get("headers", {})
         if not isinstance(headers, dict) or any(
@@ -324,6 +340,36 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
             or len(key) > 80 or len(value) > 240 for key, value in headers.items()
         ):
             raise ValueError("Autopilot checkpoint provider headers are malformed")
+
+    model = report.get("model")
+    if model is not None and (not isinstance(model, str) or len(model) > 120):
+        raise ValueError("Autopilot checkpoint model identifier is invalid")
+    provider_retry = report.get("provider_retry")
+    if provider_retry is not None:
+        if not isinstance(provider_retry, dict):
+            raise ValueError("Autopilot checkpoint provider retry state is malformed")
+        delay = provider_retry.get("delay_seconds")
+        not_before_utc = provider_retry.get("not_before_utc")
+        try:
+            valid_delay = (
+                not isinstance(delay, bool) and isinstance(delay, (int, float))
+                and math.isfinite(float(delay)) and delay >= 0
+            )
+        except (OverflowError, TypeError, ValueError):
+            valid_delay = False
+        if not valid_delay or not isinstance(not_before_utc, str) or len(not_before_utc) > 64:
+            raise ValueError("Autopilot checkpoint provider retry state is invalid")
+
+    for item in report.get("tool_history") or []:
+        if (not isinstance(item.get("tool"), str) or not isinstance(item.get("success"), bool)
+                or not isinstance(item.get("input", {}), dict)
+                or any(not isinstance(key, str) or not isinstance(value, str)
+                       for key, value in item.get("input", {}).items())
+                or (item.get("error_type") is not None and not isinstance(item.get("error_type"), str))
+                or (item.get("error_message") is not None and (
+                    not isinstance(item.get("error_message"), str) or len(item.get("error_message")) > 600
+                ))):
+            raise ValueError("Autopilot checkpoint tool history entry is malformed")
 
     token_usage = report.get("token_usage")
     if token_usage is not None:
