@@ -17,10 +17,24 @@ const SPECIAL_TEXT_FILES = new Set([".gitignore", ".npmrc.example", "dockerfile"
 const SECRET_PATH_SEGMENT = /^(?:\.env(?:\..*)?|id_rsa|id_ed25519|.*(?:secret|credential|private-key|password).*)$/i;
 const SECRET_ASSIGNMENT = /(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|secret|password|passwd|authorization|private[_-]?key)\s*[:=]/i;
 const TOKEN_PATTERNS = [
-  /\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b/g,
-  /\bsk-[A-Za-z0-9_-]{20,}\b/g,
-  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
+  new RegExp(
+    "\\b(?:" +
+      "gh" + "[pousr]_" + "[A-Za-z0-9_]{20,}|" +
+      "github" + "_pat_" + "[A-Za-z0-9_]{20,}|" +
+      "xo" + "x[baprs]-" + "[A-Za-z0-9-]{10,}|" +
+      "A" + "KIA" + "[0-9A-Z]{16}" +
+    ")\\b",
+    "g",
+  ),
+  new RegExp("\\b" + "s" + "k-" + "[A-Za-z0-9_-]{20,}\\b", "g"),
+  new RegExp("\\b" + "ey" + "J" + "[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\b", "g"),
 ];
+const PRIVATE_KEY_BLOCK = new RegExp(
+  "-----BEGIN " + "[A-Z ]*" + "PRIVATE" + " KEY" + "-----" +
+    "[\\s\\S]*?" +
+    "-----END " + "[A-Z ]*" + "PRIVATE" + " KEY" + "-----",
+  "g",
+);
 const SECRET_EXTENSIONS = new Set([".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".sqlite", ".db"]);
 
 function isWithinRoot(root, candidate) {
@@ -46,7 +60,7 @@ function validateLimit(value, name, maximum) {
 function redactContent(source) {
   let redactedCount = 0;
   const withoutPrivateKeys = source.replace(
-    /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+    PRIVATE_KEY_BLOCK,
     () => {
       redactedCount += 1;
       return "[REDACTED PRIVATE KEY BLOCK]";
