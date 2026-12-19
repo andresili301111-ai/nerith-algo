@@ -65,7 +65,7 @@ function createCheckRecord(check, result, durationMs, status) {
 }
 
 function printCheckHeader(check) {
-  console.log("\\n" + "=".repeat(76));
+  console.log("\n" + "=".repeat(76));
   console.log("CHECK: " + check.name);
   console.log("COMMAND: " + check.command + " " + check.args.join(" "));
   console.log("=".repeat(76));
@@ -73,7 +73,7 @@ function printCheckHeader(check) {
 
 function printCheckResult(check, result, durationMs, status) {
   const label = status === "passed" ? "PASS" : status === "warning" ? "WARN" : status === "skipped" ? "SKIP" : "FAIL";
-  console.log("\\n" + label + ": " + check.name + " (" + (durationMs / 1000).toFixed(1) + "s)");
+  console.log("\n" + label + ": " + check.name + " (" + (durationMs / 1000).toFixed(1) + "s)");
   if (status !== "passed" && check.hint) console.log(check.hint);
   if (result.error) console.error(result.error.message);
 }
@@ -257,7 +257,7 @@ const nativeChecks = [
 ];
 
 if (!jsonMode) {
-  console.log("\\nNERITH ALGO — DOCTOR");
+  console.log("\nNERITH ALGO — DOCTOR");
   console.log("Profile: " + profile + (strictTools ? " · strict tools" : ""));
   console.log("Source-read-only diagnostics: Doctor does not auto-edit source files or dependency manifests; build and test outputs may be generated.");
 }
@@ -290,24 +290,24 @@ const report = {
 };
 
 if (jsonMode) {
-  process.stdout.write(JSON.stringify(report, null, 2) + "\\n");
+  process.stdout.write(JSON.stringify(report, null, 2) + "\n");
 } else {
-  console.log("\\n" + "=".repeat(76));
+  console.log("\n" + "=".repeat(76));
   console.log("NERITH DOCTOR REPORT");
   console.log("=".repeat(76));
   for (const result of results) {
     const prefix = result.status === "passed" ? "PASS" : result.status === "warning" ? "WARN" : result.status === "skipped" ? "SKIP" : "FAIL";
     console.log(prefix + " " + result.name);
   }
-  console.log("\\nPassed: " + passed.length + " · Warnings: " + warnings.length + " · Skipped: " + skipped.length + " · Failed: " + failed.length);
+  console.log("\nPassed: " + passed.length + " · Warnings: " + warnings.length + " · Skipped: " + skipped.length + " · Failed: " + failed.length);
   console.log("Duration: " + (report.durationMs / 1000).toFixed(1) + "s");
 }
 
 if (failed.length > 0) {
-  if (!jsonMode) console.error("\\nDoctor found blocking failures. Fix the first concrete error in each failed section.");
+  if (!jsonMode) console.error("\nDoctor found blocking failures. Fix the first concrete error in each failed section.");
   process.exitCode = 1;
 } else if (!jsonMode && (warnings.length > 0 || skipped.length > 0)) {
-  console.log("\\nDoctor completed with advisory findings or unavailable optional tools. Review the report before release.");
+  console.log("\nDoctor completed with advisory findings or unavailable optional tools. Review the report before release.");
 } else if (!jsonMode) {
-  console.log("\\nAll configured checks passed. Automated checks reduce risk but cannot prove the absence of every defect.");
+  console.log("\nAll configured checks passed. Automated checks reduce risk but cannot prove the absence of every defect.");
 }
