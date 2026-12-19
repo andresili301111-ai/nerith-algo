@@ -73,7 +73,6 @@ MAX_FILE_BYTES = 80_000
 MAX_WRITE_BYTES = 120_000
 MAX_TOTAL_CONTEXT = 500_000
 MAX_READ_FILES_RESPONSE_BYTES = 100_000
-MAX_PROMPT_CHARS = 250_000  # hard safety ceiling; never truncate a live tool result
 TARGET_PROMPT_CHARS = 80_000  # compact history before it grows into a repeated-token tax
 MAX_WRITES = 8
 MAX_TOTAL_WRITTEN = 450_000
