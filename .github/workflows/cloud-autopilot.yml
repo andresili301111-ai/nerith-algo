@@ -122,6 +122,9 @@ jobs:
           if [ -s "$RUNNER_TEMP/nerith-resume/usage-ledger.json" ]; then
             cp "$RUNNER_TEMP/nerith-resume/usage-ledger.json" "$RUNNER_TEMP/nerith-autopilot-usage.json"
           fi
+          if [ -s "$RUNNER_TEMP/nerith-resume/events.jsonl" ]; then
+            cp "$RUNNER_TEMP/nerith-resume/events.jsonl" "$RUNNER_TEMP/nerith-autopilot-checkpoint.events.jsonl"
+          fi
           echo "restored=true" >> "$GITHUB_OUTPUT"
 
       - name: Run Cloud Autopilot until daily quota is exhausted
@@ -131,6 +134,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           NERITH_CHECKPOINT_PATH: ${{ runner.temp }}/nerith-autopilot-checkpoint.json
           NERITH_USAGE_LEDGER_PATH: ${{ runner.temp }}/nerith-autopilot-usage.json
+          NERITH_EVENT_LOG_PATH: ${{ runner.temp }}/nerith-autopilot-checkpoint.events.jsonl
           NERITH_TIME_RESERVE_SECONDS: "1200"
           NERITH_RESUME_BRANCH: ${{ steps.restore.outputs.branch }}
           NERITH_RESUME_HEAD_SHA: ${{ steps.restore.outputs.head_sha }}
@@ -528,6 +532,9 @@ jobs:
           git rev-parse HEAD > "$RUNNER_TEMP/nerith-checkpoint-artifact/branch-head-sha.txt"
           if [ -s "$NERITH_USAGE_LEDGER_PATH" ]; then
             cp "$NERITH_USAGE_LEDGER_PATH" "$RUNNER_TEMP/nerith-checkpoint-artifact/usage-ledger.json"
+          fi
+          if [ -s "$NERITH_EVENT_LOG_PATH" ]; then
+            cp "$NERITH_EVENT_LOG_PATH" "$RUNNER_TEMP/nerith-checkpoint-artifact/events.jsonl"
           fi
 
       - name: Upload resumable quota checkpoint
