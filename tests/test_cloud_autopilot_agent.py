@@ -425,7 +425,8 @@ class DurableAutopilotStateTests(unittest.TestCase):
 
     def test_retry_delay_honors_provider_value_with_a_hard_cap(self) -> None:
         self.assertEqual(durable_state.retry_delay(3, "45", max_seconds=60), 45.0)
-        self.assertEqual(durable_state.retry_delay(3, "900", max_seconds=300), 300.0)
+        self.assertEqual(durable_state.retry_delay(3, "900", max_seconds=300), 900.0)
+        self.assertEqual(agent.ProviderBackoffDeferred(900).delay_seconds, 900)
 
     def test_retry_delay_uses_bounded_exponential_backoff(self) -> None:
         self.assertEqual(durable_state.retry_delay(0, base_seconds=3, max_seconds=20), 3)
