@@ -28,8 +28,7 @@ test("CSV candles can be imported and simulated locally", async ({ page }) => {
   await page.locator('input[type="file"]').setInputFiles({
     name: "sample-candles.csv",
     mimeType: "text/csv",
-    buffer: Buffer.from(lines.join("
-")),
+    buffer: Buffer.from(lines.join("\n")),
   });
   await expect(page.getByText(/20 candles loaded/)).toBeVisible();
   await page.getByLabel("Fast SMA").fill("3");
