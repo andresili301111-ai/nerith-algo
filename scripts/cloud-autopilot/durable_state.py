@@ -169,6 +169,7 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
         raise ValueError("Autopilot checkpoint conversation is invalid")
     allowed_roles = {"system", "user", "assistant", "tool"}
     pending_calls: dict[str, str] = {}
+    seen_call_ids: set[str] = set()
     for index, message in enumerate(messages):
         if (not isinstance(message, dict) or not isinstance(message.get("role"), str)
                 or message.get("role") not in allowed_roles):
@@ -200,12 +201,14 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
             for call in calls:
                 if (not isinstance(call, dict) or not isinstance(call.get("id"), str)
                         or not call["id"] or len(call["id"]) > 200
-                        or call["id"] in pending_calls
+                        or call["id"] in seen_call_ids
                         or not isinstance(call.get("function"), dict)
                         or not isinstance(call["function"].get("name"), str)
                         or not call["function"]["name"]
-                        or not isinstance(call["function"].get("arguments"), str)):
+                        or not isinstance(call["function"].get("arguments"), str)
+                        or (call.get("type") is not None and call.get("type") != "function")):
                     raise ValueError("Autopilot checkpoint contains malformed assistant tool calls")
+                seen_call_ids.add(call["id"])
                 try:
                     arguments = _strict_json_loads(call["function"]["arguments"])
                 except (TypeError, ValueError, RecursionError) as error:
