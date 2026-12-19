@@ -116,14 +116,14 @@ const frontendChecks = [
   {
     name: "Fallow pull request regression gate",
     command: npx,
-    args: ["--yes", "fallow@3.59.1", "audit", "--base", "origin/main", "--format", "json", "--quiet", "--no-cache"],
+    args: ["--yes", "fallow@3.36.0", "audit", "--base", "origin/main", "--format", "json", "--quiet", "--no-cache"],
     hint: "Fix new or worsened dead-code, duplication, complexity, architecture, and related findings introduced by this change.",
     timeout: 10 * 60 * 1000,
   },
   {
     name: "Fallow codebase intelligence (advisory)",
     command: npx,
-    args: ["--yes", "fallow@3.59.1", "--format", "json", "--quiet", "--no-cache"],
+    args: ["--yes", "fallow@3.36.0", "--format", "json", "--quiet", "--no-cache"],
     hint: "Review unused code, dependency hygiene, circular imports, duplication, complexity, and architecture findings. Findings are advisory until a reviewed baseline is established.",
     advisoryExitCodes: [1],
     timeout: 10 * 60 * 1000,
