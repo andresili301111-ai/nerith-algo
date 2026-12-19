@@ -32,3 +32,4 @@ No live exchange integration, real account balance, order execution, or trading 
 - RustSec cargo-audit: https://github.com/RustSec/rustsec — Apache-2.0 OR MIT. Integrated as a pinned external Rust dependency advisory scanner. No source code is copied into NERITH.
 - cargo-deny: https://github.com/EmbarkStudios/cargo-deny — MIT OR Apache-2.0. Integrated as a pinned external Rust dependency policy checker. No source code is copied into NERITH.
 - Playwright: https://github.com/microsoft/playwright — Apache-2.0. Used for browser regression testing through its published package; no Playwright source code is copied into NERITH.
+- Oxlint: https://github.com/oxc-project/oxc — MIT. Integrated as a pinned external JavaScript/TypeScript linter. No Oxlint source code is copied into NERITH.
