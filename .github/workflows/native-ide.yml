@@ -48,13 +48,17 @@ jobs:
           cargo install cargo-audit --version 0.22.2 --locked
           cargo install cargo-deny --version 0.22.3 --locked
           cargo install arbitre --version 3.1.0 --locked
+      - name: Format Rust sources for this PR
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all
       - name: Resolve Rust dependency lockfile for this PR
         run: cargo generate-lockfile --manifest-path src-tauri/Cargo.toml
       - name: Upload resolved Rust lockfile
         uses: actions/upload-artifact@v7
         with:
           name: nerith-resolved-cargo-lockfile
-          path: src-tauri/Cargo.lock
+          path: |
+            src-tauri/Cargo.lock
+            src-tauri/src/agent.rs
           if-no-files-found: error
           retention-days: 1
       - name: Run complete native Doctor profile
