@@ -31,6 +31,8 @@ MAX_TOTAL_CONTEXT = 220_000
 MAX_WRITES = 5
 MAX_TOTAL_WRITTEN = 300_000
 MAX_RESEARCH_CALLS = 6
+MAX_FILE_READ_CALLS = 8
+MAX_OPEN_SOURCE_FILE_READS = 3
 ALLOWED_ROOTS = ("src", "tests", "docs")
 PROTECTED_WRITE_PATHS = {"tests/test_cloud_autopilot_agent.py"}
 EXCLUDED = {
@@ -50,6 +52,7 @@ RESEARCH_CALLS = 0
 FILE_READ_CALLS = 0
 OPEN_SOURCE_FILE_READS = 0
 TOOL_HISTORY: list[dict] = []
+LIST_FILES_CALLED = False
 INSPECTED_REPOS: dict[str, dict] = {}
 PERMISSIVE_LICENSES = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "0BSD", "Zlib", "Unlicense"}
 
@@ -111,6 +114,10 @@ def looks_secret(content: str) -> bool:
     return False
 
 def list_files(_args: dict) -> dict:
+    global LIST_FILES_CALLED
+    if LIST_FILES_CALLED:
+        raise ValueError("list_files may be called only once per run; use read_file for selected paths")
+    LIST_FILES_CALLED = True
     found = []
     total = 0
     for root_name in ALLOWED_ROOTS:
@@ -408,7 +415,7 @@ def main() -> int:
         {"role":"user","content":user_request},
     ]
     report = {"model": MODEL, "status": "started", "summary": "", "changed": [],
-              "checks": CHECK_RESULTS, "limits": {"max_turns": MAX_TURNS, "max_tool_calls": MAX_TOOL_CALLS, "max_file_read_calls": MAX_FILE_READ_CALLS, "max_open_source_file_reads": MAX_OPEN_SOURCE_FILE_READS,
+              "checks": CHECK_RESULTS, "limits": {"max_turns": MAX_TURNS, "max_tool_calls": MAX_TOOL_CALLS, "max_file_read_calls": MAX_FILE_READ_CALLS, "max_open_source_file_reads": MAX_OPEN_SOURCE_FILE_READS, "max_file_read_calls": MAX_FILE_READ_CALLS, "max_open_source_file_reads": MAX_OPEN_SOURCE_FILE_READS,
               "max_writes": MAX_WRITES, "max_total_write_bytes": MAX_TOTAL_WRITTEN, "max_context_bytes": MAX_TOTAL_CONTEXT}}
     tool_call_count = 0
     try:
@@ -427,6 +434,7 @@ def main() -> int:
                     report["summary"] = "The agent reached its bounded tool-call budget."
                     break
                 name = call.get("function", {}).get("name")
+                args = {}
                 try:
                     args = json.loads(call.get("function", {}).get("arguments") or "{}")
                     if name == "list_files":
@@ -480,6 +488,7 @@ def main() -> int:
         report["research_calls"] = RESEARCH_CALLS
         report["file_read_calls"] = FILE_READ_CALLS
         report["open_source_file_reads"] = OPEN_SOURCE_FILE_READS
+        report["list_files_calls"] = int(LIST_FILES_CALLED)
         report["tool_history"] = TOOL_HISTORY[-36:]
         report["tool_calls"] = tool_call_count
         REPORT.parent.mkdir(parents=True, exist_ok=True)
