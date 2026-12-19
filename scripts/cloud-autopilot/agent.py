@@ -629,7 +629,7 @@ def search_open_source(args: dict) -> dict:
             "default_branch": _github_text(item.get("default_branch"), 200),
             "topics": _github_topics(item.get("topics")),
         })
-    return {"query": query, "total_count": payload.get("total_count", 0), "repositories": items}
+    return {"query": query, "total_count": _github_count(payload.get("total_count", 0)), "repositories": items}
 
 def inspect_open_source(args: dict) -> dict:
     global RESEARCH_CALLS, REPO_INSPECTIONS
