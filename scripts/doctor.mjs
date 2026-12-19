@@ -83,7 +83,7 @@ function getFallowSecurityStatus(result) {
 
 function getOxlintStatus(result) {
   const output = result.stdout ?? "";
-  if (/Found\\s+[1-9]\\d*\\s+warnings?/i.test(output)) return "warning";
+  if (/Found\s+[1-9]\d*\s+warnings?/i.test(output)) return "warning";
   if (result.status === 0) return "passed";
   return result.status === 1 ? "warning" : "failed";
 }
