@@ -1,0 +1,95 @@
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+AGENT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "cloud-autopilot" / "agent.py"
+SPEC = importlib.util.spec_from_file_location("nerith_cloud_agent", AGENT_PATH)
+assert SPEC and SPEC.loader
+agent = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(agent)
+
+
+class CloudAutopilotSafetyTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.original_root = agent.ROOT
+        agent.ROOT = Path(self.temp_dir.name)
+        (agent.ROOT / "src").mkdir()
+        agent.WRITE_COUNT = 0
+        agent.WRITTEN_BYTES = 0
+        agent.CHECK_RESULTS.clear()
+
+    def tearDown(self) -> None:
+        agent.ROOT = self.original_root
+        self.temp_dir.cleanup()
+
+    def test_path_traversal_and_protected_roots_are_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            agent.safe_path("../README.md")
+        with self.assertRaises(ValueError):
+            agent.safe_path(".github/workflows/ci.yml")
+        with self.assertRaises(ValueError):
+            agent.safe_path("/tmp/secret.txt")
+
+    def test_secret_markers_are_detected(self) -> None:
+        self.assertTrue(agent.looks_secret("CLOUDFLARE_API_TOKEN=do-not-print"))
+        self.assertTrue(agent.looks_secret("-----BEGIN PRIVATE KEY-----"))
+        self.assertFalse(agent.looks_secret("export function calculateTotal(value: number)"))
+
+    def test_write_requires_the_exact_previously_read_hash(self) -> None:
+        path = agent.ROOT / "src" / "example.ts"
+        original = "export const value = 1;\n"
+        path.write_text(original, encoding="utf-8")
+        digest = hashlib.sha256(original.encode("utf-8")).hexdigest()
+
+        with self.assertRaises(ValueError):
+            agent.write_file({
+                "path": "src/example.ts",
+                "content": "export const value = 2;\n",
+                "expected_sha256": "stale-hash",
+            })
+
+        result = agent.write_file({
+            "path": "src/example.ts",
+            "content": "export const value = 2;\n",
+            "expected_sha256": digest,
+        })
+        self.assertEqual(path.read_text(encoding="utf-8"), "export const value = 2;\n")
+        self.assertEqual(result["path"], "src/example.ts")
+        self.assertFalse(result["created"])
+
+    def test_secret_content_cannot_be_written(self) -> None:
+        with self.assertRaises(ValueError):
+            agent.write_file({
+                "path": "src/leak.ts",
+                "content": 'const CLOUDFLARE_API_TOKEN = "example-secret";',
+            })
+        self.assertFalse((agent.ROOT / "src" / "leak.ts").exists())
+
+    def test_only_fixed_validation_commands_are_available(self) -> None:
+        with self.assertRaises(ValueError):
+            agent.run_check({"name": "bash -c 'echo unsafe'"})
+
+    def test_cloudflare_credentials_are_not_inherited_by_check_processes(self) -> None:
+        completed = subprocess.CompletedProcess(args=["npm"], returncode=0, stdout="ok")
+        with mock.patch.dict(os.environ, {
+            "CLOUDFLARE_API_TOKEN": "must-not-leak",
+            "CLOUDFLARE_ACCOUNT_ID": "must-not-leak",
+        }), mock.patch.object(agent.subprocess, "run", return_value=completed) as run:
+            result = agent.run_check({"name": "build"})
+
+        child_env = run.call_args.kwargs["env"]
+        self.assertTrue(result["success"])
+        self.assertNotIn("CLOUDFLARE_API_TOKEN", child_env)
+        self.assertNotIn("CLOUDFLARE_ACCOUNT_ID", child_env)
+
+
+if __name__ == "__main__":
+    unittest.main()
