@@ -763,6 +763,12 @@ def load_usage_ledger() -> None:
     """Restore same-UTC-day usage accumulated by earlier iterations in this job."""
     global TOKEN_USAGE
     today = time.strftime("%Y-%m-%d", time.gmtime())
+    if USAGE_LEDGER.is_symlink():
+        TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0,
+                       "estimated_prompt_tokens": 0, "estimated_neurons": 0.0,
+                       "requests": 0, "usage_source": "pending"}
+        save_usage_ledger()
+        return
     if USAGE_LEDGER.is_file():
         try:
             with USAGE_LEDGER.open("rb") as handle:
@@ -942,6 +948,8 @@ def save_checkpoint(messages: list, report: dict, *, event_kind: str = "checkpoi
 
 
 def load_checkpoint() -> tuple[list | None, dict | None]:
+    if CHECKPOINT.is_symlink():
+        raise RuntimeError("Autopilot checkpoint is a symlink; refusing to read external state")
     if not CHECKPOINT.is_file():
         return None, None
     try:
@@ -1269,7 +1277,32 @@ def main() -> int:
         {"role":"system","content":SYSTEM},
         {"role":"user","content":user_request},
     ]
-    resumed_messages, resumed_report = load_checkpoint()
+    try:
+        resumed_messages, resumed_report = load_checkpoint()
+    except RuntimeError as error:
+        # A corrupt checkpoint must not be uploaded and selected forever by the
+        # workflow's automatic-resume logic. Preserve it locally for diagnosis.
+        try:
+            if CHECKPOINT.exists() or CHECKPOINT.is_symlink():
+                os.replace(CHECKPOINT, CHECKPOINT.with_name(CHECKPOINT.name + ".invalid"))
+        except OSError:
+            pass
+        invalid_report = {
+            "model": MODEL,
+            "status": "invalid_checkpoint",
+            "summary": str(error)[:3000],
+            "changed": [],
+            "checks": [],
+            "current_change_checks": [],
+            "token_usage": TOKEN_USAGE,
+        }
+        try:
+            save_usage_ledger()
+            atomic_write_json(REPORT, invalid_report)
+        except (OSError, ValueError, TypeError):
+            pass
+        print(json.dumps(invalid_report, ensure_ascii=False, indent=2))
+        return 1
     if resumed_messages is not None:
         messages = resumed_messages
     report = {"model": MODEL, "status": "started", "summary": "", "changed": [],
