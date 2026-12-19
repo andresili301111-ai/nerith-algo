@@ -77,7 +77,7 @@ GitHub Actions runs frontend validation, Rust workspace checks, and native insta
 NERITH also has a bounded AI coding cycle that runs on GitHub's `ubuntu-latest` hosted runner. It does not require a Mac, a local computer to remain switched on, or a paid AI fallback.
 
 - Cloudflare Workers AI uses `@cf/zai-org/glm-4.7-flash`; the workflow expects the repository secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`.
-- Runs once daily and can also be started manually from **Actions → NERITH Cloud Autopilot → Run workflow**.
+- Runs once daily; manual dispatch from **Actions → NERITH Cloud Autopilot → Run workflow** accepts an optional engineering task. The repository owner can also open an issue titled exactly `[NERITH AUTOPILOT RUN]` and put the requested task in its body.
 - The agent inspects the codebase, can search and compare public GitHub projects for relevant open-source foundations, and checks their declared licences and activity before proposing reuse.
 - It can edit only `src/`, `tests/` and `docs/`. It cannot change workflows, dependencies, lockfiles, Rust/Tauri code, scripts, secrets, or run arbitrary shell commands.
 - Each run is bounded to 12 model turns, 30 tool calls, six open-source research calls, five file writes and 300 KiB of total writes.
