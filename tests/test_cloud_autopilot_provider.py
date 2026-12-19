@@ -388,5 +388,38 @@ class ProviderClassificationTests(unittest.TestCase):
                 {"version": 1, "messages": messages, "report": report}, 1
             )
 
+    def test_tls_certificate_failure_is_fatal_and_checkpointed(self) -> None:
+        error = urllib.error.URLError(ssl.SSLCertVerificationError("CERTIFICATE_VERIFY_FAILED"))
+        with mock.patch.object(agent, "load_usage_ledger"), \
+             mock.patch.object(agent, "compact_messages", return_value=[]), \
+             mock.patch.object(agent, "completion_budget", return_value=64), \
+             mock.patch.object(agent, "save_checkpoint") as checkpoint, \
+             mock.patch.object(agent.urllib.request, "urlopen", side_effect=error), \
+             mock.patch.object(agent.time, "sleep") as sleep:
+            with self.assertRaisesRegex(RuntimeError, "transport configuration failed"):
+                agent.call_model(
+                    [{"role": "system", "content": "s"}, {"role": "user", "content": "task"}], {}
+                )
+            checkpoint.assert_called_once()
+            sleep.assert_not_called()
+
+    def test_transient_network_error_defers_before_finalization_reserve(self) -> None:
+        error = urllib.error.URLError("temporary network outage")
+        with mock.patch.object(agent, "load_usage_ledger"), \
+             mock.patch.object(agent, "compact_messages", return_value=[]), \
+             mock.patch.object(agent, "completion_budget", return_value=64), \
+             mock.patch.object(agent, "_execution_deadline", return_value=2000), \
+             mock.patch.object(agent, "_time_reserve_seconds", return_value=900), \
+             mock.patch.object(agent.time, "time", return_value=1000), \
+             mock.patch.object(agent, "save_checkpoint") as checkpoint, \
+             mock.patch.object(agent.urllib.request, "urlopen", side_effect=error), \
+             mock.patch.object(agent.time, "sleep") as sleep:
+            with self.assertRaises(agent.ProviderBackoffDeferred):
+                agent.call_model(
+                    [{"role": "system", "content": "s"}, {"role": "user", "content": "task"}], {}
+                )
+            checkpoint.assert_called_once()
+            sleep.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()
