@@ -30,7 +30,7 @@ jobs:
     name: Cloud AI engineering cycle
     if: github.event_name != 'issues' || (github.event.issue.title == '[NERITH AUTOPILOT RUN]' && github.event.issue.user.login == github.repository_owner)
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 300
     steps:
       - name: Checkout default branch
         uses: actions/checkout@v7
@@ -57,14 +57,15 @@ jobs:
 
       - name: Validate the agent before execution
         run: python3 -B -c "import ast, pathlib; ast.parse(pathlib.Path('scripts/cloud-autopilot/agent.py').read_text(encoding='utf-8'))"
+
       - name: Run cloud agent safety tests
         run: python3 -B -m unittest discover -s tests -p 'test_cloud_autopilot_agent.py' -v
 
       - name: Restore a previous quota checkpoint
         if: github.event_name == 'workflow_dispatch' && github.event.inputs.resume_run_id != ''
         env:
-          GH_TOKEN: ${{ github.token }}
-          RESUME_RUN_ID: ${{ github.event.inputs.resume_run_id }}
+          GH_TOKEN: \${{ github.token }}
+          RESUME_RUN_ID: \${{ github.event.inputs.resume_run_id }}
         run: |
           set -euo pipefail
           [[ "$RESUME_RUN_ID" =~ ^[0-9]+$ ]] || { echo "Invalid workflow run ID"; exit 1; }
@@ -90,55 +91,162 @@ jobs:
           git apply "$RUNNER_TEMP/nerith-resume/changes.patch"
           cp "$RUNNER_TEMP/nerith-resume/checkpoint.json" "$RUNNER_TEMP/nerith-autopilot-checkpoint.json"
 
-      - name: Run bounded Cloudflare AI engineering agent
+      - name: Run Cloud Autopilot until daily quota is exhausted
         id: agent
         env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          NERITH_REPORT_PATH: ${{ runner.temp }}/nerith-autopilot-report.json
-          NERITH_CHECKPOINT_PATH: ${{ runner.temp }}/nerith-autopilot-checkpoint.json
-          NERITH_TASK: ${{ github.event_name == 'issues' && github.event.issue.body || github.event.inputs.task || '' }}
-        run: |
-          set +e
-          python scripts/cloud-autopilot/agent.py
-          code=$?
-          set -e
-          if [ "$code" -eq 75 ]; then
-            echo "quota_exhausted=true" >> "$GITHUB_OUTPUT"
-            echo "Workers AI daily quota reached. Checkpoint saved; no paid fallback and no partial PR."
-            exit 0
-          fi
-          exit "$code"
-
-      - name: Prepare resumable quota checkpoint
-        if: steps.agent.outputs.quota_exhausted == 'true'
+          CLOUDFLARE_ACCOUNT_ID: \${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}
+          NERITH_CHECKPOINT_PATH: \${{ runner.temp }}/nerith-autopilot-checkpoint.json
+          NERITH_TASK_INPUT: \${{ github.event_name == 'issues' && github.event.issue.body || github.event.inputs.task || '' }}
         run: |
           set -euo pipefail
-          git add -N src tests docs
-          mkdir -p "$RUNNER_TEMP/nerith-checkpoint"
-          git diff --binary > "$RUNNER_TEMP/nerith-checkpoint/changes.patch"
-          cp "$RUNNER_TEMP/nerith-autopilot-checkpoint.json" "$RUNNER_TEMP/nerith-checkpoint/checkpoint.json"
 
-      - name: Upload resumable quota checkpoint
-        if: steps.agent.outputs.quota_exhausted == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: nerith-autopilot-checkpoint
-          path: ${{ runner.temp }}/nerith-checkpoint/
-          if-no-files-found: error
-          retention-days: 7
+          BRANCH="nerith-autopilot/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          REPORTS_PATH="$RUNNER_TEMP/nerith-autopilot-iterations.json"
+          printf '[]' > "$REPORTS_PATH"
+          git switch -c "$BRANCH"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      - name: Stage permitted source changes
-        if: success() && steps.agent.outputs.quota_exhausted != 'true'
-        run: |
-          find src tests docs -type d -name __pycache__ -prune -exec rm -rf {} +
-          find src tests docs -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
-          git add src tests docs
+          MAX_ITERATIONS=20
+          COMPLETED=0
+          QUOTA_EXHAUSTED=false
+          STOP_REASON="iteration_limit"
+          ORIGINAL_TASK="$NERITH_TASK_INPUT"
 
-      - name: Validate agent report and verification evidence
-        if: success() && steps.agent.outputs.quota_exhausted != 'true'
+          for iteration in $(seq 1 "$MAX_ITERATIONS"); do
+            echo "Starting autonomous engineering iteration $iteration/$MAX_ITERATIONS"
+            export NERITH_REPORT_PATH="$RUNNER_TEMP/nerith-autopilot-report-$iteration.json"
+
+            if [ "$iteration" -eq 1 ] && [ -n "$ORIGINAL_TASK" ]; then
+              export NERITH_TASK="$ORIGINAL_TASK"
+            else
+              export NERITH_TASK="Continue the autonomous NERITH engineering roadmap. Inspect the current repository and the completed commits in this run. Select the next highest-value unfinished milestone; do not repeat or undo completed work. Deliver one complete, tested improvement, or finish without edits if no safe meaningful work remains."
+            fi
+
+            set +e
+            python scripts/cloud-autopilot/agent.py
+            agent_code=$?
+            set -e
+
+            if [ -f "$NERITH_REPORT_PATH" ]; then
+              python - "$REPORTS_PATH" "$NERITH_REPORT_PATH" "$iteration" <<'PY'
+          import json
+          import sys
+          aggregate_path, report_path, iteration = sys.argv[1:]
+          with open(aggregate_path, encoding="utf-8") as handle:
+              reports = json.load(handle)
+          with open(report_path, encoding="utf-8") as handle:
+              report = json.load(handle)
+          report["iteration"] = int(iteration)
+          reports.append(report)
+          with open(aggregate_path, "w", encoding="utf-8") as handle:
+              json.dump(reports, handle, ensure_ascii=False, indent=2)
+          PY
+            fi
+
+            if [ "$agent_code" -eq 75 ]; then
+              echo "Workers AI daily quota exhausted. Discarding only the unfinished iteration; completed iterations remain eligible for review."
+              git reset --hard HEAD
+              QUOTA_EXHAUSTED=true
+              STOP_REASON="daily_quota_exhausted"
+              break
+            fi
+
+            if [ "$agent_code" -ne 0 ]; then
+              echo "Cloud Autopilot iteration $iteration failed with exit code $agent_code."
+              exit "$agent_code"
+            fi
+
+            python - "$NERITH_REPORT_PATH" <<'PY'
+          import json
+          import subprocess
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              report = json.load(handle)
+          if report.get("status") != "finished":
+              raise SystemExit("Agent did not finish its iteration cleanly.")
+          reported = set(report.get("changed", []))
+          actual = set(subprocess.check_output(
+              ["git", "diff", "--name-only", "--", "src", "tests", "docs"], text=True
+          ).splitlines())
+          if reported != actual:
+              raise SystemExit(
+                  f"Iteration changes do not match its report: actual={sorted(actual)}, reported={sorted(reported)}"
+              )
+          if any(not path.startswith(("src/", "tests/", "docs/")) for path in actual):
+              raise SystemExit("Iteration touched a path outside the permitted source roots.")
+          if actual:
+              passed = {
+                  item.get("check") for item in report.get("checks", [])
+                  if item.get("success") is True
+              }
+              missing = {"doctor", "diff"} - passed
+              if missing:
+                  raise SystemExit("Iteration is missing successful checks: " + ", ".join(sorted(missing)))
+          PY
+
+            changed_count="$(python -c 'import json,os; print(len(json.load(open(os.environ["NERITH_REPORT_PATH"], encoding="utf-8")).get("changed", [])))')"
+            if [ "$changed_count" -eq 0 ]; then
+              STOP_REASON="no_more_safe_work"
+              echo "No meaningful source changes in this iteration; stopping rather than spending quota on repeated no-op runs."
+              break
+            fi
+
+            git add src tests docs
+            if git diff --cached --quiet; then
+              STOP_REASON="no_net_change"
+              break
+            fi
+            git commit -m "chore(autopilot): complete engineering iteration $iteration"
+            COMPLETED=$((COMPLETED + 1))
+          done
+
+          export REPORTS_PATH STOP_REASON QUOTA_EXHAUSTED COMPLETED BRANCH MAX_ITERATIONS
+          python - "$RUNNER_TEMP/nerith-autopilot-report.json" <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+
+          with open(os.environ["REPORTS_PATH"], encoding="utf-8") as handle:
+              reports = json.load(handle)
+          changed = subprocess.check_output(
+              ["git", "diff", "--name-only", "origin/main...HEAD"], text=True
+          ).splitlines()
+          checks = [check for report in reports for check in report.get("checks", [])]
+          summaries = [
+              f"Iteration {report.get('iteration')}: {report.get('summary', '')}"
+              for report in reports if report.get("status") == "finished"
+          ]
+          summary = "\n".join(summaries) or "No complete engineering iteration was produced."
+          payload = {
+              "status": "finished" if changed else ("quota_exhausted" if os.environ["QUOTA_EXHAUSTED"] == "true" else "no_changes"),
+              "summary": summary,
+              "changed": changed,
+              "checks": checks,
+              "iterations": reports,
+              "completed_iterations": int(os.environ["COMPLETED"]),
+              "stop_reason": os.environ["STOP_REASON"],
+              "quota_exhausted": os.environ["QUOTA_EXHAUSTED"] == "true",
+              "iteration_safety_cap": int(os.environ["MAX_ITERATIONS"]),
+              "branch": os.environ["BRANCH"],
+          }
+          with open(sys.argv[1], "w", encoding="utf-8") as handle:
+              json.dump(payload, handle, ensure_ascii=False, indent=2)
+          print(json.dumps({key: payload[key] for key in ("status", "completed_iterations", "stop_reason", "quota_exhausted", "changed")}, ensure_ascii=False))
+          PY
+
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+          echo "quota_exhausted=$QUOTA_EXHAUSTED" >> "$GITHUB_OUTPUT"
+          echo "completed_iterations=$COMPLETED" >> "$GITHUB_OUTPUT"
+          echo "stop_reason=$STOP_REASON" >> "$GITHUB_OUTPUT"
+
+      - name: Validate completed iteration reports
+        if: success()
         env:
-          REPORT_PATH: ${{ runner.temp }}/nerith-autopilot-report.json
+          REPORT_PATH: \${{ runner.temp }}/nerith-autopilot-report.json
         run: |
           python - <<'PY'
           import json
@@ -148,84 +256,70 @@ jobs:
           with open(os.environ["REPORT_PATH"], encoding="utf-8") as handle:
               report = json.load(handle)
 
-          if report.get("status") != "finished":
-              raise SystemExit(f"Agent did not finish cleanly: {report.get('status')}")
-
-          staged = subprocess.check_output(
-              ["git", "diff", "--cached", "--name-only"], text=True
-          ).splitlines()
+          committed = set(subprocess.check_output(
+              ["git", "diff", "--name-only", "origin/main...HEAD"], text=True
+          ).splitlines())
           reported = set(report.get("changed", []))
-          if set(staged) != reported:
+          if committed != reported:
               raise SystemExit(
-                  "Staged paths do not match agent-reported source edits; refusing to publish generated or unreported files. "
-                  f"Staged={staged}, reported={sorted(reported)}"
+                  f"Committed source does not match the aggregate report: committed={sorted(committed)}, reported={sorted(reported)}"
               )
-
-          allowed = ("src/", "tests/", "docs/")
-          if any(not path.startswith(allowed) for path in staged):
-              raise SystemExit("A staged path is outside the agent's allowed roots.")
-
-          if staged:
-              checks = report.get("checks", [])
-              passed = {item.get("check") for item in checks if item.get("success") is True}
-              missing = {"doctor", "diff"} - passed
-              if missing:
-                  raise SystemExit("Agent changes lack successful checks: " + ", ".join(sorted(missing)))
-
-          print("Agent report accepted; staged source exactly matches the agent's reported edits.")
+          if any(not path.startswith(("src/", "tests/", "docs/")) for path in committed):
+              raise SystemExit("A committed path is outside the permitted source roots.")
+          if committed:
+              passed = {
+                  item.get("check") for item in report.get("checks", [])
+                  if item.get("success") is True
+              }
+              if not {"doctor", "diff"}.issubset(passed):
+                  raise SystemExit("Completed iterations lack successful doctor/diff evidence.")
+          print("All completed iterations match the report and remain inside permitted source roots.")
           PY
 
       - name: Run independent final validation
-        if: success() && steps.agent.outputs.quota_exhausted != 'true'
+        if: success() && steps.agent.outputs.completed_iterations != '0'
         run: |
           npm run doctor
-          git diff --cached --check
+          git diff origin/main...HEAD --check
 
-      - name: Ensure tests did not mutate staged source
-        if: success() && steps.agent.outputs.quota_exhausted != 'true'
+      - name: Ensure validation did not mutate source
+        if: success() && steps.agent.outputs.completed_iterations != '0'
         run: |
-          git diff --exit-code -- src tests docs
-          if [ -n "$(git ls-files --others --exclude-standard -- src tests docs)" ]; then
-            echo "Tests created unexpected untracked source files."
+          if [ -n "$(git status --porcelain -- src tests docs)" ]; then
+            echo "Validation created or modified source files."
+            git status --short -- src tests docs
             exit 1
           fi
 
       - name: Detect source changes
-        if: success() && steps.agent.outputs.quota_exhausted != 'true'
+        if: success()
         id: changes
         run: |
-          if ! git diff --cached --quiet; then
+          if ! git diff --quiet origin/main...HEAD; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Commit and open a reviewable pull request
-        if: success() && steps.agent.outputs.quota_exhausted != 'true' && steps.changes.outputs.changed == 'true'
+      - name: Push completed work and open a reviewable pull request
+        if: success() && steps.changes.outputs.changed == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
-          REPORT_PATH: ${{ runner.temp }}/nerith-autopilot-report.json
-          REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: \${{ github.token }}
+          REPORT_PATH: \${{ runner.temp }}/nerith-autopilot-report.json
+          REPOSITORY: \${{ github.repository }}
+          BRANCH: \${{ steps.agent.outputs.branch }}
         run: |
           set -euo pipefail
-          BRANCH="nerith-autopilot/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          git switch -c "$BRANCH"
-          git add src tests docs
-          if git diff --cached --quiet; then
-            echo "No permitted source changes to publish."
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "chore(autopilot): AI-proposed engineering improvement"
           git -c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" push origin "HEAD:$BRANCH"
-          SUMMARY="$(python -c 'import json,os; print(json.load(open(os.environ["REPORT_PATH"], encoding="utf-8")).get("summary", "Automated engineering improvement; see workflow report."))')"
+          SUMMARY="$(python -c 'import json,os; print(json.load(open(os.environ["REPORT_PATH"], encoding="utf-8")).get("summary", "Automated engineering improvements; see workflow report."))')"
+          COMPLETED="$(python -c 'import json,os; print(json.load(open(os.environ["REPORT_PATH"], encoding="utf-8")).get("completed_iterations", 0))')"
+          STOP_REASON="$(python -c 'import json,os; print(json.load(open(os.environ["REPORT_PATH"], encoding="utf-8")).get("stop_reason", "unknown"))')"
           gh pr create \
             --repo "$REPOSITORY" \
             --base main \
             --head "$BRANCH" \
-            --title "NERITH Autopilot: automated engineering improvement" \
-            --body "$(printf '## NERITH Cloud Autopilot\n\n%s\n\n### Validation\n- Cloudflare Workers AI agent completed.\n- Agent doctor + diff checks passed.\n- Independent npm run doctor passed.\n- Source changes are restricted to src/, tests/ and docs/.\n\nThis PR is intentionally not auto-merged. All repository-required checks and human review remain in force.' "$SUMMARY")" || {
+            --title "NERITH Autopilot: $COMPLETED completed engineering iterations" \
+            --body "$(printf '## NERITH Cloud Autopilot\n\n%s\n\n### Run summary\n- Completed engineering iterations: %s\n- Stop reason: %s\n- Cloudflare daily quota exhaustion is treated as a normal stop condition.\n- An unfinished iteration is discarded; only fully completed and verified iterations are included.\n- Agent doctor + diff checks passed for every included iteration.\n- Independent npm run doctor passed.\n- Source changes are restricted to src/, tests/ and docs/.\n\nThis PR is intentionally not auto-merged. All repository-required checks and human review remain in force.' "$SUMMARY" "$COMPLETED" "$STOP_REASON")" || {
             echo "::error::GitHub blocked PR creation. Enable Settings → Actions → General → Workflow permissions → Allow GitHub Actions to create and approve pull requests."
             exit 1
           }
@@ -235,14 +329,14 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: nerith-cloud-autopilot-report
-          path: ${{ runner.temp }}/nerith-autopilot-report.json
+          path: \${{ runner.temp }}/nerith-autopilot-report.json
           if-no-files-found: ignore
           retention-days: 7
 
       - name: Write workflow summary
         if: always()
         env:
-          REPORT_PATH: ${{ runner.temp }}/nerith-autopilot-report.json
+          REPORT_PATH: \${{ runner.temp }}/nerith-autopilot-report.json
         run: |
           {
             echo "## NERITH Cloud Autopilot"
