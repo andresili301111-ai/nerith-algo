@@ -845,7 +845,10 @@ def call_model(messages: list, report: dict) -> dict:
         except ProviderBackoffDeferred:
             raise
         except urllib.error.HTTPError as error:
-            body = error.read(6000).decode("utf-8", errors="replace")
+            try:
+                body = error.read(6000).decode("utf-8", errors="replace")
+            finally:
+                error.close()
             detail = extract_provider_error_detail(body)
             headers = selected_provider_headers(error.headers)
             category = classify_provider_error(error.code, detail)
