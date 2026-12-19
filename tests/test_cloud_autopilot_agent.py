@@ -41,6 +41,23 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         self.temp_dir.cleanup()
 
 
+    def test_daily_quota_detection_distinguishes_temporary_rate_limits(self) -> None:
+        self.assertTrue(agent.is_daily_quota_error(429, "Daily Workers AI quota exceeded: neurons limit"))
+        self.assertTrue(agent.is_daily_quota_error(400, "insufficient credits for this account"))
+        self.assertFalse(agent.is_daily_quota_error(429, "rate limit exceeded; retry after 5 seconds"))
+
+    def test_prompt_compaction_keeps_system_task_and_recent_tool_cycles(self) -> None:
+        messages = [{"role": "system", "content": "system"},
+                    {"role": "user", "content": "task"}]
+        for index in range(6):
+            messages.append({"role": "assistant", "tool_calls": [{"id": str(index)}]})
+            messages.append({"role": "tool", "tool_call_id": str(index), "content": "result"})
+        compacted = agent.compact_messages(messages, {"changed": ["src/a.ts"]})
+        self.assertEqual(compacted[0]["content"], "system")
+        self.assertEqual(compacted[1]["content"], "task")
+        self.assertLess(len(compacted), len(messages))
+        self.assertEqual(compacted[-1]["role"], "tool")
+
     def test_file_listing_is_bounded_to_one_call(self) -> None:
         agent.list_files({})
         with self.assertRaises(ValueError):
