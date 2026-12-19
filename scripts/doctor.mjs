@@ -114,6 +114,13 @@ const frontendChecks = [
     hint: "Fix task-schema, path-safety, queue-selection, or dry-run regressions.",
   },
   {
+    name: "Fallow pull request regression gate",
+    command: npx,
+    args: ["--yes", "fallow@3.59.1", "audit", "--base", "origin/main", "--format", "json", "--quiet"],
+    hint: "Fix new or worsened dead-code, duplication, complexity, architecture, and related findings introduced by this change.",
+    timeout: 10 * 60 * 1000,
+  },
+  {
     name: "Fallow codebase intelligence (advisory)",
     command: npx,
     args: ["--yes", "fallow@3.59.1", "--format", "json", "--quiet"],
