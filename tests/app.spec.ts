@@ -13,8 +13,8 @@ test("restored dashboard explains the local demo and exposes all workspace secti
   await expect(page.getByText(/Exchange accounts, live balances and order execution are not connected/)).toBeVisible();
 
   const navigation = page.getByRole("navigation", { name: "Main navigation" });
-  await expect(navigation.getByRole("button")).toHaveCount(8);
-  for (const section of ["Overview", "Strategies", "Builder", "Bots", "Markets", "Backtesting", "Integrations", "Settings"]) {
+  await expect(navigation.getByRole("button")).toHaveCount(9);
+  for (const section of ["Overview", "Strategies", "Builder", "AI Agent", "Bots", "Markets", "Backtesting", "Integrations", "Settings"]) {
     await expect(navigation.getByRole("button", { name: section, exact: true })).toBeVisible();
   }
   await expect(page.getByText("Stored locally", { exact: true })).toBeVisible();
@@ -98,4 +98,14 @@ test("Code Editor exposes a read-only Source Control panel in browser preview", 
   await page.getByTitle("Source control").click();
   await expect(page.getByRole("button", { name: "SOURCE CONTROL", exact: true })).toHaveClass(/active/);
   await expect(page.getByText("Git status is available in the native desktop workspace.")).toBeVisible();
+});
+
+
+test("AI Agent is available as a local coding workspace", async ({ page }) => {
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "AI Agent", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "AI Agent", exact: true })).toBeVisible();
+  await expect(page.getByText("Ollama · local inference")).toBeVisible();
+  await expect(page.getByText("Allow file edits", { exact: true })).toBeVisible();
+  await expect(page.getByRole("checkbox")).not.toBeChecked();
+  await expect(page.getByRole("button", { name: "Run task" })).toBeDisabled();
 });
