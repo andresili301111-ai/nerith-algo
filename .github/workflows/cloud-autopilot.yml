@@ -193,6 +193,10 @@ jobs:
           CHECKPOINT_SAVED=false
           AGENT_ERROR=false
           STOP_REASON="safe_stop"
+          TURN_LIMIT_NO_PROGRESS=0
+          RECOVERY_SESSIONS=0
+          MAX_NO_PROGRESS_TURN_LIMITS=2
+          MAX_RECOVERY_SESSIONS=1
           ORIGINAL_TASK="$NERITH_TASK_INPUT"
 
           while true; do
@@ -252,17 +256,50 @@ jobs:
             fi
 
             if [ "$agent_code" -eq 76 ]; then
-              echo "Per-iteration turn/tool budget reached. Resuming the same checkpoint and workspace in a fresh bounded agent session."
               CHECKPOINT_SAVED=true
+              SESSION_PROGRESS="$(python - "$NERITH_REPORT_PATH" <<'PY'
+          import json,sys
+          try:
+              r=json.load(open(sys.argv[1],encoding="utf-8"))
+              w=r.get("writes") or {}
+              print("yes" if r.get("changed") or w.get("files",0) or r.get("checks") else "no")
+          except Exception:
+              print("no")
+          PY
+              )"
+              if [ "$SESSION_PROGRESS" = "yes" ]; then
+                TURN_LIMIT_NO_PROGRESS=0
+              else
+                TURN_LIMIT_NO_PROGRESS=$((TURN_LIMIT_NO_PROGRESS + 1))
+              fi
+              if [ "$TURN_LIMIT_NO_PROGRESS" -ge "$MAX_NO_PROGRESS_TURN_LIMITS" ]; then
+                AGENT_ERROR=true
+                STOP_REASON="repeated_turn_limit_without_progress"
+                echo "Agent reached its bounded turn/tool limit twice without a verified change. Preserving checkpoint and stopping to prevent a no-progress quota loop."
+                break
+              fi
+              echo "Per-session turn/tool limit reached. Resuming checkpoint; consecutive no-progress sessions: $TURN_LIMIT_NO_PROGRESS/$MAX_NO_PROGRESS_TURN_LIMITS."
               continue
             fi
 
             if [ "$agent_code" -ne 0 ]; then
+              AGENT_STATUS="$(python - "$NERITH_REPORT_PATH" <<'PY'
+          import json,sys
+          try: print(json.load(open(sys.argv[1],encoding="utf-8")).get("status","unknown"))
+          except Exception: print("unknown")
+          PY
+              )"
+              if [ -s "$NERITH_CHECKPOINT_PATH" ] && [ "$RECOVERY_SESSIONS" -lt "$MAX_RECOVERY_SESSIONS" ] && [ "$AGENT_STATUS" = "tool_error_loop" ]; then
+                RECOVERY_SESSIONS=$((RECOVERY_SESSIONS + 1))
+                CHECKPOINT_SAVED=true
+                echo "A repeated tool error stopped the session. Starting one recovery attempt from the preserved conversation and recovery guidance."
+                continue
+              fi
               AGENT_ERROR=true
               if [ -s "$NERITH_CHECKPOINT_PATH" ]; then
                 CHECKPOINT_SAVED=true
                 STOP_REASON="agent_error_with_checkpoint"
-                echo "Agent failed, but a prior resumable checkpoint exists; preserving the unfinished task and completed commits."
+                echo "Agent failed after its bounded recovery attempt; preserving the unfinished task and completed commits."
               else
                 echo "Agent failed without a checkpoint; discarding only the unfinished iteration and preserving completed commits."
                 git reset --hard HEAD
@@ -356,7 +393,8 @@ jobs:
           ]
           summary = "\n".join(summaries) or "No complete engineering iteration was produced."
           payload = {
-              "status": "finished" if changed else ("quota_exhausted" if os.environ["QUOTA_EXHAUSTED"] == "true" else "no_changes"),
+              "status": ("agent_error" if os.environ["AGENT_ERROR"] == "true" else
+                         ("finished" if changed else ("quota_exhausted" if os.environ["QUOTA_EXHAUSTED"] == "true" else "no_changes"))),
               "summary": summary,
               "changed": changed,
               "checks": checks,
