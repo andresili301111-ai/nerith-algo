@@ -278,18 +278,10 @@ fn reject_symlink_components(root: &Path, relative: &Path) -> Result<(), ErrorDa
 }
 
 fn contains_potential_secret(source: &str) -> bool {
-    let mut in_private_key = false;
     for line in source.lines() {
         let upper = line.to_ascii_uppercase();
         if upper.contains("BEGIN") && upper.contains("PRIVATE KEY") {
-            in_private_key = true;
             return true;
-        }
-        if in_private_key {
-            if upper.contains("END") && upper.contains("PRIVATE KEY") {
-                in_private_key = false;
-            }
-            continue;
         }
         let lower = line.to_ascii_lowercase();
         let assignment = line.contains('=') || line.contains(':');
@@ -325,6 +317,17 @@ fn resolve_existing(root: &Path, relative: &str) -> Result<PathBuf, ErrorData> {
         return Err(invalid("The requested file resolves outside the workspace."));
     }
     Ok(canonical)
+}
+
+fn truncate_utf8(value: &mut String, max_bytes: usize) {
+    if value.len() > max_bytes {
+        let mut end = max_bytes;
+        while !value.is_char_boundary(end) {
+            end -= 1;
+        }
+        value.truncate(end);
+        value.push_str("\n[output truncated]");
+    }
 }
 
 fn sha256(bytes: &[u8]) -> String {
@@ -614,10 +617,7 @@ async fn run_allowlisted_check(root: &Path, check: &CheckKind) -> Result<RunChec
         text.push_str("\n[stderr]\n");
         text.push_str(&String::from_utf8_lossy(&output.stderr));
     }
-    if text.len() > MAX_TOOL_OUTPUT {
-        text.truncate(MAX_TOOL_OUTPUT);
-        text.push_str("\n[output truncated]");
-    }
+    truncate_utf8(&mut text, MAX_TOOL_OUTPUT);
     Ok(RunCheckOutput {
         check: label,
         success: output.status.success(),
@@ -675,10 +675,7 @@ impl AsyncTool<AgentSession> for GitDiff {
             .await.map_err(|_| invalid("Git diff timed out."))?
             .map_err(|_| invalid("Git is not available in this environment."))?;
         let mut diff = String::from_utf8_lossy(&output.stdout).into_owned();
-        if diff.len() > 48 * 1024 {
-            diff.truncate(48 * 1024);
-            diff.push_str("\n[diff truncated]");
-        }
+        truncate_utf8(&mut diff, 48 * 1024);
         Ok(GitDiffOutput { diff })
     }
 }
@@ -826,6 +823,23 @@ mod tests {
         fs::write(&file, "fn main() {}").unwrap();
         assert!(resolve_existing(&root, "main.rs").is_ok());
         assert!(resolve_existing(&root, "../outside").is_err());
+    }
+
+    #[test]
+    fn refuses_files_with_potential_credentials() {
+        assert!(contains_potential_secret("API_KEY = \"example\""));
+        assert!(contains_potential_secret("-----BEGIN PRIVATE KEY-----"));
+        assert!(contains_potential_secret("const token = ghp_123456789012345678901234"));
+        assert!(!contains_potential_secret("const total = price * quantity;"));
+    }
+
+    #[test]
+    fn truncates_utf8_output_at_a_character_boundary() {
+        let mut output = "a".repeat(MAX_TOOL_OUTPUT - 1);
+        output.push('€');
+        truncate_utf8(&mut output, MAX_TOOL_OUTPUT);
+        assert!(output.is_char_boundary(output.len()));
+        assert!(output.ends_with("[output truncated]"));
     }
 
     #[test]
