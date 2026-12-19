@@ -609,6 +609,19 @@ class DurableAutopilotStateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unknown dependency"):
             durable_state.validate_plan_update([], [{"id": "A", "description": "A", "depends_on": ["missing"]}])
 
+    def test_plan_allows_only_one_in_progress_task(self) -> None:
+        tasks = [
+            {"id": "A", "description": "First task", "status": "in_progress", "depends_on": []},
+            {"id": "B", "description": "Second task", "status": "in_progress", "depends_on": []},
+        ]
+        with self.assertRaisesRegex(ValueError, "Only one engineering plan task"):
+            durable_state.validate_plan_update([], tasks)
+
+    def test_plan_requires_pending_tasks_to_start_before_completion(self) -> None:
+        existing = [{"id": "A", "description": "Implement", "status": "pending", "depends_on": []}]
+        proposed = [{"id": "A", "description": "Implement", "status": "done", "depends_on": []}]
+        with self.assertRaisesRegex(ValueError, "Invalid plan status transition"):
+            durable_state.validate_plan_update(existing, proposed)
     def test_plan_cannot_remove_or_rewrite_committed_tasks(self) -> None:
         initial = [{"id": "A", "description": "Inspect", "status": "done", "depends_on": []}]
         with self.assertRaisesRegex(ValueError, "cannot be added, removed, or renumbered"):
