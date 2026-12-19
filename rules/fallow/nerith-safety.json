@@ -1,0 +1,56 @@
+{
+  "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/rule-pack-schema.json",
+  "version": 1,
+  "name": "nerith-safety",
+  "description": "Security guardrails for application source: no dynamic code execution, no process spawning, and no Node runtime escape hatches in UI or trading code.",
+  "rules": [
+    {
+      "id": "no-dynamic-code",
+      "kind": "banned-call",
+      "callees": ["eval", "Function"],
+      "zones": [
+        "app-shell",
+        "feature-backtesting",
+        "feature-code-editor",
+        "feature-strategies",
+        "trading-core",
+        "shared"
+      ],
+      "message": "Dynamic code execution is not allowed in application or trading-core code. Use explicit parsers and constrained interpreters.",
+      "severity": "error"
+    },
+    {
+      "id": "no-node-runtime-escape",
+      "kind": "banned-import",
+      "specifiers": ["child_process", "node:child_process", "vm", "node:vm"],
+      "zones": [
+        "app-shell",
+        "feature-backtesting",
+        "feature-code-editor",
+        "feature-strategies",
+        "trading-core",
+        "shared"
+      ],
+      "message": "Application and trading-core modules must not import Node process or VM APIs. Keep process execution in isolated tooling.",
+      "severity": "error"
+    },
+    {
+      "id": "no-shell-process-calls",
+      "kind": "banned-call",
+      "callees": [
+        "child_process.*",
+        "document.write"
+      ],
+      "zones": [
+        "app-shell",
+        "feature-backtesting",
+        "feature-code-editor",
+        "feature-strategies",
+        "trading-core",
+        "shared"
+      ],
+      "message": "Do not execute processes or write raw documents from application code.",
+      "severity": "error"
+    }
+  ]
+}
