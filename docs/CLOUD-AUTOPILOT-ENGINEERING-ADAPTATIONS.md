@@ -78,7 +78,19 @@ path, secret, size, compare-before-write, and atomic replacement protections as
 whole-file writes. This reduces unnecessary full-file rewrites and helps keep
 model output smaller without weakening write validation.
 
-### 7. Explicit lifecycle state machine and completion gate
+### 7. Dependency-aware engineering plan
+
+Adapted from the explicit task graph in Sudarshan's `autonomous_engine.py` and
+the durable goal-state separation in Dodo's `goal-state-store.ts`, NERITH now
+stores a bounded plan in the checkpoint/report. Each task has a stable ID,
+acceptance-oriented description, status and dependency list. The validator
+rejects duplicate IDs, unknown dependencies, cycles, premature task starts,
+rewrites/removals of committed tasks and invalid status regressions. After
+source changes, `finish` is blocked until every planned task is marked done.
+This is a model-independent consistency gate; it complements rather than
+replaces code tests and the existing doctor/diff gate.
+
+### 8. Explicit lifecycle state machine and completion gate
 
 The agent now records validated phase transitions across planning, discovery,
 implementation, verification, repair, blocked, and completed states. The phase
@@ -92,7 +104,7 @@ write invalidates the current-change check set, so stale green checks cannot
 authorize completion. The outer workflow still independently validates the
 report and runs its own final checks.
 
-### 8. Strict resume validation
+### 9. Strict resume validation
 
 Checkpoint structure is validated before resuming. Unsupported versions,
 invalid message entries, missing system context, and malformed report state
@@ -115,4 +127,4 @@ conversation.
 The regression suite covers numeric and HTTP-date retry headers, invalid
 headers, retry caps, atomic JSON state, append-only events, checkpoint
 validation, stable failure fingerprints, lifecycle transitions, non-regressing
-phase mapping, exact-match edit safety, the finish gate, and the integrated agent checkpoint path. The repository CI remains the authority for the final result.
+phase mapping, dependency-aware plan validation, exact-match edit safety, the finish gate, and the integrated agent checkpoint path. The repository CI remains the authority for the final result.
