@@ -32,9 +32,9 @@ Do not put either value in source code, workflow YAML, issue comments, or chat. 
 
 ## Agent safety and scope
 
-The model can list and read bounded UTF-8 files and create or compare-and-replace files only under src/, tests/, scripts/, and docs/. It cannot access .github, .env, credentials, keys, dependencies, build output, the Git directory, or the Rust/Tauri backend. Existing-file writes require the exact SHA-256 from the read tool.
+The model can list and read bounded UTF-8 files and create or compare-and-replace files only under src/, tests/, and docs/. It cannot access .github, .env, credentials, keys, dependencies, build output, the Git directory, or the Rust/Tauri backend. Existing-file writes require the exact SHA-256 from the read tool.
 
-The model has no shell, arbitrary network, git, or GitHub tool. It can request only two fixed checks: npm run build and git diff --check. The workflow runs those checks again before publishing a branch. It cannot change workflows, package manifests, dependencies, secrets, branch protection, or release configuration. It cannot merge its own PR.
+The model has no shell, arbitrary network, git, or GitHub tool. It can request only two fixed checks: npm run build and git diff --check. The workflow runs those checks again before publishing a branch. It cannot modify its own runner or any workflow, package manifests, dependencies, secrets, branch protection, or release configuration. It cannot merge its own PR.
 
 This is deliberately a limited first cloud-autonomy stage. It is not a guarantee of perfect code, unlimited work, or continuous operation. Every proposed change remains subject to the repository's required CI checks and review.
 
