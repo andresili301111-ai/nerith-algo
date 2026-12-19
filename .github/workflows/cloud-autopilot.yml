@@ -188,6 +188,7 @@ jobs:
           NERITH_TIME_RESERVE_SECONDS: "1200"
           NERITH_RESUME_BRANCH: ${{ steps.restore.outputs.branch }}
           NERITH_RESUME_HEAD_SHA: ${{ steps.restore.outputs.head_sha }}
+          NERITH_CHECKPOINT_RESTORED: ${{ steps.restore.outputs.restored || 'false' }}
           NERITH_TASK_INPUT: ${{ github.event_name == 'issues' && github.event.issue.body || github.event.inputs.task || '' }}
         run: |
           set -euo pipefail
@@ -200,6 +201,7 @@ jobs:
           RESUME_PATCH="$RUNNER_TEMP/nerith-resume/full-branch.patch"
           HAS_FULL_BRANCH_PATCH=false
           if [ -s "$RESUME_PATCH" ]; then HAS_FULL_BRANCH_PATCH=true; fi
+          if [ "$NERITH_CHECKPOINT_RESTORED" = "true" ]; then
           if [ -n "$RESUME_BRANCH" ] && git ls-remote --exit-code --heads origin "refs/heads/$RESUME_BRANCH" >/dev/null 2>&1; then
             git fetch origin "refs/heads/$RESUME_BRANCH:refs/remotes/origin/$RESUME_BRANCH"
             REMOTE_HEAD="$(git rev-parse "origin/$RESUME_BRANCH")"
@@ -249,6 +251,12 @@ jobs:
           PY
             git apply --check "$RESUME_PATCH"
             git apply "$RESUME_PATCH"
+          fi
+          else
+            # No checkpoint was restored (fresh run or safely ignored stale automatic checkpoint).
+            # Start from main and never inspect/apply checkpoint branch metadata in this path.
+            BRANCH="nerith-autopilot/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            git switch -c "$BRANCH"
           fi
           REPORTS_PATH="$RUNNER_TEMP/nerith-autopilot-iterations.json"
           printf '[]' > "$REPORTS_PATH"
