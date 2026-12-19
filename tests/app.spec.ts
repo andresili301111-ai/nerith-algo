@@ -25,7 +25,7 @@ test("restored dashboard explains the local demo and exposes all workspace secti
 
 test("user can create and persist a strategy locally from Strategies", async ({ page }) => {
   await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Strategies", exact: true }).click();
-  await expect(page.getByRole("tabpanel").getByRole("heading", { name: "Strategies" })).toBeVisible();
+  await expect(page.getByRole("tabpanel").getByRole("heading", { name: "Strategies", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "New strategy" }).click();
   await page.getByRole("button", { name: /Blank strategy/ }).click();
   await page.getByPlaceholder("e.g. BTC trend following").fill("Playwright test strategy");
