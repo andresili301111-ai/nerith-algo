@@ -320,5 +320,73 @@ class ProviderClassificationTests(unittest.TestCase):
     def test_negative_retry_after_is_treated_as_invalid(self) -> None:
         self.assertIsNone(durable_state.parse_retry_after("-10", now=100))
 
+    def test_malformed_json_response_is_checkpointed(self) -> None:
+        class FakeResponse:
+            headers = Message()
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+            def read(self, _limit): return b"{not-json"
+        with mock.patch.object(agent, "load_usage_ledger"), \
+             mock.patch.object(agent, "compact_messages", return_value=[]), \
+             mock.patch.object(agent, "completion_budget", return_value=64), \
+             mock.patch.object(agent, "save_checkpoint") as checkpoint, \
+             mock.patch.object(agent.urllib.request, "urlopen", return_value=FakeResponse()):
+            with self.assertRaisesRegex(RuntimeError, "invalid response"):
+                agent.call_model(
+                    [{"role": "system", "content": "s"}, {"role": "user", "content": "task"}], {}
+                )
+            checkpoint.assert_called_once()
+
+    def test_multiple_tool_calls_are_rejected_in_sequential_mode(self) -> None:
+        payload = json.dumps({"success": True, "result": {"choices": [{
+            "message": {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "one", "function": {"name": "read_file", "arguments": "{}"}},
+                {"id": "two", "function": {"name": "read_file", "arguments": "{}"}},
+            ]}
+        }]}}).encode()
+        class FakeResponse:
+            headers = Message()
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+            def read(self, _limit): return payload
+        with mock.patch.object(agent, "load_usage_ledger"), \
+             mock.patch.object(agent, "compact_messages", return_value=[]), \
+             mock.patch.object(agent, "completion_budget", return_value=64), \
+             mock.patch.object(agent, "save_checkpoint") as checkpoint, \
+             mock.patch.object(agent.urllib.request, "urlopen", return_value=FakeResponse()):
+            with self.assertRaisesRegex(RuntimeError, "multiple tool calls"):
+                agent.call_model(
+                    [{"role": "system", "content": "s"}, {"role": "user", "content": "task"}], {}
+                )
+            checkpoint.assert_called_once()
+
+    def test_fatal_authentication_error_preserves_checkpoint(self) -> None:
+        error = urllib.error.HTTPError(
+            "https://api.cloudflare.com/client/v4/test", 401, "Unauthorized",
+            Message(), io.BytesIO(b'{"errors":[{"message":"Invalid token"}]}'),
+        )
+        with mock.patch.object(agent, "load_usage_ledger"), \
+             mock.patch.object(agent, "compact_messages", return_value=[]), \
+             mock.patch.object(agent, "completion_budget", return_value=64), \
+             mock.patch.object(agent, "save_checkpoint") as checkpoint, \
+             mock.patch.object(agent.urllib.request, "urlopen", side_effect=error):
+            with self.assertRaisesRegex(RuntimeError, "authentication_or_permission"):
+                agent.call_model(
+                    [{"role": "system", "content": "s"}, {"role": "user", "content": "task"}], {}
+                )
+            checkpoint.assert_called_once()
+
+    def test_checkpoint_rejects_inconsistent_phase_history(self) -> None:
+        messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "task"}]
+        report = {"phase_state": {
+            "phase": "implementation", "sequence": 2,
+            "history": [{"sequence": 2, "from": "planning", "to": "implementation",
+                         "reason": "invalid skipped phase", "timestamp": "2026-12-19T00:00:00Z"}],
+        }}
+        with self.assertRaisesRegex(ValueError, "transitions are inconsistent"):
+            durable_state.validate_checkpoint(
+                {"version": 1, "messages": messages, "report": report}, 1
+            )
+
 if __name__ == "__main__":
     unittest.main()
