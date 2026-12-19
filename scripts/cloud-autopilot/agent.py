@@ -107,7 +107,7 @@ def safe_path(raw: str, *, writing: bool = False) -> pathlib.Path:
     return path
 
 SECRET_ASSIGNMENT_RE = re.compile(
-    r"""^\\s*(?:export\\s+)?(?:(?:const|let|var)\\s+)?["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?\\s*(?:=|:)\\s*(.+?)\\s*[,;]?\\s*$""",
+    r"""^\s*(?:export\s+)?(?:(?:const|let|var)\s+)?["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?\s*(?:=|:)\s*(.+?)\s*[,;]?\s*$""",
     re.IGNORECASE,
 )
 
@@ -119,7 +119,7 @@ def looks_secret(content: str) -> bool:
     """
     for line in content.splitlines():
         low = line.strip().lower()
-        if re.match(r"^-----begin\\s+[^-]*private key-----", low):
+        if re.match(r"^-----begin\s+[^-]*private key-----", low):
             return True
         assignment = SECRET_ASSIGNMENT_RE.match(line)
         if assignment:
@@ -129,7 +129,6 @@ def looks_secret(content: str) -> bool:
         if any(marker in line for marker in ("ghp_", "github_pat_", "sk-", "xoxb-", "xoxp-")):
             return True
     return False
-
 def list_files(_args: dict) -> dict:
     global LIST_FILES_CALLED
     if LIST_FILES_CALLED:
