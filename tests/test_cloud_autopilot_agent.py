@@ -31,6 +31,8 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         agent.TOOL_HISTORY.clear()
         agent.LIST_FILES_CALLED = False
         agent.RESEARCH_CALLS = 0
+        agent.SEARCH_CALLS = 0
+        agent.REPO_INSPECTIONS = 0
         agent.INSPECTED_REPOS.clear()
         agent.CHECK_RESULTS.clear()
 
@@ -106,7 +108,7 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
             agent.read_file({"path": "src/part2.txt"})
 
 
-    def test_open_source_code_requires_verified_permissive_license(self) -> None:
+    def test_open_source_code_requires_allowlisted_license(self) -> None:
         with self.assertRaises(ValueError):
             agent.read_open_source_file({"full_name": "owner/repo", "path": "src/index.ts"})
 
@@ -127,6 +129,22 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
 
         self.assertEqual(result["license_spdx"], "MIT")
         self.assertEqual(result["content"], source.decode("utf-8"))
+
+
+    def test_open_source_research_calls_are_bounded(self) -> None:
+        agent.SEARCH_CALLS = agent.MAX_SEARCH_CALLS
+        with self.assertRaises(ValueError):
+            agent.search_open_source({"query": "python test runner"})
+
+        agent.REPO_INSPECTIONS = agent.MAX_REPO_INSPECTIONS
+        with self.assertRaises(ValueError):
+            agent.inspect_open_source({"full_name": "owner/repo"})
+
+    def test_doctor_is_not_run_before_a_source_edit(self) -> None:
+        with self.assertRaises(ValueError):
+            agent.run_check({"name": "doctor"})
+        with self.assertRaises(ValueError):
+            agent.run_check({"name": "diff"})
 
     def test_only_fixed_validation_commands_are_available(self) -> None:
         with self.assertRaises(ValueError):
