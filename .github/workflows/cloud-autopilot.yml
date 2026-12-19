@@ -148,6 +148,23 @@ jobs:
           if [ -s "$RUNNER_TEMP/nerith-resume/branch-head-sha.txt" ]; then
             RESUME_HEAD_SHA="$(cat "$RUNNER_TEMP/nerith-resume/branch-head-sha.txt")"
             [[ "$RESUME_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid checkpoint branch SHA"; exit 1; }
+          fi
+          # Do not resume conversation state unless its matching working tree
+          # can be restored. Automatic stale checkpoints safely fall back to a
+          # clean cycle; explicitly requested resumes remain strict.
+          if [ -n "$RESUME_BRANCH" ] && ! git ls-remote --exit-code --heads origin "refs/heads/$RESUME_BRANCH" >/dev/null 2>&1 \
+              && [ ! -s "$RUNNER_TEMP/nerith-resume/full-branch.patch" ]; then
+            if [ -n "$EXPLICIT_RESUME_RUN_ID" ]; then
+              echo "The explicitly selected checkpoint branch is missing and has no full-branch patch."
+              exit 1
+            fi
+            echo "Ignoring stale automatic checkpoint: its branch is missing and no full-branch patch can restore it. Starting a clean engineering cycle."
+            exit 0
+          fi
+          if [ -n "$RESUME_BRANCH" ]; then
+            echo "branch=$RESUME_BRANCH" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -n "$RESUME_HEAD_SHA" ]; then
             echo "head_sha=$RESUME_HEAD_SHA" >> "$GITHUB_OUTPUT"
           fi
           cp "$RUNNER_TEMP/nerith-resume/checkpoint.json" "$RUNNER_TEMP/nerith-autopilot-checkpoint.json"
@@ -164,6 +181,8 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
           NERITH_CHECKPOINT_PATH: ${{ runner.temp }}/nerith-autopilot-checkpoint.json
           NERITH_USAGE_LEDGER_PATH: ${{ runner.temp }}/nerith-autopilot-usage.json
           NERITH_EVENT_LOG_PATH: ${{ runner.temp }}/nerith-autopilot-checkpoint.events.jsonl
@@ -438,6 +457,22 @@ jobs:
 
             git commit -m "chore(autopilot): complete engineering iteration $iteration"
             COMPLETED=$((COMPLETED + 1))
+
+            # Publish every fully verified iteration immediately. This creates
+            # the draft PR after the first iteration, not after quota exhaustion.
+            git -c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" push origin "HEAD:$BRANCH"
+            ITERATION_SUMMARY="$(python -c 'import json,os; print(json.load(open(os.environ["NERITH_REPORT_PATH"], encoding="utf-8")).get("summary", "Verified engineering improvement."))')"
+            ITERATION_PR_TITLE="NERITH Autopilot: verified engineering work"
+            ITERATION_PR_BODY="$(printf '## NERITH Cloud Autopilot (draft)\n\nThis PR is opened after the first complete iteration passes its checks. Further verified iterations may be added while the run continues.\n\n### Latest completed iteration\n%s\n\n- Completed iterations so far: %s\n- Every included iteration passed agent doctor + diff checks.\n- Independent final validation and repository-required CI remain in force.\n- Source changes are restricted to src/, tests/ and docs/.\n- This PR is not auto-merged.' "$ITERATION_SUMMARY" "$COMPLETED")"
+            if gh pr view "$BRANCH" --repo "$REPOSITORY" >/dev/null 2>&1; then
+              gh pr edit "$BRANCH" --repo "$REPOSITORY" --title "$ITERATION_PR_TITLE" --body "$ITERATION_PR_BODY"
+            else
+              gh pr create --draft --repo "$REPOSITORY" --base main --head "$BRANCH" --title "$ITERATION_PR_TITLE" --body "$ITERATION_PR_BODY" || {
+                echo "::error::GitHub blocked PR creation. Enable Settings → Actions → General → Workflow permissions → Allow GitHub Actions to create and approve pull requests."
+                exit 1
+              }
+            fi
+
             if [ "$SESSION_CAP_REACHED" = "true" ]; then
               break
             fi
@@ -565,7 +600,6 @@ jobs:
           BRANCH: ${{ steps.agent.outputs.branch }}
         run: |
           set -euo pipefail
-          git -c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" push origin "HEAD:$BRANCH"
           SUMMARY="$(python -c 'import json,os; print(json.load(open(os.environ["REPORT_PATH"], encoding="utf-8")).get("summary", "Automated engineering improvements; see workflow report."))')"
           COMPLETED="$(python -c 'import json,os; print(json.load(open(os.environ["REPORT_PATH"], encoding="utf-8")).get("completed_iterations", 0))')"
           STOP_REASON="$(python -c 'import json,os; print(json.load(open(os.environ["REPORT_PATH"], encoding="utf-8")).get("stop_reason", "unknown"))')"
