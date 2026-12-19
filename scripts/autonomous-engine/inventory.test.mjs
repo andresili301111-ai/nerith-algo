@@ -130,7 +130,7 @@ test("classifies NUL and invalid UTF-8 files as binary without exposing content"
 
 test("rejects redacted content that expands beyond the per-file budget", async (t) => {
   const root = await fixture(t);
-  const source = Array.from({ length: 30 }, () => "API_KEY=x").join("\\n");
+  const source = Array.from({ length: 30 }, () => "API_KEY=x").join("\n");
   await writeFile(join(root, "config.txt"), source);
   const report = await createRepositoryInventory(root, { maxFileBytes: 1024, maxTotalBytes: 2048 });
   assert.equal(report.files[0].contentStatus, "too_large");
