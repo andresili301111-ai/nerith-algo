@@ -989,8 +989,23 @@ def record_provider_failure(report: dict, diagnostic: dict, delay_seconds: float
         }
 
 
+def should_defer_provider_retry(delay_seconds: float) -> bool:
+    """Do not spend the workflow's reserved finalization window sleeping for a retry."""
+    try:
+        delay = float(delay_seconds)
+    except (TypeError, ValueError, OverflowError):
+        return True
+    if not math.isfinite(delay) or delay < 0:
+        return True
+    try:
+        deadline = _execution_deadline()
+    except ValueError:
+        return True
+    return bool(deadline and time.time() + delay >= deadline - _time_reserve_seconds())
+
+
 def reject_provider_payload(messages: list, report: dict, reason: str) -> None:
-    """Persist a bounded diagnostic and resumable state before rejecting bad provider data."""
+    """Persist a bounded diagnostic and resumable state before rejecting bad provider data.""""
     diagnostic = {
         "category": "malformed_provider_response",
         "http_status": 200,
@@ -1055,7 +1070,7 @@ def call_model(messages: list, report: dict) -> dict:
                             PROVIDER_RETRY_BASE_SECONDS * (2 ** min(attempt, 6)),
                         )
                     )
-                    if delay > PROVIDER_RETRY_MAX_SECONDS:
+                    if delay > PROVIDER_RETRY_MAX_SECONDS or should_defer_provider_retry(delay):
                         record_provider_failure(report, diagnostic, delay)
                         save_checkpoint(messages, report, event_kind="provider_retry_deferred")
                         raise ProviderBackoffDeferred(delay, diagnostic)
@@ -1175,7 +1190,7 @@ def call_model(messages: list, report: dict) -> dict:
                         max_seconds=PROVIDER_RETRY_MAX_SECONDS,
                     )
                 )
-                if delay > PROVIDER_RETRY_MAX_SECONDS:
+                if delay > PROVIDER_RETRY_MAX_SECONDS or should_defer_provider_retry(delay):
                     record_provider_failure(report, diagnostic, delay)
                     save_checkpoint(messages, report, event_kind="provider_retry_deferred")
                     raise ProviderBackoffDeferred(delay, diagnostic) from error
