@@ -13,3 +13,11 @@ commits = ["1eda2639a5231e9f85dbab7b1767ebe18669c6a9"]
 paths = ['''^tests/test_cloud_autopilot_agent\.py$''']
 regexTarget = "match"
 regexes = ['''\x2d{5}BEGIN PRIVATE KEY\x2d{5}''']
+
+[[allowlists]]
+description = "Synthetic Stripe-shaped fixture in one provider redaction regression commit"
+condition = "AND"
+commits = ["a0bfcdf155bd654c0d3f36bf49adeb423bc0b5af"]
+paths = ['''^tests/test_cloud_autopilot_provider\.py$''']
+regexTarget = "match"
+regexes = ['''sk_live_[0-9]{20}''']

@@ -24,6 +24,7 @@ permissions:
 concurrency:
   group: nerith-cloud-autopilot
   cancel-in-progress: false
+  queue: max
 
 jobs:
   autonomous-engineering:
@@ -58,52 +59,83 @@ jobs:
       - name: Validate the agent before execution
         run: python3 -B -c "import ast, pathlib; ast.parse(pathlib.Path('scripts/cloud-autopilot/agent.py').read_text(encoding='utf-8'))"
 
-      - name: Run cloud agent safety tests
-        run: python3 -B -m unittest discover -s tests -p 'test_cloud_autopilot_agent.py' -v
+      - name: Run Cloud Autopilot regression tests
+        run: python3 -B -m unittest discover -s tests -p 'test_cloud_autopilot_*.py' -v
 
       - name: Restore a previous quota checkpoint
         id: restore
-        if: (github.event_name == 'workflow_dispatch' && github.event.inputs.resume_run_id != '') || github.event_name == 'schedule'
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
           RESUME_RUN_ID: ${{ github.event.inputs.resume_run_id || '' }}
+          TASK_INPUT: ${{ github.event.inputs.task || '' }}
         run: |
           set -euo pipefail
-          if [ -z "$RESUME_RUN_ID" ] && [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
-            RESUME_RUN_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=nerith-autopilot-checkpoint&per_page=100" --jq '.artifacts | map(select(.expired == false)) | sort_by(.created_at) | last | .workflow_run.id // empty')"
+          EXPLICIT_RESUME_RUN_ID="$RESUME_RUN_ID"
+          if [ -z "$RESUME_RUN_ID" ] && { [ "$GITHUB_EVENT_NAME" = "schedule" ] || [ -z "$TASK_INPUT" ]; }; then
+            # Only resume a checkpoint produced by the immediately preceding
+            # Cloud Autopilot run. An old artifact must never resurrect a stale task
+            # after a newer run completed without saving a checkpoint.
+            PREVIOUS_RUN_ID="$(gh run list --workflow cloud-autopilot.yml --repo "$GITHUB_REPOSITORY" --status completed --limit 10 --json databaseId --jq ".[] | select(.databaseId != $GITHUB_RUN_ID) | .databaseId" | head -n 1)"
+            if [ -n "$PREVIOUS_RUN_ID" ]; then
+              CHECKPOINT_FILTER=".artifacts | map(select(.expired == false and (.workflow_run.id | tostring) == \"$PREVIOUS_RUN_ID\")) | sort_by(.created_at) | last | .workflow_run.id // empty"
+              RESUME_RUN_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=nerith-autopilot-checkpoint&per_page=100" --jq "$CHECKPOINT_FILTER")"
+            fi
           fi
           if [ -z "$RESUME_RUN_ID" ]; then
-            echo "No pending Cloud Autopilot checkpoint; starting a fresh scheduled cycle."
+            echo "No pending Cloud Autopilot checkpoint; starting a fresh engineering cycle."
             exit 0
           fi
           [[ "$RESUME_RUN_ID" =~ ^[0-9]+$ ]] || { echo "Invalid workflow run ID"; exit 1; }
+          CURRENT_WORKFLOW_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/cloud-autopilot.yml" --jq '.id')"
+          SELECTED_WORKFLOW_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RESUME_RUN_ID" --jq '.workflow_id')"
+          if [ "$SELECTED_WORKFLOW_ID" != "$CURRENT_WORKFLOW_ID" ]; then
+            echo "The selected run does not belong to the Cloud Autopilot workflow."
+            exit 1
+          fi
           mkdir -p "$RUNNER_TEMP/nerith-resume"
-          gh run download "$RESUME_RUN_ID" --repo "$GITHUB_REPOSITORY" --name nerith-autopilot-checkpoint --dir "$RUNNER_TEMP/nerith-resume"
-          if [ ! -s "$RUNNER_TEMP/nerith-resume/checkpoint.json" ]; then
-            if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
-              echo "Latest checkpoint marker says the previous task was completed; starting a fresh scheduled cycle."
+          if ! gh run download "$RESUME_RUN_ID" --repo "$GITHUB_REPOSITORY" --name nerith-autopilot-checkpoint --dir "$RUNNER_TEMP/nerith-resume"; then
+            if [ -z "$EXPLICIT_RESUME_RUN_ID" ]; then
+              echo "The automatically selected checkpoint artifact is unavailable; starting a fresh run."
               exit 0
             fi
-            echo "The selected run has no resumable checkpoint."
+            echo "The explicitly selected run has no downloadable checkpoint artifact."
+            exit 1
+          fi
+          if find "$RUNNER_TEMP/nerith-resume" -type l -print -quit | grep -q .; then
+            echo "Checkpoint artifacts must not contain symbolic links."
+            exit 1
+          fi
+          if [ ! -s "$RUNNER_TEMP/nerith-resume/checkpoint.json" ]; then
+            if [ -z "$EXPLICIT_RESUME_RUN_ID" ]; then
+              echo "No unconsumed checkpoint exists; starting a fresh engineering cycle."
+              exit 0
+            fi
+            echo "The explicitly selected run has no resumable checkpoint."
             exit 1
           fi
           test -f "$RUNNER_TEMP/nerith-resume/changes.patch"
-          if [ ! -f "$RUNNER_TEMP/nerith-resume/full-branch.patch" ]; then
-            cp "$RUNNER_TEMP/nerith-resume/changes.patch" "$RUNNER_TEMP/nerith-resume/full-branch.patch"
-          fi
           python - "$RUNNER_TEMP/nerith-resume/changes.patch" "$RUNNER_TEMP/nerith-resume/full-branch.patch" <<'PY'
           from pathlib import PurePosixPath
+          import os
           import re
           import sys
 
           for filename in sys.argv[1:]:
+              if not os.path.isfile(filename):
+                  continue
               patch = open(filename, encoding="utf-8", errors="replace").read()
               paths = re.findall(r"^(?:\+\+\+ b/|--- a/)(.+)$", patch, flags=re.MULTILINE)
+              if "GIT binary patch" in patch or "Binary files " in patch:
+                  raise SystemExit("Binary checkpoint patches are not permitted.")
+              if re.search(r"^(?:new|old) (?:file )?mode (?:120000|160000)$", patch, flags=re.MULTILINE):
+                  raise SystemExit("Symlink and submodule changes are not permitted in checkpoint patches.")
               for raw in paths:
                   if raw == "/dev/null":
                       continue
                   path = PurePosixPath(raw)
-                  if path.is_absolute() or ".." in path.parts or not raw.startswith(("src/", "tests/", "docs/")):
+                  if (path.is_absolute() or ".." in path.parts or "\\" in raw or "\x00" in raw
+                          or not raw.startswith(("src/", "tests/", "docs/"))):
                       raise SystemExit("Checkpoint patch contains a path outside the permitted source roots.")
               if patch.strip() and not paths:
                   raise SystemExit("Checkpoint patch has no verifiable permitted file paths.")
@@ -148,6 +180,8 @@ jobs:
           RESUME_BRANCH="${NERITH_RESUME_BRANCH:-}"
           RESUME_HEAD_SHA="${NERITH_RESUME_HEAD_SHA:-}"
           RESUME_PATCH="$RUNNER_TEMP/nerith-resume/full-branch.patch"
+          HAS_FULL_BRANCH_PATCH=false
+          if [ -s "$RESUME_PATCH" ]; then HAS_FULL_BRANCH_PATCH=true; fi
           if [ -n "$RESUME_BRANCH" ] && git ls-remote --exit-code --heads origin "refs/heads/$RESUME_BRANCH" >/dev/null 2>&1; then
             git fetch origin "refs/heads/$RESUME_BRANCH:refs/remotes/origin/$RESUME_BRANCH"
             REMOTE_HEAD="$(git rev-parse "origin/$RESUME_BRANCH")"
@@ -155,12 +189,26 @@ jobs:
               BRANCH="$RESUME_BRANCH"
               git switch -c "$BRANCH" "origin/$RESUME_BRANCH"
               RESUME_PATCH="$RUNNER_TEMP/nerith-resume/changes.patch"
+            elif [ -n "$RESUME_HEAD_SHA" ] && git merge-base --is-ancestor "$RESUME_HEAD_SHA" "origin/$RESUME_BRANCH"; then
+              BRANCH="$RESUME_BRANCH"
+              git switch -c "$BRANCH" "origin/$RESUME_BRANCH"
+              RESUME_PATCH="$RUNNER_TEMP/nerith-resume/changes.patch"
             else
+              if [ "$HAS_FULL_BRANCH_PATCH" != "true" ]; then
+                echo "Checkpoint branch diverged but its full-branch patch is missing; refusing a lossy resume."
+                exit 1
+              fi
               BRANCH="nerith-autopilot/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
               git switch -c "$BRANCH"
             fi
           else
             BRANCH="nerith-autopilot/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            if [ -n "$RESUME_HEAD_SHA" ] && git merge-base --is-ancestor "$RESUME_HEAD_SHA" origin/main; then
+              RESUME_PATCH="$RUNNER_TEMP/nerith-resume/changes.patch"
+            elif [ "$HAS_FULL_BRANCH_PATCH" != "true" ]; then
+              echo "Checkpoint branch is missing and its full-branch patch is unavailable; refusing a lossy resume."
+              exit 1
+            fi
             git switch -c "$BRANCH"
           fi
           if [ -s "$RESUME_PATCH" ]; then
@@ -192,6 +240,7 @@ jobs:
           ITERATION=0
           MAX_TOTAL_FILES=80
           MAX_TOTAL_DIFF_BYTES=3000000
+          MAX_ITERATIONS=12
           COMPLETED=0
           QUOTA_EXHAUSTED=false
           CHECKPOINT_SAVED=false
@@ -204,6 +253,11 @@ jobs:
           ORIGINAL_TASK="$NERITH_TASK_INPUT"
 
           while true; do
+            if [ "$ITERATION" -ge "$MAX_ITERATIONS" ]; then
+              STOP_REASON="iteration_safety_cap"
+              echo "Maximum autonomous iteration count reached; stopping before another model call."
+              break
+            fi
             REMAINING_SECONDS=$((AUTOPILOT_DEADLINE_EPOCH - $(date +%s)))
             if [ "$REMAINING_SECONDS" -lt 1200 ]; then
               STOP_REASON="workflow_time_budget"
@@ -295,6 +349,15 @@ jobs:
           except Exception: print("unknown")
           PY
               )"
+              if [ "$AGENT_STATUS" = "invalid_checkpoint" ]; then
+                AGENT_ERROR=true
+                CHECKPOINT_SAVED=false
+                STOP_REASON="invalid_checkpoint"
+                echo "Checkpoint validation failed. Refusing to re-upload or repeatedly resume corrupt state; discarding only the unfinished iteration."
+                git reset --hard HEAD
+                git clean -fd -- src tests docs
+                break
+              fi
               if [ -s "$NERITH_CHECKPOINT_PATH" ] && [ "$RECOVERY_SESSIONS" -lt "$MAX_RECOVERY_SESSIONS" ] && [ "$AGENT_STATUS" = "tool_error_loop" ]; then
                 RECOVERY_SESSIONS=$((RECOVERY_SESSIONS + 1))
                 CHECKPOINT_SAVED=true
@@ -380,7 +443,7 @@ jobs:
             fi
           done
 
-          export REPORTS_PATH STOP_REASON QUOTA_EXHAUSTED COMPLETED BRANCH MAX_TOTAL_FILES MAX_TOTAL_DIFF_BYTES AGENT_ERROR
+          export REPORTS_PATH STOP_REASON QUOTA_EXHAUSTED COMPLETED BRANCH MAX_TOTAL_FILES MAX_TOTAL_DIFF_BYTES MAX_ITERATIONS AGENT_ERROR
           python - "$RUNNER_TEMP/nerith-autopilot-report.json" <<'PY'
           import json
           import os
@@ -409,7 +472,7 @@ jobs:
               "stop_reason": os.environ["STOP_REASON"],
               "quota_exhausted": os.environ["QUOTA_EXHAUSTED"] == "true",
               "agent_error": os.environ["AGENT_ERROR"] == "true",
-              "iteration_safety_cap": None,
+              "iteration_safety_cap": int(os.environ["MAX_ITERATIONS"]),
               "workflow_timeout_minutes": 330,
               "autopilot_budget_minutes": 235,
               "setup_and_finalization_reserve_minutes": 95,

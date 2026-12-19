@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import io
 import importlib.util
 import os
@@ -32,6 +33,8 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         agent.WRITE_COUNT = 0
         agent.WRITTEN_BYTES = 0
         agent.READ_BYTES = 0
+        agent.READ_ATTEMPT_BYTES = 0
+        agent.FILE_READ_ATTEMPTS = 0
         agent.FILE_READ_CALLS = 0
         agent.READ_FILE_CACHE.clear()
         agent.OPEN_SOURCE_FILE_READS = 0
@@ -506,8 +509,17 @@ class DurableAutopilotStateTests(unittest.TestCase):
             durable_state.validate_checkpoint({"version": 1, "messages": [{"role": "system"},
                                                 {"role": "function"}], "report": {}}, 1)
         with self.assertRaisesRegex(ValueError, "lifecycle phase"):
-            durable_state.validate_checkpoint({"version": 1, "messages": [{"role": "system"}],
+            durable_state.validate_checkpoint({"version": 1, "messages": [{"role": "system"}, {"role": "user"}],
                                                 "report": {"phase_state": {"phase": "unknown"}}}, 1)
+    def test_checkpoint_validation_rejects_malformed_report_fields(self) -> None:
+        base = {"version": 1, "messages": [{"role": "system"}, {"role": "user"}], "report": {"changed": "src/a.ts"}}
+        with self.assertRaisesRegex(ValueError, "changed must be a list"):
+            durable_state.validate_checkpoint(base, 1)
+        huge = {"version": 1, "messages": [{"role": "system"}, {"role": "user"}],
+                "report": {"provider_not_before_epoch": 10 ** 1000}}
+        with self.assertRaisesRegex(ValueError, "retry timestamp is invalid"):
+            durable_state.validate_checkpoint(huge, 1)
+
     def test_checkpoint_validation_rejects_unsupported_versions(self) -> None:
         with self.assertRaises(ValueError):
             durable_state.validate_checkpoint({"version": 2, "messages": [{"role": "system"}], "report": {}}, 1)
@@ -655,6 +667,16 @@ class DurableAutopilotStateTests(unittest.TestCase):
                   "status": "in_progress", "depends_on": []}]}
         with self.assertRaisesRegex(ValueError, "unfinished"):
             agent.finish({"summary": "done"}, report)
+    def test_incomplete_plan_tasks_handles_malformed_entries_without_crashing(self) -> None:
+        self.assertEqual(durable_state.incomplete_plan_tasks([None, {"id": "T2", "status": "pending"}]),
+                         ["unknown", "T2"])
+
+    def test_phase_transition_rejects_malformed_history_and_sequence(self) -> None:
+        with self.assertRaisesRegex(ValueError, "history must be a list"):
+            durable_state.transition_phase({"phase": "planning", "history": "bad"}, "discovery", "test")
+        with self.assertRaisesRegex(ValueError, "sequence must be"):
+            durable_state.transition_phase({"phase": "planning", "history": [], "sequence": "bad"}, "discovery", "test")
+
     def test_failure_fingerprint_is_stable_and_sensitive_to_input(self) -> None:
         first = durable_state.failure_fingerprint("write_file", {"path": "src/a.ts"}, "ValueError", "bad content")
         same = durable_state.failure_fingerprint("write_file", {"path": "src/a.ts"}, "ValueError", "bad content")
@@ -662,6 +684,281 @@ class DurableAutopilotStateTests(unittest.TestCase):
         self.assertEqual(first, same)
         self.assertNotEqual(first, changed)
 
+
+    def test_checkpoint_snapshot_completes_interrupted_tool_batch(self) -> None:
+        messages = [
+            {"role": "system", "content": "system"},
+            {"role": "user", "content": "task"},
+            {"role": "assistant", "tool_calls": [
+                {"id": "call-1", "type": "function", "function": {"name": "read_file", "arguments": '{"path":"src/a.ts"}'}},
+                {"id": "call-2", "type": "function", "function": {"name": "read_file", "arguments": '{"path":"src/b.ts"}'}},
+            ]},
+            {"role": "tool", "tool_call_id": "call-1", "content": '{"ok":true}'},
+        ]
+        snapshot = agent.checkpoint_message_snapshot(messages)
+        self.assertEqual(len(messages), 4)
+        self.assertEqual(snapshot[-1]["tool_call_id"], "call-2")
+        durable_state.validate_checkpoint({"version": 1, "messages": snapshot, "report": {}}, 1)
+
+    def test_checkpoint_snapshot_rejects_unmatched_tool_result(self) -> None:
+        with self.assertRaisesRegex(ValueError, "unmatched tool response"):
+            agent.checkpoint_message_snapshot([
+                {"role": "system", "content": "system"},
+                {"role": "user", "content": "task"},
+                {"role": "tool", "tool_call_id": "missing", "content": "{}"},
+            ])
+
+    def test_load_checkpoint_rejects_oversized_state_with_bounded_read(self) -> None:
+        original = agent.CHECKPOINT
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                agent.CHECKPOINT = Path(temp) / "checkpoint.json"
+                agent.CHECKPOINT.write_bytes(b"x" * 5_000_001)
+                with self.assertRaisesRegex(RuntimeError, "5 MiB"):
+                    agent.load_checkpoint()
+        finally:
+            agent.CHECKPOINT = original
+
+    def test_usage_ledger_rejects_oversized_state(self) -> None:
+        original = agent.USAGE_LEDGER
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                agent.USAGE_LEDGER = Path(temp) / "usage.json"
+                agent.USAGE_LEDGER.write_bytes(b"x" * 256_001)
+                agent.load_usage_ledger()
+                self.assertEqual(agent.TOKEN_USAGE["requests"], 0)
+                self.assertEqual(json.loads(agent.USAGE_LEDGER.read_text())["requests"], 0)
+        finally:
+            agent.USAGE_LEDGER = original
+
+    def test_run_check_fails_closed_on_invalid_deadline_environment(self) -> None:
+        with mock.patch.dict(os.environ, {
+            "NERITH_DEADLINE_EPOCH": "not-an-epoch",
+            "NERITH_TIME_RESERVE_SECONDS": "invalid",
+        }), mock.patch.object(agent.subprocess, "run") as run:
+            result = agent.run_check({"name": "build"}, {})
+        self.assertFalse(result["success"])
+        self.assertIn("valid Unix timestamp", result["output"])
+        run.assert_not_called()
+
+    def test_run_check_refuses_to_start_when_deadline_reserve_is_exhausted(self) -> None:
+        with mock.patch.dict(os.environ, {
+            "NERITH_DEADLINE_EPOCH": "1",
+            "NERITH_TIME_RESERVE_SECONDS": "900",
+        }), mock.patch.object(agent.subprocess, "run") as run:
+            result = agent.run_check({"name": "build"}, {})
+        self.assertFalse(result["success"])
+        run.assert_not_called()
+
+
+    def test_compact_messages_rejects_missing_system_or_task(self) -> None:
+        with self.assertRaisesRegex(ValueError, "system and task"):
+            agent.compact_messages([{"role": "system", "content": "only system"}], {})
+
+    def test_read_open_source_file_rejects_malformed_base64(self) -> None:
+        agent.INSPECTED_REPOS["owner/repo"] = {"license": "MIT", "branch": "main"}
+        with mock.patch.object(agent, "github_get", return_value={
+            "type": "file", "encoding": "base64", "content": "%%%not-base64%%%"
+        }):
+            with self.assertRaisesRegex(ValueError, "malformed base64"):
+                agent.read_open_source_file({"full_name": "owner/repo", "path": "src/index.ts"})
+
+    def test_safe_path_rejects_dangling_symlinks(self) -> None:
+        target = Path(self.temp_dir.name) / "outside-missing"
+        link = agent.ROOT / "src" / "dangling"
+        link.symlink_to(target)
+        with self.assertRaisesRegex(ValueError, "Symlinks are blocked"):
+            agent.safe_path("src/dangling")
+
+    def test_file_listing_does_not_follow_symlinked_allowed_root(self) -> None:
+        external = Path(self.temp_dir.name) / "external"
+        external.mkdir()
+        (external / "secret.ts").write_text("export const safe = true;", encoding="utf-8")
+        (agent.ROOT / "src").rmdir()
+        (agent.ROOT / "src").symlink_to(external, target_is_directory=True)
+        result = agent.list_files({})
+        self.assertNotIn("src/secret.ts", result["files"])
+
+    def test_daily_budget_parser_defaults_safely_for_invalid_values(self) -> None:
+        with mock.patch.dict(os.environ, {"NERITH_DAILY_NEURON_BUDGET": "not-a-number"}):
+            self.assertEqual(agent._read_daily_neuron_budget(), 0)
+        with mock.patch.dict(os.environ, {"NERITH_DAILY_NEURON_BUDGET": "-5"}):
+            self.assertEqual(agent._read_daily_neuron_budget(), 0)
+        with mock.patch.dict(os.environ, {"NERITH_DAILY_NEURON_BUDGET": str(10 ** 30)}):
+            self.assertEqual(agent._read_daily_neuron_budget(), 1_000_000_000_000)
+
+    def test_estimate_neurons_rejects_unbounded_provider_token_counts(self) -> None:
+        with self.assertRaisesRegex(ValueError, "safe bounds"):
+            agent.estimate_neurons(10 ** 30, 1)
+        with self.assertRaisesRegex(ValueError, "safe bounds"):
+            agent.estimate_neurons(True, 1)
+
+    def test_workflow_resume_is_queued_validated_and_lossless(self) -> None:
+        workflow = (Path(__file__).resolve().parents[1] / ".github" / "workflows" /
+                    "cloud-autopilot.yml").read_text(encoding="utf-8")
+        self.assertIn("queue: max", workflow)
+        self.assertIn("--status completed", workflow)
+        self.assertIn("CURRENT_WORKFLOW_ID", workflow)
+        self.assertIn("SELECTED_WORKFLOW_ID", workflow)
+        self.assertIn('find "$RUNNER_TEMP/nerith-resume" -type l', workflow)
+        self.assertIn('AGENT_STATUS" = "invalid_checkpoint"', workflow)
+        self.assertIn("CHECKPOINT_SAVED=false", workflow)
+        self.assertIn("git merge-base --is-ancestor", workflow)
+        self.assertIn("GIT binary patch", workflow)
+        self.assertIn("120000|160000", workflow)
+        self.assertIn("MAX_ITERATIONS=12", workflow)
+        self.assertIn('"iteration_safety_cap": int(os.environ["MAX_ITERATIONS"])', workflow)
+        self.assertNotIn('cp "$RUNNER_TEMP/nerith-resume/changes.patch" "$RUNNER_TEMP/nerith-resume/full-branch.patch"', workflow)
+
+    def test_github_search_normalizes_malformed_metadata(self) -> None:
+        previous_search, previous_research = agent.SEARCH_CALLS, agent.RESEARCH_CALLS
+        try:
+            agent.SEARCH_CALLS = 0
+            agent.RESEARCH_CALLS = 0
+            payload = {"total_count": "not-a-count", "items": [{
+                "full_name": "owner/repo", "description": 123, "topics": "not-a-list",
+                "license": "MIT", "stargazers_count": -1,
+            }]}
+            with mock.patch.object(agent, "github_get", return_value=payload):
+                result = agent.search_open_source({"query": "cloud autopilot"})
+            self.assertEqual(result["repositories"][0]["description"], "")
+            self.assertIsNone(result["total_count"])
+            self.assertEqual(result["repositories"][0]["topics"], [])
+            self.assertIsNone(result["repositories"][0]["stars"])
+            self.assertIsNone(result["repositories"][0]["license_spdx"])
+        finally:
+            agent.SEARCH_CALLS, agent.RESEARCH_CALLS = previous_search, previous_research
+
+    def test_repository_inspection_normalizes_malformed_metadata(self) -> None:
+        previous = (agent.RESEARCH_CALLS, agent.REPO_INSPECTIONS, dict(agent.INSPECTED_REPOS))
+        try:
+            agent.RESEARCH_CALLS = 0
+            agent.REPO_INSPECTIONS = 0
+            agent.INSPECTED_REPOS.clear()
+            meta = {"license": "invalid", "default_branch": [], "description": 7, "topics": "bad"}
+            with mock.patch.object(agent, "github_get", side_effect=[meta, {}, {}]):
+                result = agent.inspect_open_source({"full_name": "owner/repo"})
+            self.assertEqual(result["description"], "")
+            self.assertEqual(result["default_branch"], "main")
+            self.assertEqual(result["topics"], [])
+            self.assertIsNone(result["license_spdx"])
+        finally:
+            agent.RESEARCH_CALLS, agent.REPO_INSPECTIONS = previous[0], previous[1]
+            agent.INSPECTED_REPOS.clear()
+            agent.INSPECTED_REPOS.update(previous[2])
+
+    def test_provider_retry_defers_before_finalization_reserve(self) -> None:
+        with mock.patch.object(agent, "_execution_deadline", return_value=2000), \
+             mock.patch.object(agent, "_time_reserve_seconds", return_value=900), \
+             mock.patch.object(agent.time, "time", return_value=1000):
+            self.assertTrue(agent.should_defer_provider_retry(101))
+            self.assertFalse(agent.should_defer_provider_retry(50))
+        with mock.patch.object(agent, "_execution_deadline", side_effect=ValueError("bad deadline")):
+            self.assertTrue(agent.should_defer_provider_retry(1))
+
+    def test_invalid_checkpoint_is_quarantined_without_reupload(self) -> None:
+        original = (agent.ACCOUNT, agent.TOKEN, agent.CHECKPOINT, agent.REPORT, agent.USAGE_LEDGER)
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                agent.ACCOUNT = "test-account"
+                agent.TOKEN = "test-token"
+                agent.CHECKPOINT = root / "checkpoint.json"
+                agent.REPORT = root / "report.json"
+                agent.USAGE_LEDGER = root / "usage.json"
+                agent.CHECKPOINT.write_text("{broken", encoding="utf-8")
+                with mock.patch.object(agent, "load_usage_ledger"):
+                    self.assertEqual(agent.main(), 1)
+                self.assertFalse(agent.CHECKPOINT.exists())
+                self.assertTrue((root / "checkpoint.json.invalid").exists())
+                report = json.loads(agent.REPORT.read_text(encoding="utf-8"))
+                self.assertEqual(report["status"], "invalid_checkpoint")
+        finally:
+            agent.ACCOUNT, agent.TOKEN, agent.CHECKPOINT, agent.REPORT, agent.USAGE_LEDGER = original
+
+    def test_read_file_rejects_invalid_utf8_without_spending_budget(self) -> None:
+        path = agent.ROOT / "src" / "invalid-utf8.txt"
+        path.write_bytes(b"\xff\xfe")
+        before = agent.FILE_READ_CALLS
+        attempts_before = agent.FILE_READ_ATTEMPTS
+        with self.assertRaisesRegex(ValueError, "valid UTF-8"):
+            agent.read_file({"path": "src/invalid-utf8.txt"})
+        self.assertEqual(agent.FILE_READ_CALLS, before)
+        self.assertEqual(agent.FILE_READ_ATTEMPTS, attempts_before + 1)
+
+    def test_read_open_source_file_rejects_invalid_utf8(self) -> None:
+        agent.INSPECTED_REPOS["owner/repo"] = {"license": "MIT", "branch": "main"}
+        with mock.patch.object(agent, "github_get", return_value={
+            "type": "file", "encoding": "base64",
+            "content": base64.b64encode(b"\xff").decode("ascii"),
+        }):
+            with self.assertRaisesRegex(ValueError, "valid UTF-8"):
+                agent.read_open_source_file({"full_name": "owner/repo", "path": "src/index.ts"})
+
+    def test_checkpoint_directory_is_rejected_as_non_file(self) -> None:
+        original = agent.CHECKPOINT
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                agent.CHECKPOINT = Path(temp) / "checkpoint.json"
+                agent.CHECKPOINT.mkdir()
+                with self.assertRaisesRegex(RuntimeError, "not a regular file"):
+                    agent.load_checkpoint()
+        finally:
+            agent.CHECKPOINT = original
+
+    def test_usage_ledger_rejects_non_finite_json_numbers(self) -> None:
+        original = agent.USAGE_LEDGER
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                agent.USAGE_LEDGER = Path(temp) / "usage.json"
+                today = agent.time.strftime("%Y-%m-%d", agent.time.gmtime())
+                agent.USAGE_LEDGER.write_text(
+                    '{"utc_date":"' + today + '","model":"' + agent.MODEL + '","estimated_neurons":NaN}',
+                    encoding="utf-8",
+                )
+                agent.load_usage_ledger()
+                self.assertEqual(agent.TOKEN_USAGE["requests"], 0)
+        finally:
+            agent.USAGE_LEDGER = original
+
+    def test_read_files_defers_oversized_combined_responses(self) -> None:
+        paths = []
+        for index in range(3):
+            path = agent.ROOT / "src" / f"large-{index}.ts"
+            path.write_text("x" * 40_000, encoding="utf-8")
+            paths.append(f"src/large-{index}.ts")
+        attempts_before = agent.FILE_READ_ATTEMPTS
+        reads_before = agent.FILE_READ_CALLS
+        result = agent.read_files({"paths": paths})
+        self.assertTrue(result["deferred"])
+        self.assertEqual(len(result["files"]), 3)
+        self.assertEqual(agent.FILE_READ_CALLS, reads_before)
+        self.assertEqual(agent.FILE_READ_ATTEMPTS, attempts_before)
+
+    def test_prompt_compaction_uses_size_limit_before_message_limit(self) -> None:
+        messages = [
+            {"role": "system", "content": "system"},
+            {"role": "user", "content": "task"},
+        ]
+        for index in range(5):
+            call_id = f"call-{index}"
+            messages.append({"role": "assistant", "tool_calls": [
+                {"id": call_id, "function": {"name": "read_file", "arguments": "{}"}}
+            ]})
+            messages.append({"role": "tool", "tool_call_id": call_id, "content": "x" * 60_000})
+        self.assertEqual(len(messages), 12)
+        compacted = agent.compact_messages(messages, {})
+        self.assertLess(len(compacted), len(messages))
+        self.assertLess(
+            len(json.dumps(compacted, ensure_ascii=False, separators=(",", ":"))),
+            agent.MAX_PROMPT_CHARS,
+        )
+
+    def test_safe_path_rejects_ambiguous_and_oversized_path_strings(self) -> None:
+        for raw in ("src//file.ts", "src/./file.ts", "src/file\nname.ts", "src/" + "a" * 1001):
+            with self.subTest(path=raw[:40]):
+                with self.assertRaises(ValueError):
+                    agent.safe_path(raw)
 
 if __name__ == "__main__":
     unittest.main()

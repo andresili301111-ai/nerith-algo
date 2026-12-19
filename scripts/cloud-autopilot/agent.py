@@ -5,9 +5,11 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 import os
 import pathlib
 import re
+import ssl
 import subprocess
 import sys
 import time
@@ -16,9 +18,10 @@ import urllib.parse
 import urllib.request
 
 from durable_state import (
-    append_jsonl, atomic_write_json, failure_fingerprint, missing_required_checks,
+    MAX_CHECKPOINT_BYTES, append_jsonl, atomic_write_json, failure_fingerprint, missing_required_checks,
     incomplete_plan_tasks, phase_for_tool, retry_delay, transition_phase,
-    validate_checkpoint, validate_plan_update,
+    validate_checkpoint, validate_plan_update, classify_provider_error,
+    extract_provider_error_detail, selected_provider_headers, provider_retry_after,
 )
 
 ROOT = pathlib.Path.cwd().resolve()
@@ -30,9 +33,31 @@ TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0, "estimated_prompt_tok
                "estimated_neurons": 0.0, "requests": 0, "usage_source": "pending"}
 MAX_PROMPT_TOOL_CYCLES = 3
 MAX_COMPLETION_TOKENS = 1200
+MAX_PROVIDER_ATTEMPTS = 5
+PROVIDER_RETRY_BASE_SECONDS = 5.0
+PROVIDER_RETRY_MAX_SECONDS = 300.0
 MODEL_INPUT_NEURONS_PER_MILLION = 5500
 MODEL_OUTPUT_NEURONS_PER_MILLION = 36400
-DAILY_NEURON_BUDGET = max(0, int(os.environ.get("NERITH_DAILY_NEURON_BUDGET", "0")))
+
+
+def _reject_nonfinite_json_constant(value: str):
+    raise ValueError(f"Non-finite JSON number is not permitted: {value}")
+
+
+def _strict_json_loads(value):
+    return json.loads(value, parse_constant=_reject_nonfinite_json_constant)
+
+
+def _read_daily_neuron_budget() -> int:
+    """Read an optional local override without allowing malformed env to crash import."""
+    try:
+        value = int(os.environ.get("NERITH_DAILY_NEURON_BUDGET", "0") or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return min(1_000_000_000_000, max(0, value))
+
+
+DAILY_NEURON_BUDGET = _read_daily_neuron_budget()
 USAGE_LEDGER = pathlib.Path(os.environ.get("NERITH_USAGE_LEDGER_PATH", "/tmp/nerith-autopilot-usage.json"))
 ACCOUNT = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
 TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
@@ -42,15 +67,20 @@ MODEL = "@cf/zai-org/glm-4.7-flash"
 MAX_TURNS = 40
 MAX_TOOL_CALLS = 72
 MAX_FILES = 180
+MAX_DISCOVERY_ENTRIES = 5_000
 MAX_FILE_BYTES = 80_000
 MAX_WRITE_BYTES = 120_000
 MAX_TOTAL_CONTEXT = 500_000
+MAX_READ_FILES_RESPONSE_BYTES = 100_000
+MAX_PROMPT_CHARS = 250_000
 MAX_WRITES = 8
 MAX_TOTAL_WRITTEN = 450_000
 MAX_RESEARCH_CALLS = 6
 MAX_SEARCH_CALLS = 1
 MAX_REPO_INSPECTIONS = 2
 MAX_FILE_READ_CALLS = 24
+MAX_FILE_READ_ATTEMPTS = 48
+MAX_TOTAL_ATTEMPT_BYTES = 1_000_000
 MAX_OPEN_SOURCE_FILE_READS = 3
 ALLOWED_ROOTS = ("src", "tests", "docs")
 PROTECTED_WRITE_PATHS = {"tests/test_cloud_autopilot_agent.py"}
@@ -68,6 +98,8 @@ CURRENT_CHANGE_CHECKS: list[dict] = []
 WRITE_COUNT = 0
 WRITTEN_BYTES = 0
 READ_BYTES = 0
+READ_ATTEMPT_BYTES = 0
+FILE_READ_ATTEMPTS = 0
 RESEARCH_CALLS = 0
 SEARCH_CALLS = 0
 REPO_INSPECTIONS = 0
@@ -136,14 +168,16 @@ HARD SAFETY, LEGAL AND REPOSITORY BOUNDARIES
 """
 
 def safe_path(raw: str, *, writing: bool = False) -> pathlib.Path:
-    if not isinstance(raw, str) or not raw or "\\" in raw or "\x00" in raw:
+    if (not isinstance(raw, str) or not raw or len(raw) > 1000 or "\\" in raw
+            or any(ord(char) < 32 for char in raw)):
         raise ValueError("Invalid relative path")
+    raw_parts = raw.split("/")
     rel = pathlib.PurePosixPath(raw)
-    if rel.is_absolute() or any(p in ("", ".", "..") for p in rel.parts):
+    if rel.is_absolute() or any(part in ("", ".", "..") for part in raw_parts):
         raise ValueError("Absolute paths and traversal are blocked")
     if any(p.lower() in EXCLUDED or p.lower().startswith(".env") for p in rel.parts):
         raise ValueError("Protected path")
-    if rel.parts[0] not in ALLOWED_ROOTS:
+    if not rel.parts or rel.parts[0] not in ALLOWED_ROOTS:
         raise ValueError("Path is outside the agent's allowed source roots")
     if writing and rel.as_posix() in PROTECTED_WRITE_PATHS:
         raise ValueError("Agent safety tests are immutable to the model")
@@ -151,7 +185,7 @@ def safe_path(raw: str, *, writing: bool = False) -> pathlib.Path:
     current = ROOT
     for part in rel.parts:
         current = current / part
-        if current.exists() and current.is_symlink():
+        if current.is_symlink():
             raise ValueError("Symlinks are blocked")
     if not path.resolve(strict=False).is_relative_to(ROOT):
         raise ValueError("Path escapes workspace")
@@ -195,17 +229,31 @@ def list_files(_args: dict) -> dict:
     LIST_FILES_CALLED = True
     found = []
     total = 0
+    visited_entries = 0
     for root_name in ALLOWED_ROOTS:
         base = ROOT / root_name
-        if not base.is_dir():
+        if base.is_symlink() or not base.is_dir():
             continue
-        for path in sorted(base.rglob("*")):
-            if len(found) >= MAX_FILES or total >= MAX_TOTAL_CONTEXT:
-                return {"files": found, "truncated": True}
+        for path in base.rglob("*"):
+            visited_entries += 1
+            if (visited_entries > MAX_DISCOVERY_ENTRIES
+                    or len(found) >= MAX_FILES or total >= MAX_TOTAL_CONTEXT):
+                return {"files": found, "truncated": True, "total_bytes": total}
             if not path.is_file() or path.is_symlink():
                 continue
             rel = path.relative_to(ROOT)
+            if "\\" in rel.as_posix() or any(ord(char) < 32 for char in rel.as_posix()):
+                continue
             if len(rel.parts) > 10:
+                continue
+            current = ROOT
+            has_symlink_parent = False
+            for part in rel.parts[:-1]:
+                current = current / part
+                if current.is_symlink():
+                    has_symlink_parent = True
+                    break
+            if has_symlink_parent:
                 continue
             if any(part.lower() in EXCLUDED or part.lower().startswith(".env") for part in rel.parts):
                 continue
@@ -217,26 +265,44 @@ def list_files(_args: dict) -> dict:
                 continue
             found.append(rel.as_posix())
             total += size
-    return {"files": found, "truncated": False, "total_bytes": total}
+    return {
+        "files": found,
+        "truncated": len(found) >= MAX_FILES or total >= MAX_TOTAL_CONTEXT
+                    or visited_entries >= MAX_DISCOVERY_ENTRIES,
+        "total_bytes": total,
+    }
 
 def read_file(args: dict) -> dict:
-    global READ_BYTES, FILE_READ_CALLS
+    global READ_BYTES, FILE_READ_CALLS, READ_ATTEMPT_BYTES, FILE_READ_ATTEMPTS
     path = safe_path(args.get("path"))
     cache_key = path.relative_to(ROOT).as_posix()
     cached = READ_FILE_CACHE.get(cache_key)
     if cached is not None:
         return dict(cached)
+    if FILE_READ_ATTEMPTS >= MAX_FILE_READ_ATTEMPTS:
+        raise ValueError("Project file-read attempt budget exhausted; stop retrying unreadable files.")
     if FILE_READ_CALLS >= MAX_FILE_READ_CALLS:
         raise ValueError(
             "Project file-read call budget exhausted. Do not retry read_file; "
             "use the source already returned and proceed with implementation or finish."
         )
-    data = path.read_bytes()
+    FILE_READ_ATTEMPTS += 1
+    try:
+        with path.open("rb") as handle:
+            data = handle.read(MAX_FILE_BYTES + 1)
+    except FileNotFoundError as error:
+        raise ValueError("File disappeared before it could be read") from error
+    READ_ATTEMPT_BYTES += len(data)
+    if READ_ATTEMPT_BYTES > MAX_TOTAL_ATTEMPT_BYTES:
+        raise ValueError("Total attempted file-read byte budget exhausted")
     if len(data) > MAX_FILE_BYTES or b"\0" in data:
         raise ValueError("File is too large or binary")
     if READ_BYTES + len(data) > MAX_TOTAL_CONTEXT:
         raise ValueError("Agent read-context budget exhausted")
-    content = data.decode("utf-8")
+    try:
+        content = data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError("Project file is not valid UTF-8 text") from error
     if looks_secret(content):
         raise ValueError("Potential secret detected; file withheld")
     result = {"path": cache_key, "content": content, "sha256": hashlib.sha256(data).hexdigest()}
@@ -255,13 +321,36 @@ def read_files(args: dict) -> dict:
     if len(set(paths)) != len(paths):
         raise ValueError("Duplicate paths are not needed; each path may appear once")
     results = []
+    candidates = []
+    total_bytes = 0
     for raw in paths:
+        try:
+            path = safe_path(raw)
+            if not path.is_file():
+                raise ValueError("Path is not a regular file")
+            size = path.stat().st_size
+            candidates.append((raw, size))
+            total_bytes += size
+        except Exception as error:
+            results.append({"path": raw, "error": f"{type(error).__name__}: {str(error)[:300]}"})
+    if total_bytes > MAX_READ_FILES_RESPONSE_BYTES:
+        return {
+            "deferred": True,
+            "files": [{"path": raw, "size_bytes": size} for raw, size in candidates],
+            "errors": results,
+            "message": (
+                "Combined file contents exceed the safe single-response limit. "
+                "No file contents were read; call read_file for selected paths individually."
+            ),
+        }
+    for raw, _size in candidates:
         try:
             results.append(read_file({"path": raw}))
         except Exception as error:
             results.append({"path": raw, "error": f"{type(error).__name__}: {str(error)[:300]}"})
     return {"files": results, "new_files_read": FILE_READ_CALLS,
-            "remaining_file_reads": max(0, MAX_FILE_READ_CALLS - FILE_READ_CALLS)}
+            "remaining_file_reads": max(0, MAX_FILE_READ_CALLS - FILE_READ_CALLS),
+            "remaining_read_attempts": max(0, MAX_FILE_READ_ATTEMPTS - FILE_READ_ATTEMPTS)}
 
 
 def normalize_write_content(value) -> str:
@@ -303,7 +392,7 @@ def tool_recovery_hint(name: str, error_type: str, error_message: str) -> str:
             return "Fallback: reread the exact file, confirm the unique target text and current SHA-256, then retry once with the precise replacement. Do not broaden the edit silently."
         if "content must be" in message or "content blocks" in message or "plain utf-8" in message:
             return ("Fallback: resend the complete file content as one plain JSON string. "
-                    "If the text cannot be represented faithfully, do not write; explain the blocker and finish.")
+                    "If the text cannot be represented faithfully, stop safely; do not write, and explain the blocker.")
         if "compare-before-write" in message or "compare-before-edit" in message:
             return "Fallback: reread this exact file once, then retry with its newly returned SHA-256."
         if "secret" in message or "binary" in message:
@@ -331,7 +420,17 @@ def write_file(args: dict) -> dict:
     if WRITE_COUNT >= MAX_WRITES or WRITTEN_BYTES + len(encoded) > MAX_TOTAL_WRITTEN:
         raise ValueError("Agent write budget exhausted")
     path = safe_path(raw, writing=True)
-    old = path.read_bytes() if path.exists() else None
+    old = None
+    old_mode = None
+    if path.exists():
+        try:
+            old_mode = path.stat().st_mode & 0o777
+            with path.open("rb") as handle:
+                old = handle.read(MAX_FILE_BYTES + 1)
+        except FileNotFoundError as error:
+            raise ValueError("File disappeared before compare-before-write") from error
+        if len(old) > MAX_FILE_BYTES:
+            raise ValueError("Existing file exceeds the safe compare-before-write read limit")
     if old is None:
         if expected not in (None, ""):
             raise ValueError("New files must not supply an expected hash")
@@ -343,13 +442,33 @@ def write_file(args: dict) -> dict:
             raise ValueError("Compare-before-write failed: file changed; read it again")
         if b"\0" in old or looks_secret(old.decode("utf-8", errors="replace")):
             raise ValueError("Potential secret or binary file; write refused")
-    temp = path.with_name(path.name + ".nerith-tmp")
-    if temp.exists() or temp.is_symlink():
-        raise ValueError("Temporary path already exists")
-    temp.write_text(content, encoding="utf-8", newline="")
-    os.replace(temp, path)
+    import tempfile
+    fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".nerith-tmp", dir=str(path.parent))
+    temp = pathlib.Path(temp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if old_mode is not None:
+            os.chmod(temp, old_mode)
+        os.replace(temp, path)
+        try:
+            directory_fd = os.open(str(path.parent), os.O_RDONLY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+        except OSError:
+            pass
+    except BaseException:
+        try:
+            temp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     READ_FILE_CACHE.pop(path.relative_to(ROOT).as_posix(), None)
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    digest = hashlib.sha256(encoded).hexdigest()
     WRITE_COUNT += 1
     WRITTEN_BYTES += len(encoded)
     CURRENT_CHANGE_CHECKS.clear()
@@ -380,7 +499,7 @@ def edit_file(args: dict) -> dict:
     return result
 
 def run_check(args: dict, report: dict | None = None) -> dict:
-    name = args.get("name")
+    name = args.get("name") if isinstance(args, dict) else None
     commands = {
         "doctor": ["npm", "run", "doctor"],
         "build": ["npm", "run", "build"],
@@ -388,7 +507,7 @@ def run_check(args: dict, report: dict | None = None) -> dict:
         "bundle": ["npm", "run", "check:bundle"],
         "diff": ["git", "diff", "--check"],
     }
-    if name not in commands:
+    if not isinstance(name, str) or name not in commands:
         raise ValueError("Only doctor, build, e2e, bundle and diff checks are available")
     if name in {"doctor", "diff"} and WRITE_COUNT == 0 and not (report or {}).get("changed"):
         raise ValueError("Run doctor and diff only after a source edit; finish without edits if no change is warranted")
@@ -399,9 +518,28 @@ def run_check(args: dict, report: dict | None = None) -> dict:
                            "WINDIR", "COMSPEC", "PATHEXT", "PLAYWRIGHT_BROWSERS_PATH"}}
     safe_env.update({"CI": "true", "NO_COLOR": "1"})
     try:
+        deadline = _execution_deadline()
+    except ValueError as error:
+        outcome = {"check": name, "success": False, "exit_code": None,
+                   "output": str(error)}
+        CHECK_RESULTS.append(outcome)
+        CURRENT_CHANGE_CHECKS.append(outcome)
+        return outcome
+    reserve = _time_reserve_seconds()
+    timeout_seconds = 900
+    if deadline:
+        remaining = deadline - time.time() - reserve
+        if remaining <= 1:
+            outcome = {"check": name, "success": False, "exit_code": None,
+                       "output": "Skipped: workflow deadline reserve leaves no safe time for this check."}
+            CHECK_RESULTS.append(outcome)
+            CURRENT_CHANGE_CHECKS.append(outcome)
+            return outcome
+        timeout_seconds = max(1, min(timeout_seconds, int(remaining)))
+    try:
         result = subprocess.run(commands[name], cwd=ROOT, env=safe_env, text=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                timeout=900, check=False)
+                                timeout=timeout_seconds, check=False)
         output = result.stdout[-14000:]
         outcome = {"check": name, "success": result.returncode == 0,
                    "exit_code": result.returncode, "output": output}
@@ -410,13 +548,14 @@ def run_check(args: dict, report: dict | None = None) -> dict:
         if isinstance(output, bytes):
             output = output.decode("utf-8", errors="replace")
         outcome = {"check": name, "success": False, "exit_code": None,
-                   "output": (output + "\nCheck timed out after 900 seconds.")[-14000:]}
+                   "output": (output + f"\nCheck timed out after {timeout_seconds} seconds.")[-14000:]}
     CHECK_RESULTS.append(outcome)
     CURRENT_CHANGE_CHECKS.append(outcome)
     return outcome
 
 def github_get(path: str) -> dict:
-    if not path.startswith("/") or ".." in path:
+    if (not isinstance(path, str) or not path.startswith("/") or ".." in path
+            or "\\" in path or "\x00" in path or "#" in path or len(path) > 2000):
         raise ValueError("Invalid GitHub API path")
     request = urllib.request.Request("https://api.github.com" + path, headers={
         "Accept": "application/vnd.github+json",
@@ -424,7 +563,30 @@ def github_get(path: str) -> dict:
         "User-Agent": "NERITH-Cloud-Autopilot",
     })
     with urllib.request.urlopen(request, timeout=20) as response:
-        return json.loads(response.read(1_500_000))
+        raw = response.read(1_500_001)
+    if len(raw) > 1_500_000:
+        raise ValueError("GitHub API response exceeds the 1.5 MiB inspection limit")
+    try:
+        payload = _strict_json_loads(raw)
+    except (UnicodeDecodeError, ValueError, RecursionError) as error:
+        raise ValueError("GitHub API returned malformed JSON") from error
+    if not isinstance(payload, dict):
+        raise ValueError("GitHub API returned a non-object response")
+    return payload
+
+def _github_text(value, limit: int = 500) -> str:
+    return value[:limit] if isinstance(value, str) else ""
+
+
+def _github_topics(value) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [topic[:80] for topic in value if isinstance(topic, str)][:10]
+
+
+def _github_count(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
 
 def search_open_source(args: dict) -> dict:
     global RESEARCH_CALLS, SEARCH_CALLS
@@ -440,23 +602,34 @@ def search_open_source(args: dict) -> dict:
     params = urllib.parse.urlencode({"q": query.strip() + " archived:false",
                                      "sort": "updated", "order": "desc", "per_page": 6})
     payload = github_get("/search/repositories?" + params)
+    repositories = payload.get("items", [])
+    if not isinstance(repositories, list):
+        raise ValueError("GitHub repository search returned malformed items")
     items = []
-    for item in payload.get("items", [])[:6]:
+    for item in repositories[:6]:
+        if not isinstance(item, dict):
+            continue
+        full_name = item.get("full_name")
+        if (not isinstance(full_name, str) or len(full_name) > 200
+            or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", full_name)):
+            continue
         license_data = item.get("license") or {}
+        if not isinstance(license_data, dict):
+            license_data = {}
         items.append({
-            "full_name": item.get("full_name"),
-            "description": (item.get("description") or "")[:500],
-            "url": item.get("html_url"),
-            "stars": item.get("stargazers_count"),
-            "language": item.get("language"),
-            "license_spdx": license_data.get("spdx_id"),
-            "license_name": license_data.get("name"),
-            "pushed_at": item.get("pushed_at"),
-            "archived": item.get("archived"),
-            "default_branch": item.get("default_branch"),
-            "topics": (item.get("topics") or [])[:10],
+            "full_name": full_name,
+            "description": _github_text(item.get("description")),
+            "url": _github_text(item.get("html_url"), 1000),
+            "stars": _github_count(item.get("stargazers_count")),
+            "language": _github_text(item.get("language"), 80),
+            "license_spdx": _github_text(license_data.get("spdx_id"), 80) or None,
+            "license_name": _github_text(license_data.get("name"), 120),
+            "pushed_at": _github_text(item.get("pushed_at"), 64),
+            "archived": item.get("archived") if isinstance(item.get("archived"), bool) else None,
+            "default_branch": _github_text(item.get("default_branch"), 200),
+            "topics": _github_topics(item.get("topics")),
         })
-    return {"query": query, "total_count": payload.get("total_count", 0), "repositories": items}
+    return {"query": query, "total_count": _github_count(payload.get("total_count", 0)), "repositories": items}
 
 def inspect_open_source(args: dict) -> dict:
     global RESEARCH_CALLS, REPO_INSPECTIONS
@@ -465,37 +638,42 @@ def inspect_open_source(args: dict) -> dict:
     if RESEARCH_CALLS >= MAX_RESEARCH_CALLS:
         raise ValueError("Open-source research budget exhausted")
     full_name = args.get("full_name")
-    if not isinstance(full_name, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", full_name):
+    if (not isinstance(full_name, str) or len(full_name) > 200
+            or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", full_name)):
         raise ValueError("Repository must be specified as owner/name")
     RESEARCH_CALLS += 1
     REPO_INSPECTIONS += 1
     meta = github_get("/repos/" + full_name)
     license_data = meta.get("license") or {}
-    INSPECTED_REPOS[full_name] = {
-        "license": license_data.get("spdx_id"),
-        "branch": meta.get("default_branch") or "main",
-    }
+    if not isinstance(license_data, dict):
+        license_data = {}
+    default_branch = _github_text(meta.get("default_branch"), 200) or "main"
+    license_spdx = _github_text(license_data.get("spdx_id"), 80) or None
+    INSPECTED_REPOS[full_name] = {"license": license_spdx, "branch": default_branch}
     result = {
-        "full_name": meta.get("full_name"),
-        "description": (meta.get("description") or "")[:500],
-        "url": meta.get("html_url"),
-        "stars": meta.get("stargazers_count"),
-        "forks": meta.get("forks_count"),
-        "language": meta.get("language"),
-        "license_spdx": license_data.get("spdx_id"),
-        "license_name": license_data.get("name"),
-        "pushed_at": meta.get("pushed_at"),
-        "archived": meta.get("archived"),
-        "default_branch": meta.get("default_branch"),
-        "topics": (meta.get("topics") or [])[:10],
+        "full_name": _github_text(meta.get("full_name"), 200) or full_name,
+        "description": _github_text(meta.get("description")),
+        "url": _github_text(meta.get("html_url"), 1000),
+        "stars": _github_count(meta.get("stargazers_count")),
+        "forks": _github_count(meta.get("forks_count")),
+        "language": _github_text(meta.get("language"), 80),
+        "license_spdx": license_spdx,
+        "license_name": _github_text(license_data.get("name"), 120),
+        "pushed_at": _github_text(meta.get("pushed_at"), 64),
+        "archived": meta.get("archived") if isinstance(meta.get("archived"), bool) else None,
+        "default_branch": default_branch,
+        "topics": _github_topics(meta.get("topics")),
     }
     for filename, key, limit in (("README.md", "readme_excerpt", 6000),
                                  ("package.json", "package_excerpt", 3500)):
         try:
             item = github_get("/repos/" + full_name + "/contents/" + filename)
-            raw = base64.b64decode(item.get("content", "")).decode("utf-8", errors="replace")
+            if not isinstance(item, dict) or item.get("type") != "file" or item.get("encoding") != "base64":
+                result[key] = None
+                continue
+            raw = base64.b64decode(item.get("content", ""), validate=True).decode("utf-8", errors="replace")
             result[key] = raw[:limit]
-        except (urllib.error.HTTPError, KeyError, ValueError):
+        except (urllib.error.HTTPError, KeyError, ValueError, TypeError):
             result[key] = None
     return result
 
@@ -505,7 +683,8 @@ def read_open_source_file(args: dict) -> dict:
         raise ValueError("Open-source source-file read budget exhausted")
     full_name = args.get("full_name")
     raw_path = args.get("path")
-    if not isinstance(full_name, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", full_name):
+    if (not isinstance(full_name, str) or len(full_name) > 200
+            or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", full_name)):
         raise ValueError("Repository must be specified as owner/name")
     inspected = INSPECTED_REPOS.get(full_name)
     if not inspected:
@@ -513,10 +692,12 @@ def read_open_source_file(args: dict) -> dict:
     license_id = inspected.get("license")
     if license_id not in PERMISSIVE_LICENSES:
         raise ValueError("Source reuse is blocked because the repository does not have a GitHub-reported allowlisted permissive SPDX license")
-    if not isinstance(raw_path, str) or not raw_path or len(raw_path) > 180 or "\\" in raw_path:
+    if (not isinstance(raw_path, str) or not raw_path or len(raw_path) > 180
+            or "\\" in raw_path or any(ord(char) < 32 for char in raw_path)):
         raise ValueError("Invalid source file path")
+    raw_parts = raw_path.split("/")
     path = pathlib.PurePosixPath(raw_path)
-    if path.is_absolute() or any(part in ("", ".", "..") for part in path.parts):
+    if path.is_absolute() or any(part in ("", ".", "..") for part in raw_parts):
         raise ValueError("Absolute paths and traversal are blocked")
     if RESEARCH_CALLS >= MAX_RESEARCH_CALLS:
         raise ValueError("Open-source research budget exhausted")
@@ -525,12 +706,18 @@ def read_open_source_file(args: dict) -> dict:
     encoded_path = urllib.parse.quote(path.as_posix(), safe="/")
     ref = urllib.parse.quote(inspected.get("branch", "main"), safe="")
     item = github_get("/repos/" + full_name + "/contents/" + encoded_path + "?ref=" + ref)
-    if item.get("type") != "file" or item.get("encoding") != "base64":
+    if not isinstance(item, dict) or item.get("type") != "file" or item.get("encoding") != "base64":
         raise ValueError("Only ordinary base64-encoded text files can be inspected")
-    data = base64.b64decode(item.get("content", ""))
+    try:
+        data = base64.b64decode(item.get("content", ""), validate=True)
+    except (ValueError, TypeError) as error:
+        raise ValueError("GitHub returned malformed base64 source content") from error
     if len(data) > 20_000 or b"\0" in data:
         raise ValueError("Open-source file exceeds the 20 KiB text inspection limit or is binary")
-    content = data.decode("utf-8")
+    try:
+        content = data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError("Open-source file is not valid UTF-8 text") from error
     if looks_secret(content):
         raise ValueError("Potential secret or credential example detected; file withheld")
     return {"full_name": full_name, "path": path.as_posix(), "license_spdx": license_id,
@@ -576,15 +763,21 @@ TOOLS = [
 ]
 
 class QuotaExhausted(RuntimeError):
-    """The account's daily Workers AI allowance is unavailable."""
+    """The account's Workers AI usage or billing allowance is unavailable."""
 
 
 class ProviderBackoffDeferred(RuntimeError):
-    """The provider requested a wait longer than this runner should occupy."""
+    """A transient provider failure needs a checkpointed retry in a later run."""
 
-    def __init__(self, delay_seconds: float) -> None:
-        self.delay_seconds = delay_seconds
-        super().__init__(f"Cloudflare requested Retry-After {delay_seconds:.1f}s; checkpointing and deferring instead of retrying early.")
+    def __init__(self, delay_seconds: float, diagnostic: dict | None = None) -> None:
+        self.delay_seconds = max(0.0, float(delay_seconds))
+        self.diagnostic = diagnostic or {}
+        super().__init__(
+            f"Cloudflare temporarily refused inference; checkpointed retry is deferred "
+            f"for {self.delay_seconds:.1f}s. "
+            f"Category: {self.diagnostic.get('category', 'transient')}; "
+            f"HTTP: {self.diagnostic.get('http_status', 'unknown')}."
+        )
 
 
 class QuotaBudgetReached(RuntimeError):
@@ -595,32 +788,81 @@ class TimeBudgetReached(RuntimeError):
     """The workflow's reserved execution window is nearly exhausted."""
 
 
+def _execution_deadline() -> int:
+    raw = os.environ.get("NERITH_DEADLINE_EPOCH", "0")
+    try:
+        deadline = int(raw or 0)
+    except (TypeError, ValueError, OverflowError) as error:
+        raise ValueError("NERITH_DEADLINE_EPOCH must be a valid Unix timestamp") from error
+    if deadline < 0:
+        raise ValueError("NERITH_DEADLINE_EPOCH cannot be negative")
+    return deadline
+
+
+def _time_reserve_seconds() -> int:
+    try:
+        reserve = int(os.environ.get("NERITH_TIME_RESERVE_SECONDS", "900") or 900)
+    except (TypeError, ValueError, OverflowError):
+        reserve = 900
+    return min(3600, max(60, reserve))
+
+
 def enforce_time_budget() -> None:
-    deadline = int(os.environ.get("NERITH_DEADLINE_EPOCH", "0") or 0)
-    reserve = max(60, int(os.environ.get("NERITH_TIME_RESERVE_SECONDS", "900") or 900))
+    try:
+        deadline = _execution_deadline()
+    except ValueError as error:
+        raise TimeBudgetReached(str(error)) from error
+    reserve = _time_reserve_seconds()
     if deadline and time.time() >= deadline - reserve:
         raise TimeBudgetReached("Autopilot reached its safe execution deadline; checkpoint saved for a later run.")
 
 
 def estimate_neurons(prompt_tokens: int, completion_tokens: int) -> float:
     """Estimate model Neurons from Cloudflare published per-token rates."""
-    return (max(0, prompt_tokens) * MODEL_INPUT_NEURONS_PER_MILLION
-            + max(0, completion_tokens) * MODEL_OUTPUT_NEURONS_PER_MILLION) / 1_000_000
+    for value in (prompt_tokens, completion_tokens):
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 100_000_000:
+            raise ValueError("Token counts must be non-negative integers within safe bounds")
+    return (prompt_tokens * MODEL_INPUT_NEURONS_PER_MILLION
+            + completion_tokens * MODEL_OUTPUT_NEURONS_PER_MILLION) / 1_000_000
 
 
 def load_usage_ledger() -> None:
     """Restore same-UTC-day usage accumulated by earlier iterations in this job."""
     global TOKEN_USAGE
     today = time.strftime("%Y-%m-%d", time.gmtime())
+    if USAGE_LEDGER.is_symlink():
+        TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0,
+                       "estimated_prompt_tokens": 0, "estimated_neurons": 0.0,
+                       "requests": 0, "usage_source": "pending"}
+        save_usage_ledger()
+        return
     if USAGE_LEDGER.is_file():
         try:
-            saved = json.loads(USAGE_LEDGER.read_text(encoding="utf-8"))
-            if saved.get("utc_date") == today:
-                for key in TOKEN_USAGE:
-                    if key in saved:
-                        TOKEN_USAGE[key] = saved[key]
+            with USAGE_LEDGER.open("rb") as handle:
+                raw = handle.read(256_001)
+            if len(raw) > 256_000:
+                raise ValueError("Usage ledger exceeds the 256 KiB safety limit")
+            saved = _strict_json_loads(raw.decode("utf-8"))
+            if isinstance(saved, dict) and saved.get("utc_date") == today and saved.get("model") == MODEL:
+                restored = {}
+                for key in ("prompt_tokens", "completion_tokens", "estimated_prompt_tokens", "requests"):
+                    value = saved.get(key, 0)
+                    maximum = 1_000_000_000 if key == "requests" else 1_000_000_000_000
+                    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= maximum:
+                        raise ValueError("Invalid usage ledger counter")
+                    restored[key] = value
+                neurons = saved.get("estimated_neurons", 0.0)
+                if (isinstance(neurons, bool) or not isinstance(neurons, (int, float))
+                        or not math.isfinite(neurons) or not 0 <= neurons <= 1_000_000_000_000):
+                    raise ValueError("Invalid usage ledger Neuron estimate")
+                source = saved.get("usage_source", "pending")
+                if not isinstance(source, str) or len(source) > 64:
+                    raise ValueError("Invalid usage ledger source")
+                restored["estimated_neurons"] = float(neurons)
+                restored["usage_source"] = source
+                TOKEN_USAGE.update(restored)
                 return
-        except (OSError, ValueError, TypeError):
+        except (OSError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
             pass
     TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0,
                    "estimated_prompt_tokens": 0, "estimated_neurons": 0.0,
@@ -655,14 +897,8 @@ def completion_budget(prompt_tokens: int) -> int:
 
 
 def is_daily_quota_error(status: int, detail: str) -> bool:
-    text = detail.lower()
-    markers = ("daily quota", "daily limit", "daily_limit_exceeded",
-               "quota exceeded", "quota_exceeded", "quota_limit",
-               "neuron limit", "neurons limit", "daily neuron", "daily neurons",
-               "neuron allowance", "neurons allowance", "insufficient neurons",
-               "not enough neurons", "insufficient credits", "billing limit",
-               "exceeded your plan", "resource exhausted", "usage limit for the day")
-    return any(marker in text for marker in markers)
+    """Compatibility helper: true only for explicit daily or account allowance errors."""
+    return classify_provider_error(status, detail) in ("daily_quota", "account_quota")
 
 
 def tool_error_metadata(output: dict, error_type: str | None = None,
@@ -683,10 +919,18 @@ def mark_turn_limit(report: dict) -> None:
 
 def compact_messages(messages: list, report: dict) -> list:
     """Keep the system/task and latest complete tool cycles to reduce repeated prompt tokens."""
-    if len(messages) <= 12:
+    if (not isinstance(messages, list) or len(messages) < 2
+            or any(not isinstance(item, dict) for item in messages[:2])
+            or messages[0].get("role") != "system"
+            or messages[1].get("role") not in {"user", "assistant"}):
+        raise ValueError("Conversation must contain valid system and task messages")
+    if any(not isinstance(item, dict) for item in messages):
+        raise ValueError("Conversation is malformed; refusing unsafe prompt compaction")
+    serialized_chars = len(json.dumps(messages, ensure_ascii=False, separators=(",", ":")))
+    if len(messages) <= 12 and serialized_chars <= MAX_PROMPT_CHARS:
         return messages
     starts = [i for i, item in enumerate(messages)
-              if item.get("role") == "assistant" and item.get("tool_calls")]
+              if isinstance(item, dict) and item.get("role") == "assistant" and item.get("tool_calls")]
     start = starts[max(0, len(starts) - MAX_PROMPT_TOOL_CYCLES)] if starts else max(2, len(messages) - 8)
     progress = {"completed_tools": TOOL_HISTORY[-12:],
                 "changed_files": report.get("changed", []),
@@ -694,45 +938,175 @@ def compact_messages(messages: list, report: dict) -> list:
                 "phase_state": report.get("phase_state", {"phase": "planning", "sequence": 0}),
                 "engineering_plan": report.get("plan", []),
                 "unfinished_plan_tasks": incomplete_plan_tasks(report.get("plan")) if report.get("plan") else []}
-    return [messages[0], messages[1],
-            {"role": "user", "content": "Compact progress state; reread files when exact content is needed: "
-             + json.dumps(progress, ensure_ascii=False, separators=(",", ":"))},
-            *messages[start:]]
+    progress_message = {
+        "role": "user",
+        "content": "Compact progress state; reread files when exact content is needed: "
+                   + json.dumps(progress, ensure_ascii=False, separators=(",", ":")),
+    }
+    compacted = [messages[0], messages[1], progress_message, *messages[start:]]
+    if starts:
+        keep_cycles = min(MAX_PROMPT_TOOL_CYCLES, len(starts))
+        while len(json.dumps(compacted, ensure_ascii=False, separators=(",", ":"))) > MAX_PROMPT_CHARS and keep_cycles > 1:
+            keep_cycles -= 1
+            start = starts[-keep_cycles]
+            compacted = [messages[0], messages[1], progress_message, *messages[start:]]
+    return compacted
+
+
+def checkpoint_message_snapshot(messages: list) -> list:
+    """Make an interrupted tool-call batch API-valid without mutating live state."""
+    snapshot = [dict(message) if isinstance(message, dict) else message for message in messages]
+    pending: dict[str, str] = {}
+    for message in snapshot:
+        if not isinstance(message, dict):
+            raise ValueError("Cannot checkpoint a malformed conversation message")
+        role = message.get("role")
+        if role == "assistant" and message.get("tool_calls"):
+            if pending:
+                raise ValueError("Cannot checkpoint overlapping assistant tool-call batches")
+            calls = message["tool_calls"]
+            if not isinstance(calls, list):
+                raise ValueError("Cannot checkpoint malformed tool calls")
+            for call in calls:
+                if not isinstance(call, dict) or not isinstance(call.get("id"), str) or not call["id"]:
+                    raise ValueError("Cannot checkpoint a tool call without an ID")
+                if call["id"] in pending:
+                    raise ValueError("Cannot checkpoint duplicate tool-call IDs")
+                function = call.get("function")
+                name = function.get("name", "unknown") if isinstance(function, dict) else "unknown"
+                pending[call["id"]] = str(name)
+        elif role == "tool":
+            call_id = message.get("tool_call_id")
+            if call_id not in pending:
+                raise ValueError("Cannot checkpoint an unmatched tool response")
+            del pending[call_id]
+        elif role in {"assistant", "user", "system"} and pending:
+            raise ValueError("Cannot checkpoint a conversation with an unfinished earlier tool batch")
+    if pending:
+        for call_id, name in pending.items():
+            snapshot.append({
+                "role": "tool", "tool_call_id": call_id,
+                "content": json.dumps({
+                    "error": f"Execution of {name} was interrupted before a result was checkpointed.",
+                    "recovery": "No result is available. Reinspect current state before deciding whether to retry.",
+                }, ensure_ascii=False),
+            })
+    return snapshot
 
 
 def save_checkpoint(messages: list, report: dict, *, event_kind: str = "checkpoint_saved") -> None:
-    """Persist the complete resumable conversation and append a durable audit event."""
-    payload = {"version": CHECKPOINT_VERSION, "messages": messages, "report": report}
+    """Persist a bounded, API-valid conversation and append a durable audit event."""
+    snapshot = checkpoint_message_snapshot(messages)
+    payload = {"version": CHECKPOINT_VERSION, "messages": snapshot, "report": report}
+    encoded = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    if len(encoded) > 5_000_000:
+        raise ValueError("Autopilot checkpoint exceeds the 5 MiB safe-write limit")
+    validate_checkpoint(payload, CHECKPOINT_VERSION)
     atomic_write_json(CHECKPOINT, payload)
-    append_jsonl(EVENT_LOG, {
-        "kind": event_kind,
-        "model": MODEL,
-        "status": report.get("status"),
-        "message_count": len(messages),
-        "tool_calls": report.get("tool_calls", 0),
-        "changed": sorted(set(report.get("changed", []))),
-        "last_tool": ({key: (report.get("tool_history") or [])[-1][key]
-                       for key in ("tool", "success", "error_type")
-                       if key in (report.get("tool_history") or [])[-1]}
-                      if report.get("tool_history") else None),
-        "consecutive_tool_errors": report.get("consecutive_tool_errors", 0),
-        "phase_state": report.get("phase_state", {"phase": "planning", "sequence": 0}),
-    })
+    try:
+        append_jsonl(EVENT_LOG, {
+            "kind": event_kind,
+            "model": MODEL,
+            "status": report.get("status"),
+            "message_count": len(snapshot),
+            "tool_calls": report.get("tool_calls", 0),
+            "changed": sorted(set(report.get("changed", []))),
+            "last_tool": ({key: (report.get("tool_history") or [])[-1][key]
+                           for key in ("tool", "success", "error_type")
+                           if key in (report.get("tool_history") or [])[-1]}
+                          if report.get("tool_history") else None),
+            "consecutive_tool_errors": report.get("consecutive_tool_errors", 0),
+            "phase_state": report.get("phase_state", {"phase": "planning", "sequence": 0}),
+        })
+    except (OSError, ValueError, TypeError) as error:
+        # The checkpoint is already durable; a secondary event-log failure must
+        # not turn a successful checkpoint into a lost-work agent failure.
+        print(f"Warning: checkpoint saved but event journal append failed: {type(error).__name__}")
 
 
 def load_checkpoint() -> tuple[list | None, dict | None]:
+    if CHECKPOINT.is_symlink():
+        raise RuntimeError("Autopilot checkpoint is a symlink; refusing to read external state")
+    if CHECKPOINT.exists() and not CHECKPOINT.is_file():
+        raise RuntimeError("Autopilot checkpoint path is not a regular file")
     if not CHECKPOINT.is_file():
         return None, None
     try:
-        payload = json.loads(CHECKPOINT.read_text(encoding="utf-8"))
-        return validate_checkpoint(payload, CHECKPOINT_VERSION)
-    except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError) as error:
+        with CHECKPOINT.open("rb") as handle:
+            raw = handle.read(5_000_001)
+        if len(raw) > MAX_CHECKPOINT_BYTES:
+            raise ValueError("Autopilot checkpoint exceeds the 5 MiB size limit")
+        payload = _strict_json_loads(raw.decode("utf-8"))
+        messages, report = validate_checkpoint(payload, CHECKPOINT_VERSION)
+        if report.get("model") not in (None, MODEL):
+            raise ValueError("Checkpoint model does not match the configured Cloudflare model")
+        return messages, report
+    except (OSError, UnicodeError, ValueError, TypeError, RecursionError) as error:
         raise RuntimeError(f"Autopilot checkpoint validation failed; refusing unsafe resume: {error}") from error
+
+
+def record_provider_failure(report: dict, diagnostic: dict, delay_seconds: float | None = None) -> None:
+    """Persist bounded, credential-free provider diagnostics before any retry or exit."""
+    attempts = report.setdefault("provider_diagnostics", [])
+    if not isinstance(attempts, list):
+        attempts = []
+        report["provider_diagnostics"] = attempts
+    attempts.append(diagnostic)
+    del attempts[:-12]
+    if delay_seconds is not None:
+        existing = report.get("provider_not_before_epoch", 0.0)
+        try:
+            existing = float(existing or 0.0)
+        except (TypeError, ValueError, OverflowError):
+            existing = 0.0
+        if not math.isfinite(existing) or existing < 0:
+            existing = 0.0
+        not_before = time.time() + max(0.0, delay_seconds)
+        report["provider_not_before_epoch"] = max(existing, not_before)
+        try:
+            not_before_utc = time.strftime(
+                "%Y-%m-%dT%H:%M:%SZ", time.gmtime(report["provider_not_before_epoch"])
+            )
+        except (OverflowError, OSError, ValueError):
+            not_before_utc = "beyond-supported-calendar-range"
+        report["provider_retry"] = {
+            "delay_seconds": round(delay_seconds, 2),
+            "not_before_utc": not_before_utc,
+            "category": diagnostic.get("category", "transient"),
+        }
+
+
+def should_defer_provider_retry(delay_seconds: float) -> bool:
+    """Do not spend the workflow's reserved finalization window sleeping for a retry."""
+    try:
+        delay = float(delay_seconds)
+    except (TypeError, ValueError, OverflowError):
+        return True
+    if not math.isfinite(delay) or delay < 0:
+        return True
+    try:
+        deadline = _execution_deadline()
+    except ValueError:
+        return True
+    return bool(deadline and time.time() + delay >= deadline - _time_reserve_seconds())
+
+
+def reject_provider_payload(messages: list, report: dict, reason: str) -> None:
+    """Persist a bounded diagnostic and resumable state before rejecting bad provider data."""
+    diagnostic = {
+        "category": "malformed_provider_response",
+        "http_status": 200,
+        "detail": str(reason)[:500],
+    }
+    record_provider_failure(report, diagnostic)
+    save_checkpoint(messages, report, event_kind="provider_malformed_response")
+    raise RuntimeError("Cloudflare AI returned an invalid response: " + str(reason)[:500])
 
 
 def call_model(messages: list, report: dict) -> dict:
     # A long run may cross 00:00 UTC; refresh the ledger before every inference.
     load_usage_ledger()
+    report["token_usage"] = TOKEN_USAGE
     url = f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}/ai/v1/chat/completions"
     request_messages = compact_messages(messages, report)
     payload_body = {"model": MODEL, "messages": request_messages, "tools": TOOLS,
@@ -745,26 +1119,110 @@ def call_model(messages: list, report: dict) -> dict:
     TOKEN_USAGE["estimated_prompt_tokens"] += prompt_estimate
     request = urllib.request.Request(url, data=encoded, headers={
         "Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json",
+        "Accept": "application/json", "User-Agent": "NERITH-Cloud-Autopilot",
     }, method="POST")
-    for attempt in range(4):
+
+    for attempt in range(MAX_PROVIDER_ATTEMPTS):
         try:
             with urllib.request.urlopen(request, timeout=180) as response:
-                payload = json.loads(response.read(2_000_000))
+                raw_response = response.read(2_000_000)
+                try:
+                    payload = _strict_json_loads(raw_response)
+                except (UnicodeDecodeError, ValueError, TypeError, RecursionError) as error:
+                    reject_provider_payload(messages, report, "response body is not valid UTF-8 JSON")
+            if not isinstance(payload, dict):
+                reject_provider_payload(messages, report, "top-level JSON value is not an object")
             if payload.get("success") is False:
-                detail = json.dumps(payload.get("errors", []), ensure_ascii=False)
-                if is_daily_quota_error(200, detail):
-                    raise QuotaExhausted("Cloudflare Workers AI daily quota exhausted: " + detail[:1000])
+                detail = extract_provider_error_detail(
+                    raw_response.decode("utf-8", errors="replace")
+                )
+                category = classify_provider_error(200, detail)
+                diagnostic = {
+                    "category": category, "http_status": 200,
+                    "detail": detail[:1200],
+                    "headers": selected_provider_headers(response.headers),
+                    "attempt": attempt + 1,
+                }
+                if category in ("daily_quota", "account_quota"):
+                    record_provider_failure(report, diagnostic)
+                    save_checkpoint(messages, report, event_kind="provider_quota_rejected")
+                    raise QuotaExhausted(
+                        f"Cloudflare Workers AI {category.replace('_', ' ')} rejected inference: {detail[:1000]}"
+                    )
+                if category == "transient":
+                    provider_hint = provider_retry_after(response.headers)
+                    delay = (
+                        provider_hint if provider_hint is not None else min(
+                            PROVIDER_RETRY_MAX_SECONDS,
+                            PROVIDER_RETRY_BASE_SECONDS * (2 ** min(attempt, 6)),
+                        )
+                    )
+                    if delay > PROVIDER_RETRY_MAX_SECONDS or should_defer_provider_retry(delay):
+                        record_provider_failure(report, diagnostic, delay)
+                        save_checkpoint(messages, report, event_kind="provider_retry_deferred")
+                        raise ProviderBackoffDeferred(delay, diagnostic)
+                    if attempt == MAX_PROVIDER_ATTEMPTS - 1:
+                        deferred_delay = max(60.0, delay)
+                        record_provider_failure(report, diagnostic, deferred_delay)
+                        save_checkpoint(messages, report, event_kind="provider_retry_deferred")
+                        raise ProviderBackoffDeferred(deferred_delay, diagnostic)
+                    record_provider_failure(report, diagnostic, delay)
+                    save_checkpoint(messages, report, event_kind="provider_retry")
+                    time.sleep(delay)
+                    continue
+                record_provider_failure(report, diagnostic)
+                save_checkpoint(messages, report, event_kind="provider_api_error")
                 raise RuntimeError("Cloudflare AI request failed: " + detail[:1200])
+
             result = payload.get("result", payload)
+            if not isinstance(result, dict):
+                reject_provider_payload(messages, report, "result field is not an object")
             if "choices" not in result and "choices" in payload:
                 result = payload
-            if not result.get("choices"):
-                raise RuntimeError("Cloudflare AI returned no chat completion choices")
+            choices = result.get("choices")
+            if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+                reject_provider_payload(messages, report, "choices is missing or malformed")
+            message = choices[0].get("message")
+            if (not isinstance(message, dict) or message.get("role") not in (None, "assistant")
+                    or (message.get("content") is not None and not isinstance(message.get("content"), str))):
+                reject_provider_payload(messages, report, "assistant message is malformed")
+            raw_calls = message.get("tool_calls") or []
+            if not isinstance(raw_calls, list):
+                reject_provider_payload(messages, report, "tool_calls is not a list")
+            if len(raw_calls) > 1:
+                reject_provider_payload(messages, report, "multiple tool calls were returned despite sequential execution mode")
+            seen_call_ids = set()
+            for call in raw_calls:
+                if (not isinstance(call, dict) or not isinstance(call.get("id"), str)
+                        or not call["id"] or len(call["id"]) > 200 or call["id"] in seen_call_ids
+                        or (call.get("type") is not None and call.get("type") != "function")
+                        or not isinstance(call.get("function"), dict)
+                        or not isinstance(call["function"].get("name"), str)
+                        or not call["function"]["name"] or len(call["function"]["name"]) > 80
+                        or not isinstance(call["function"].get("arguments"), str)
+                        or len(call["function"]["arguments"]) > 100_000):
+                    reject_provider_payload(messages, report, "tool call structure or ID is invalid")
+                seen_call_ids.add(call["id"])
+                try:
+                    call_args = _strict_json_loads(call["function"]["arguments"])
+                except (TypeError, ValueError, RecursionError):
+                    reject_provider_payload(messages, report, "tool call arguments are not valid JSON")
+                if not isinstance(call_args, dict):
+                    reject_provider_payload(messages, report, "tool call arguments are not a JSON object")
             usage = result.get("usage") or payload.get("usage") or {}
-            prompt_tokens = int(usage.get("prompt_tokens") or 0)
-            completion_tokens = int(usage.get("completion_tokens") or 0)
-            message = result["choices"][0]["message"]
-            if prompt_tokens > 0 and completion_tokens >= 0:
+            if not isinstance(usage, dict):
+                usage = {}
+            raw_prompt_tokens = usage.get("prompt_tokens")
+            raw_completion_tokens = usage.get("completion_tokens")
+            valid_usage = (
+                isinstance(raw_prompt_tokens, int) and not isinstance(raw_prompt_tokens, bool)
+                and 0 < raw_prompt_tokens <= 100_000_000
+                and isinstance(raw_completion_tokens, int) and not isinstance(raw_completion_tokens, bool)
+                and 0 <= raw_completion_tokens <= 100_000_000
+            )
+            prompt_tokens = raw_prompt_tokens if valid_usage else 0
+            completion_tokens = raw_completion_tokens if valid_usage else 0
+            if valid_usage:
                 TOKEN_USAGE["prompt_tokens"] += prompt_tokens
                 TOKEN_USAGE["completion_tokens"] += completion_tokens
                 billed_prompt, billed_completion = prompt_tokens, completion_tokens
@@ -779,32 +1237,122 @@ def call_model(messages: list, report: dict) -> dict:
             )
             TOKEN_USAGE["requests"] = int(TOKEN_USAGE.get("requests", 0)) + 1
             save_usage_ledger()
+            report["token_usage"] = TOKEN_USAGE
+            report.pop("provider_not_before_epoch", None)
+            report.pop("provider_retry", None)
             return message
+
         except QuotaExhausted:
             raise
+        except ProviderBackoffDeferred:
+            raise
         except urllib.error.HTTPError as error:
-            detail = error.read(3000).decode("utf-8", errors="replace")
-            if is_daily_quota_error(error.code, detail):
+            try:
+                body = error.read(6000).decode("utf-8", errors="replace")
+            finally:
+                error.close()
+            detail = extract_provider_error_detail(body)
+            headers = selected_provider_headers(error.headers)
+            category = classify_provider_error(error.code, detail)
+            diagnostic = {
+                "category": category,
+                "http_status": error.code,
+                "detail": detail[:1200],
+                "headers": headers,
+                "attempt": attempt + 1,
+            }
+            if category in ("daily_quota", "account_quota"):
+                record_provider_failure(report, diagnostic)
+                save_checkpoint(messages, report, event_kind="provider_quota_rejected")
                 raise QuotaExhausted(
-                    f"Cloudflare Workers AI quota exhausted (HTTP {error.code}); paused without paid fallback."
+                    f"Cloudflare Workers AI {category.replace('_', ' ')} rejected inference "
+                    f"(HTTP {error.code}): {detail[:900]}"
                 ) from error
-            if error.code == 429:
-                if attempt == 3:
-                    raise RuntimeError("Temporary Cloudflare AI rate limit persisted after bounded retries.") from error
-                delay = retry_delay(attempt, error.headers.get("Retry-After"),
-                                    base_seconds=5.0, max_seconds=300.0)
-                if delay > 300.0:
-                    raise ProviderBackoffDeferred(delay) from error
+
+            if category == "transient":
+                retry_after = headers.get("retry-after")
+                provider_hint = provider_retry_after(error.headers)
+                delay = (
+                    provider_hint if provider_hint is not None else retry_delay(
+                        attempt, retry_after,
+                        base_seconds=PROVIDER_RETRY_BASE_SECONDS,
+                        max_seconds=PROVIDER_RETRY_MAX_SECONDS,
+                    )
+                )
+                if delay > PROVIDER_RETRY_MAX_SECONDS or should_defer_provider_retry(delay):
+                    record_provider_failure(report, diagnostic, delay)
+                    save_checkpoint(messages, report, event_kind="provider_retry_deferred")
+                    raise ProviderBackoffDeferred(delay, diagnostic) from error
+                if attempt == MAX_PROVIDER_ATTEMPTS - 1:
+                    deferred_delay = max(60.0, delay)
+                    record_provider_failure(report, diagnostic, deferred_delay)
+                    save_checkpoint(messages, report, event_kind="provider_retry_deferred")
+                    raise ProviderBackoffDeferred(deferred_delay, diagnostic) from error
+                record_provider_failure(report, diagnostic, delay)
+                save_checkpoint(messages, report, event_kind="provider_rate_limited")
                 time.sleep(delay)
                 continue
-            if error.code not in (500, 502, 503, 504) or attempt == 3:
-                raise RuntimeError(f"Cloudflare AI HTTP {error.code}: {detail[:1200]}") from error
-            time.sleep(min(2 ** (attempt + 1), 8))
-        except urllib.error.URLError:
-            if attempt == 3:
-                raise
-            time.sleep(min(2 ** (attempt + 1), 8))
-    raise RuntimeError("Cloudflare AI retry budget exhausted")
+
+            record_provider_failure(report, diagnostic)
+            save_checkpoint(messages, report, event_kind="provider_fatal_http_error")
+            raise RuntimeError(
+                f"Cloudflare AI {category} response (HTTP {error.code}): {detail[:1200]}; "
+                f"headers={json.dumps(headers, ensure_ascii=False)}"
+            ) from error
+
+        except urllib.error.URLError as error:
+            reason = getattr(error, "reason", error)
+            detail = str(reason)[:500]
+            permanent_transport_error = (
+                isinstance(reason, ssl.SSLCertVerificationError)
+                or any(marker in detail.lower() for marker in (
+                    "certificate_verify_failed", "unknown url type", "no host given",
+                ))
+            )
+            if permanent_transport_error:
+                diagnostic = {
+                    "category": "transport_configuration",
+                    "http_status": None,
+                    "detail": detail,
+                    "attempt": attempt + 1,
+                }
+                record_provider_failure(report, diagnostic)
+                save_checkpoint(messages, report, event_kind="provider_transport_configuration_error")
+                raise RuntimeError("Cloudflare AI transport configuration failed: " + detail[:500]) from error
+            diagnostic = {
+                "category": "network_transient",
+                "http_status": None,
+                "detail": detail,
+                "attempt": attempt + 1,
+            }
+            delay = min(PROVIDER_RETRY_BASE_SECONDS * (2 ** attempt), 60.0)
+            if attempt == MAX_PROVIDER_ATTEMPTS - 1 or should_defer_provider_retry(delay):
+                delay = max(60.0, delay) if attempt == MAX_PROVIDER_ATTEMPTS - 1 else delay
+                record_provider_failure(report, diagnostic, delay)
+                save_checkpoint(messages, report, event_kind="provider_retry_deferred")
+                raise ProviderBackoffDeferred(delay, diagnostic) from error
+            record_provider_failure(report, diagnostic, delay)
+            save_checkpoint(messages, report, event_kind="provider_network_error")
+            time.sleep(delay)
+
+        except (TimeoutError, ConnectionError) as error:
+            diagnostic = {
+                "category": "network_transient",
+                "http_status": None,
+                "detail": str(error)[:500],
+                "attempt": attempt + 1,
+            }
+            delay = min(PROVIDER_RETRY_BASE_SECONDS * (2 ** attempt), 60.0)
+            if attempt == MAX_PROVIDER_ATTEMPTS - 1 or should_defer_provider_retry(delay):
+                delay = max(60.0, delay) if attempt == MAX_PROVIDER_ATTEMPTS - 1 else delay
+                record_provider_failure(report, diagnostic, delay)
+                save_checkpoint(messages, report, event_kind="provider_retry_deferred")
+                raise ProviderBackoffDeferred(delay, diagnostic) from error
+            record_provider_failure(report, diagnostic, delay)
+            save_checkpoint(messages, report, event_kind="provider_network_error")
+            time.sleep(delay)
+
+    raise RuntimeError("Cloudflare AI retry loop ended without a completion")
 
 def main() -> int:
     if not ACCOUNT or not TOKEN:
@@ -828,7 +1376,32 @@ def main() -> int:
         {"role":"system","content":SYSTEM},
         {"role":"user","content":user_request},
     ]
-    resumed_messages, resumed_report = load_checkpoint()
+    try:
+        resumed_messages, resumed_report = load_checkpoint()
+    except RuntimeError as error:
+        # A corrupt checkpoint must not be uploaded and selected forever by the
+        # workflow's automatic-resume logic. Preserve it locally for diagnosis.
+        try:
+            if CHECKPOINT.exists() or CHECKPOINT.is_symlink():
+                os.replace(CHECKPOINT, CHECKPOINT.with_name(CHECKPOINT.name + ".invalid"))
+        except OSError:
+            pass
+        invalid_report = {
+            "model": MODEL,
+            "status": "invalid_checkpoint",
+            "summary": str(error)[:3000],
+            "changed": [],
+            "checks": [],
+            "current_change_checks": [],
+            "token_usage": TOKEN_USAGE,
+        }
+        try:
+            save_usage_ledger()
+            atomic_write_json(REPORT, invalid_report)
+        except (OSError, ValueError, TypeError):
+            pass
+        print(json.dumps(invalid_report, ensure_ascii=False, indent=2))
+        return 1
     if resumed_messages is not None:
         messages = resumed_messages
     report = {"model": MODEL, "status": "started", "summary": "", "changed": [],
@@ -846,35 +1419,56 @@ def main() -> int:
         report["summary"] = "Resumed from a saved checkpoint."
         report.setdefault("phase_state", {"phase": "planning", "sequence": 0, "history": []})
         TOOL_HISTORY.extend(resumed_report.get("tool_history", [])[-36:])
+    report["token_usage"] = TOKEN_USAGE
     session_start_writes = WRITE_COUNT
     session_start_checks = len(CHECK_RESULTS)
     tool_call_count = 0
     last_tool_error_signature = (resumed_report or {}).get("last_tool_error_signature")
     consecutive_tool_errors = int((resumed_report or {}).get("consecutive_tool_errors", 0) or 0)
     try:
+        # A manual resume must never violate the provider's previous Retry-After.
+        not_before = float(report.get("provider_not_before_epoch", 0.0) or 0.0)
+        remaining_backoff = max(0.0, not_before - time.time())
+        if remaining_backoff > 0:
+            diagnostic = (report.get("provider_diagnostics") or [{}])[-1]
+            raise ProviderBackoffDeferred(remaining_backoff, diagnostic)
         for _ in range(MAX_TURNS):
             enforce_time_budget()
             message = call_model(messages, report)
             messages.append(message)
+            if not isinstance(message, dict):
+                raise RuntimeError("Cloudflare AI returned a malformed message")
             calls = message.get("tool_calls") or []
+            if not isinstance(calls, list):
+                raise RuntimeError("Cloudflare AI returned malformed tool_calls")
             if not calls:
-                report["status"] = "no_tool_call"
-                report["summary"] = (message.get("content") or "Model ended without invoking finish.")[:4000]
+                report["status"] = "turn_limit"
+                report["summary"] = (message.get("content") or "Model ended without invoking finish; checkpointing for a bounded resume.")[:4000]
+                report["checkpoint_saved"] = True
+                save_checkpoint(messages, report, event_kind="model_returned_without_tool")
                 break
             for call in calls:
                 tool_call_count += 1
+                if not isinstance(call, dict) or not isinstance(call.get("function"), dict):
+                    raise RuntimeError("Cloudflare AI returned a malformed tool call structure")
+                if not isinstance(call.get("id"), str) or not call["id"]:
+                    raise RuntimeError("Cloudflare AI returned a tool call without an ID")
                 if tool_call_count > MAX_TOOL_CALLS:
                     report["status"] = "tool_budget_exhausted"
                     report["summary"] = "The agent reached its bounded tool-call budget; the same task will resume in a fresh bounded session."
-                    messages.append({"role": "tool", "tool_call_id": call.get("id", ""),
+                    messages.append({"role": "tool", "tool_call_id": call["id"],
                                      "content": json.dumps({"error": "Per-session tool-call budget reached; resume from checkpoint."})})
                     break
-                name = call.get("function", {}).get("name")
+                name = call["function"].get("name")
+                if not isinstance(name, str) or not name:
+                    raise RuntimeError("Cloudflare AI returned a tool call without a function name")
                 args = {}
                 error_type = None
                 error_message = None
                 try:
-                    args = json.loads(call.get("function", {}).get("arguments") or "{}")
+                    args = _strict_json_loads(call["function"].get("arguments") or "{}")
+                    if not isinstance(args, dict):
+                        raise ValueError("Tool arguments must decode to a JSON object")
                     if name == "list_files":
                         output = list_files(args)
                     elif name == "read_files":
@@ -969,8 +1563,13 @@ def main() -> int:
     except ProviderBackoffDeferred as error:
         report["status"] = "provider_backoff_deferred"
         report["summary"] = str(error)[:2000]
+        report["provider_retry"] = {
+            **(report.get("provider_retry") or {}),
+            "delay_seconds": round(error.delay_seconds, 2),
+            "category": error.diagnostic.get("category", "transient"),
+        }
         report["checkpoint_saved"] = True
-        save_checkpoint(messages, report)
+        save_checkpoint(messages, report, event_kind="provider_retry_deferred")
     except QuotaBudgetReached as error:
         report["status"] = "budget_target_reached"
         report["summary"] = str(error)[:2000]
@@ -984,6 +1583,11 @@ def main() -> int:
     except Exception as error:
         report["status"] = "error"
         report["summary"] = str(error)[:3000]
+        try:
+            save_checkpoint(messages, report, event_kind="agent_error_checkpoint")
+            report["checkpoint_saved"] = True
+        except Exception as checkpoint_error:
+            report["checkpoint_error"] = f"{type(checkpoint_error).__name__}: {str(checkpoint_error)[:300]}"
         raise
     finally:
         report["changed"] = sorted(set(report["changed"]))
@@ -1027,13 +1631,14 @@ def main() -> int:
         return 76 if report["status"] in ("turn_limit", "tool_budget_exhausted") else 1
     if report["status"] != "finished":
         return 1
-    if report["status"] == "finished" and CHECKPOINT.exists():
-        CHECKPOINT.unlink()
     if report["changed"]:
-        required = {item["check"] for item in CURRENT_CHANGE_CHECKS if item["success"]}
+        required = {item.get("check") for item in CURRENT_CHANGE_CHECKS
+                    if isinstance(item, dict) and item.get("success") is True}
         if not {"doctor", "diff"}.issubset(required):
             print("Changed files were not verified by both doctor and diff; refusing to publish a PR.")
             return 1
+    if CHECKPOINT.exists():
+        CHECKPOINT.unlink()
     return 0
 
 if __name__ == "__main__":
