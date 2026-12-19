@@ -31,7 +31,15 @@ jobs:
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
       - name: Run full doctor validation
-        run: npm run doctor
+        run: node scripts/doctor.mjs --json > doctor-frontend-report.json
+      - name: Upload Doctor JSON report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nerith-doctor-frontend-report
+          path: doctor-frontend-report.json
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Upload production build
         uses: actions/upload-artifact@v7
         with:
@@ -55,6 +63,7 @@ jobs:
             echo ""
             echo "- Commit: $GITHUB_SHA"
             echo "- Trigger: $GITHUB_EVENT_NAME"
-            echo "- The doctor command runs build, bundle budget, browser regression tests, and npm audit."
+            echo "- Doctor runs build, bundle budget, Playwright, static analysis, and npm dependency audits."
+            echo "- The machine-readable Doctor report is attached as an artifact."
             echo "- Downloadable build and test evidence are attached as workflow artifacts when produced."
           } >> "$GITHUB_STEP_SUMMARY"
