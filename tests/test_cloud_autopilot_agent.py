@@ -434,11 +434,11 @@ class DurableAutopilotStateTests(unittest.TestCase):
             "https://api.cloudflare.com/test", 429, "rate limited",
             {"Retry-After": "600"}, io.BytesIO(b'{"error":"rate limit"}'),
         )
-        with mock.patch.object(agent, "load_usage_ledger"),
-             mock.patch.object(agent.urllib.request, "urlopen", side_effect=error) as request:
-            with self.assertRaises(agent.ProviderBackoffDeferred) as raised:
-                agent.call_model([{"role": "system", "content": "system"},
-                                  {"role": "user", "content": "task"}], {})
+        with mock.patch.object(agent, "load_usage_ledger"):
+            with mock.patch.object(agent.urllib.request, "urlopen", side_effect=error) as request:
+                with self.assertRaises(agent.ProviderBackoffDeferred) as raised:
+                    agent.call_model([{"role": "system", "content": "system"},
+                                      {"role": "user", "content": "task"}], {})
         self.assertEqual(raised.exception.delay_seconds, 600)
         self.assertEqual(request.call_count, 1)
     def test_retry_delay_uses_bounded_exponential_backoff(self) -> None:
