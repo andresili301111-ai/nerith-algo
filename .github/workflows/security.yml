@@ -27,13 +27,13 @@ jobs:
           report="$RUNNER_TEMP/gitleaks-report.json"
           touch "$report"
           set +e
-          docker run --rm -v "$PWD:/repo" -v "$report:/report.json" ghcr.io/gitleaks/gitleaks:latest detect \\
+          docker run --rm -v "$PWD:/repo" -v "$report:/report.json" ghcr.io/gitleaks/gitleaks:latest detect \
             --source=/repo --report-format=json --report-path=/report.json --redact --exit-code 1
           scan_status=$?
           set -e
           if [ -s "$report" ]; then
             echo "Gitleaks finding metadata (secret values are intentionally omitted):"
-            jq -r '.[] | "file=\\(.File) rule=\\(.RuleID) commit=\\(.Commit) lines=\\(.StartLine)-\\(.EndLine)"' "$report"
+            jq -r '.[] | "file=\(.File) rule=\(.RuleID) commit=\(.Commit) lines=\(.StartLine)-\(.EndLine)"' "$report"
           fi
           exit "$scan_status"
 
