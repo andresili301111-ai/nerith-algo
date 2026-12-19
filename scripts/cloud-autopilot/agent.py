@@ -15,9 +15,15 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from durable_state import (
+    append_jsonl, atomic_write_json, failure_fingerprint, retry_delay,
+    validate_checkpoint,
+)
+
 ROOT = pathlib.Path.cwd().resolve()
 REPORT = pathlib.Path(os.environ.get("NERITH_REPORT_PATH", "/tmp/nerith-autopilot-report.json"))
 CHECKPOINT = pathlib.Path(os.environ.get("NERITH_CHECKPOINT_PATH", "/tmp/nerith-autopilot-checkpoint.json"))
+EVENT_LOG = pathlib.Path(os.environ.get("NERITH_EVENT_LOG_PATH", str(CHECKPOINT.with_suffix(".events.jsonl"))))
 CHECKPOINT_VERSION = 1
 TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0, "estimated_prompt_tokens": 0,
                "estimated_neurons": 0.0, "requests": 0, "usage_source": "pending"}
@@ -572,9 +578,7 @@ def save_usage_ledger() -> None:
                "daily_budget_neurons": DAILY_NEURON_BUDGET or None,
                "budget_source": "optional_local_override" if DAILY_NEURON_BUDGET else "provider_enforced",
                **TOKEN_USAGE}
-    temporary = USAGE_LEDGER.with_suffix(".tmp")
-    temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(temporary, USAGE_LEDGER)
+    atomic_write_json(USAGE_LEDGER, payload)
 
 
 def completion_budget(prompt_tokens: int) -> int:
@@ -637,26 +641,27 @@ def compact_messages(messages: list, report: dict) -> list:
 
 
 def save_checkpoint(messages: list, report: dict) -> None:
-    CHECKPOINT.parent.mkdir(parents=True, exist_ok=True)
-    temporary = CHECKPOINT.with_suffix(".tmp")
-    temporary.write_text(json.dumps({"version": CHECKPOINT_VERSION,
-                                     "messages": messages, "report": report},
-                                    ensure_ascii=False), encoding="utf-8")
-    os.replace(temporary, CHECKPOINT)
+    """Persist the complete resumable conversation and append a durable audit event."""
+    payload = {"version": CHECKPOINT_VERSION, "messages": messages, "report": report}
+    atomic_write_json(CHECKPOINT, payload)
+    append_jsonl(EVENT_LOG, {
+        "kind": "checkpoint_saved",
+        "model": MODEL,
+        "status": report.get("status"),
+        "message_count": len(messages),
+        "tool_calls": report.get("tool_calls", 0),
+        "changed": sorted(set(report.get("changed", []))),
+    })
 
 
 def load_checkpoint() -> tuple[list | None, dict | None]:
     if not CHECKPOINT.is_file():
         return None, None
-    payload = json.loads(CHECKPOINT.read_text(encoding="utf-8"))
-    if payload.get("version") != CHECKPOINT_VERSION:
-        raise RuntimeError("Unsupported Autopilot checkpoint version; start a fresh run")
-    messages, report = payload.get("messages"), payload.get("report")
-    if not isinstance(messages, list) or not isinstance(report, dict):
-        raise RuntimeError("Autopilot checkpoint is malformed; refusing unsafe resume")
-    if not messages or messages[0].get("role") != "system":
-        raise RuntimeError("Autopilot checkpoint conversation is invalid")
-    return messages, report
+    try:
+        payload = json.loads(CHECKPOINT.read_text(encoding="utf-8"))
+        return validate_checkpoint(payload, CHECKPOINT_VERSION)
+    except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError) as error:
+        raise RuntimeError(f"Autopilot checkpoint validation failed; refusing unsafe resume: {error}") from error
 
 
 def call_model(messages: list, report: dict) -> dict:
@@ -720,10 +725,8 @@ def call_model(messages: list, report: dict) -> dict:
             if error.code == 429:
                 if attempt == 3:
                     raise RuntimeError("Temporary Cloudflare AI rate limit persisted after bounded retries.") from error
-                try:
-                    delay = min(30, max(2, int(error.headers.get("Retry-After", ""))))
-                except (TypeError, ValueError):
-                    delay = min(30, 5 * (attempt + 1))
+                delay = retry_delay(attempt, error.headers.get("Retry-After"),
+                                    base_seconds=5.0, max_seconds=300.0)
                 time.sleep(delay)
                 continue
             if error.code not in (500, 502, 503, 504) or attempt == 3:
@@ -776,8 +779,8 @@ def main() -> int:
     session_start_writes = WRITE_COUNT
     session_start_checks = len(CHECK_RESULTS)
     tool_call_count = 0
-    last_tool_error_signature = None
-    consecutive_tool_errors = 0
+    last_tool_error_signature = (resumed_report or {}).get("last_tool_error_signature")
+    consecutive_tool_errors = int((resumed_report or {}).get("consecutive_tool_errors", 0) or 0)
     try:
         for _ in range(MAX_TURNS):
             enforce_time_budget()
@@ -843,11 +846,8 @@ def main() -> int:
                     error_type, error_message = tool_error_metadata(output, error_type, error_message)
                     history_item["error_type"] = error_type
                     history_item["error_message"] = error_message
-                    signature = json.dumps(
-                        {"tool": name, "input": safe_input,
-                         "error_type": error_type, "error_message": error_message},
-                        sort_keys=True, ensure_ascii=False,
-                    )
+                    signature = failure_fingerprint(name or "unknown", safe_input,
+                                                    error_type or "ToolError", error_message or "")
                     if signature == last_tool_error_signature:
                         consecutive_tool_errors += 1
                     else:
@@ -857,8 +857,15 @@ def main() -> int:
                     last_tool_error_signature = None
                     consecutive_tool_errors = 0
                 TOOL_HISTORY.append(history_item)
+                report["last_tool_error_signature"] = last_tool_error_signature
+                report["consecutive_tool_errors"] = consecutive_tool_errors
                 messages.append({"role":"tool","tool_call_id":call.get("id",""),
                                  "content":json.dumps(output, ensure_ascii=False)})
+                # Commit every completed tool transition before asking the model
+                # for another action. A killed runner resumes after this action.
+                report["tool_calls"] = tool_call_count
+                report["tool_history"] = TOOL_HISTORY[-36:]
+                save_checkpoint(messages, report)
                 if consecutive_tool_errors >= 2:
                     report["status"] = "tool_error_loop"
                     report["summary"] = (
