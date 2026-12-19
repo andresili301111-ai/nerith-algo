@@ -348,8 +348,8 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
 
 
     def test_read_files_batches_multiple_paths_in_one_tool_call(self) -> None:
-        (agent.ROOT / "src" / "one.ts").write_text("export const one = 1;\\n", encoding="utf-8")
-        (agent.ROOT / "src" / "two.ts").write_text("export const two = 2;\\n", encoding="utf-8")
+        (agent.ROOT / "src" / "one.ts").write_text("export const one = 1;\n", encoding="utf-8")
+        (agent.ROOT / "src" / "two.ts").write_text("export const two = 2;\n", encoding="utf-8")
         result = agent.read_files({"paths": ["src/one.ts", "src/two.ts"]})
         self.assertEqual(len(result["files"]), 2)
         self.assertIn("one = 1", result["files"][0]["content"])
