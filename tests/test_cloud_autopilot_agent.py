@@ -407,8 +407,6 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         self.assertFalse(agent.looks_secret("risk-based position sizing"))
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 
@@ -492,6 +490,15 @@ class DurableAutopilotStateTests(unittest.TestCase):
         self.assertEqual(durable_state.missing_required_checks(checks, True), [])
         self.assertEqual(durable_state.missing_required_checks([], False), [])
 
+    def test_verification_checks_can_run_after_resume_without_session_writes(self) -> None:
+        completed = mock.Mock(returncode=0, stdout="doctor passed")
+        with mock.patch.object(agent.subprocess, "run", return_value=completed):
+            result = agent.run_check({"name": "doctor"}, {"changed": ["src/a.ts"]})
+        self.assertTrue(result["success"])
+
+    def test_verification_checks_without_changes_remain_rejected(self) -> None:
+        with self.assertRaisesRegex(ValueError, "only after a source edit"):
+            agent.run_check({"name": "doctor"}, {"changed": []})
     def test_finish_refuses_to_complete_before_required_checks(self) -> None:
         with self.assertRaisesRegex(ValueError, "Completion gate blocked"):
             agent.finish({"summary": "done"}, {"changed": ["src/a.ts"]})
@@ -506,3 +513,7 @@ class DurableAutopilotStateTests(unittest.TestCase):
         changed = durable_state.failure_fingerprint("write_file", {"path": "src/b.ts"}, "ValueError", "bad content")
         self.assertEqual(first, same)
         self.assertNotEqual(first, changed)
+
+
+if __name__ == "__main__":
+    unittest.main()
