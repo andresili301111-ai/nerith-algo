@@ -172,8 +172,11 @@ impl EffectHandler<AgentSession, AgentEffect> for AgentRuntime {
             return Err(anyhow!("Agent effects belong to a different session"));
         }
         for effect in effects {
-            if let AgentEffect::Message(message) = effect {
-                current.conversation.push(message.clone());
+            match effect {
+                AgentEffect::Message(message) => current.conversation.push(message.clone()),
+                AgentEffect::Usage(usage) => {
+                    let _ = usage;
+                }
             }
         }
         Ok(())
