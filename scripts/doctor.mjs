@@ -24,7 +24,6 @@ const commandRunners = {
   npx: (args, options) => spawnSync("npx", args, { ...options, shell: isWindows }),
   node: (args, options) => spawnSync("node", args, options),
   cargo: (args, options) => spawnSync("cargo", args, options),
-  "cargo-audit": (args, options) => spawnSync("cargo-audit", args, options),
   "cargo-deny": (args, options) => spawnSync("cargo-deny", args, options),
   arbitre: (args, options) => spawnSync("arbitre", args, options),
 };
@@ -401,8 +400,8 @@ const nativeChecks = [
   },
   {
     name: "Rust dependency vulnerability audit",
-    command: "cargo-audit",
-    args: ["--file", "src-tauri/Cargo.lock", "--deny", "warnings"],
+    command: "cargo",
+    args: ["audit", "--file", "src-tauri/Cargo.lock", "--deny", "warnings"],
     hint: "Review RustSec advisories and update affected crates where possible.",
     optional: true,
     timeout: 10 * 60 * 1000,
