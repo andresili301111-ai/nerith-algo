@@ -67,7 +67,16 @@ not supply a valid value, bounded exponential backoff is used. Daily quota
 classification remains separate from temporary HTTP 429 rate limiting.
 The model and provider are unchanged.
 
-### 6. Explicit lifecycle state machine and completion gate
+### 6. Exact-match source editing
+
+The agent now has an `edit_file` tool for localized changes. It requires the exact
+source SHA-256, a non-empty old-text span, and an expected replacement count.
+Zero or ambiguous matches are rejected. The edit then passes through the same
+path, secret, size, compare-before-write, and atomic replacement protections as
+whole-file writes. This reduces unnecessary full-file rewrites and helps keep
+model output smaller without weakening write validation.
+
+### 7. Explicit lifecycle state machine and completion gate
 
 The agent now records validated phase transitions across planning, discovery,
 implementation, verification, repair, blocked, and completed states. The phase
@@ -81,7 +90,7 @@ write invalidates the current-change check set, so stale green checks cannot
 authorize completion. The outer workflow still independently validates the
 report and runs its own final checks.
 
-### 7. Strict resume validation
+### 8. Strict resume validation
 
 Checkpoint structure is validated before resuming. Unsupported versions,
 invalid message entries, missing system context, and malformed report state
@@ -104,4 +113,4 @@ conversation.
 The regression suite covers numeric and HTTP-date retry headers, invalid
 headers, retry caps, atomic JSON state, append-only events, checkpoint
 validation, stable failure fingerprints, lifecycle transitions, non-regressing
-phase mapping, the finish gate, and the integrated agent checkpoint path. The repository CI remains the authority for the final result.
+phase mapping, exact-match edit safety, the finish gate, and the integrated agent checkpoint path. The repository CI remains the authority for the final result.
