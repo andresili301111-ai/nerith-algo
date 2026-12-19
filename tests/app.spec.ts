@@ -17,8 +17,10 @@ test("restored dashboard explains the local demo and exposes all workspace secti
   for (const section of ["Overview", "Strategies", "Builder", "Bots", "Markets", "Backtesting", "Integrations", "Settings"]) {
     await expect(navigation.getByRole("button", { name: section, exact: true })).toBeVisible();
   }
-  await expect(page.getByRole("button", { name: /Strategy library/ })).toBeVisible();
-  await expect(page.getByRole("button", { name: /Historical tests/ })).toBeVisible();
+  await expect(page.getByText("Stored locally", { exact: true })).toBeVisible();
+  await expect(page.getByText("CSV import", { exact: true })).toBeVisible();
+  await expect(page.getByText("Not connected", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Strategy library/ })).toHaveCount(0);
 });
 
 test("user can create and persist a strategy locally from Strategies", async ({ page }) => {
