@@ -142,9 +142,6 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
         raise ValueError("Autopilot checkpoint message count is outside safe bounds")
     if not isinstance(messages[0], dict) or messages[0].get("role") != "system":
         raise ValueError("Autopilot checkpoint conversation is invalid")
-    if not isinstance(messages[1], dict) or messages[1].get("role") not in {"user", "assistant"}:
-        raise ValueError("Autopilot checkpoint is missing its initial task message")
-
     allowed_roles = {"system", "user", "assistant", "tool"}
     pending_calls: dict[str, str] = {}
     for index, message in enumerate(messages):
@@ -194,6 +191,8 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
             raise ValueError("Autopilot checkpoint contains an incomplete tool-call cycle")
     if pending_calls:
         raise ValueError("Autopilot checkpoint ends with unanswered tool calls")
+    if messages[1].get("role") not in {"user", "assistant"}:
+        raise ValueError("Autopilot checkpoint is missing its initial task message")
 
     list_fields = ("changed", "checks", "current_change_checks", "tool_history", "provider_diagnostics")
     for field in list_fields:
