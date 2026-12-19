@@ -73,7 +73,7 @@ function App() {
             page === "Strategies" ? <StrategyWorkspace activeTab={strategyTab} onTabChange={setStrategyTab} /> :
             page === "Builder" ? <StrategyBuilder /> :
             page === "Backtesting" ? <BacktestingPage /> :
-            <ModulePage page={page} onNotice={setNotice} />}
+            <ModulePage page={page} />}
           <footer className="page-footer"><span>NERITH ALGO <span className="footer-separator">/</span> VERSION 0.2.0</span><span>Local desktop workspace</span></footer>
         </div>
       </main>
@@ -91,7 +91,11 @@ function Overview({ onCreate, onTest }: { onCreate: () => void; onTest: () => vo
       <button className="quick-start-card" onClick={onTest}><span className="quick-start-icon"><LineChart size={22} /></span><span className="quick-start-copy"><strong>Historical tests</strong><small>Import candle data and test a strategy locally.</small></span><ArrowRight size={19} /></button>
       <div className="quick-start-card static"><span className="quick-start-icon"><Bot size={22} /></span><span className="quick-start-copy"><strong>Bot execution</strong><small>Unavailable in this build. No orders can be placed.</small></span><span className="coming-label">LATER</span></div>
     </section>
-    <section className="compact-guide panel"><div className="panel-kicker">WORKFLOW</div><div className="workflow-steps"><div><span>01</span><strong>Create</strong><small>Build a strategy visually or in code.</small></div><div><span>02</span><strong>Test</strong><small>Check it against historical CSV data.</small></div><div><span>03</span><strong>Review</strong><small>Inspect results before considering next steps.</small></div></div></section>
+    <section className="workspace-status-grid" aria-label="Workspace status">
+      <article className="panel workspace-status-card"><span className="panel-kicker">STRATEGIES</span><strong>Stored locally</strong><small>Saved in this device's browser storage.</small></article>
+      <article className="panel workspace-status-card"><span className="panel-kicker">HISTORICAL DATA</span><strong>CSV import</strong><small>Backtests run locally on imported candles.</small></article>
+      <article className="panel workspace-status-card"><span className="panel-kicker">LIVE EXECUTION</span><strong>Not connected</strong><small>No exchange feed, live orders or bot runtime.</small></article>
+    </section>
   </div>;
 }
 
@@ -106,7 +110,7 @@ function StrategyWorkspace({ activeTab, onTabChange }: { activeTab: StrategyTab;
   </div>;
 }
 
-function ModulePage({ page, onNotice }: { page: "Bots" | "Markets" | "Integrations" | "Settings"; onNotice: (message: string) => void }) {
+function ModulePage({ page }: { page: "Bots" | "Markets" | "Integrations" | "Settings" }) {
   const content = {
     Bots: { icon: Bot, description: "Manage strategy instances and execution state.", title: "Bot execution is not available yet", body: "You can prepare and test strategies now. Runtime connection and real bot process management are not implemented in this build." },
     Markets: { icon: Activity, description: "Market workspace and instrument overview.", title: "Market data is not connected", body: "This section is reserved for market instruments and data views. No live exchange feed or market-data provider is connected." },
