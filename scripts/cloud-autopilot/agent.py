@@ -550,10 +550,10 @@ def call_model(messages: list, report: dict) -> dict:
     request_messages = compact_messages(messages, report)
     payload_body = {"model": MODEL, "messages": request_messages, "tools": TOOLS,
                     "tool_choice": "auto", "parallel_tool_calls": False,
-                    "max_tokens": MAX_COMPLETION_TOKENS, "temperature": 0.12}
+                    "max_completion_tokens": MAX_COMPLETION_TOKENS, "temperature": 0.12}
     preliminary = json.dumps(payload_body, separators=(",", ":"), ensure_ascii=False).encode()
     prompt_estimate = max(1, len(preliminary) // 4)
-    payload_body["max_tokens"] = completion_budget(prompt_estimate)
+    payload_body["max_completion_tokens"] = completion_budget(prompt_estimate)
     encoded = json.dumps(payload_body, separators=(",", ":"), ensure_ascii=False).encode()
     TOKEN_USAGE["estimated_prompt_tokens"] += prompt_estimate
     request = urllib.request.Request(url, data=encoded, headers={
