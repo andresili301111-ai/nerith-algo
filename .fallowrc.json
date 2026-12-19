@@ -1,0 +1,174 @@
+{
+  "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
+  "minimumVersion": "3.36.0",
+  "boundaries": {
+    "zones": [
+      {
+        "name": "app-shell",
+        "patterns": [
+          "src/App.tsx",
+          "src/main.tsx"
+        ]
+      },
+      {
+        "name": "feature-backtesting",
+        "patterns": [
+          "src/features/backtesting/**"
+        ]
+      },
+      {
+        "name": "feature-code-editor",
+        "patterns": [
+          "src/features/code-editor/**"
+        ]
+      },
+      {
+        "name": "feature-strategies",
+        "patterns": [
+          "src/features/strategies/**"
+        ]
+      },
+      {
+        "name": "trading-core",
+        "patterns": [
+          "src/core/trading/**"
+        ]
+      },
+      {
+        "name": "shared",
+        "patterns": [
+          "src/styles.css",
+          "src/vite-env.d.ts"
+        ]
+      },
+      {
+        "name": "feature-agent",
+        "patterns": [
+          "src/features/agent/**"
+        ]
+      }
+    ],
+    "rules": [
+      {
+        "from": "app-shell",
+        "allow": [
+          "feature-backtesting",
+          "feature-code-editor",
+          "feature-strategies",
+          "shared",
+          "feature-agent"
+        ]
+      },
+      {
+        "from": "feature-backtesting",
+        "allow": [
+          "trading-core",
+          "shared"
+        ]
+      },
+      {
+        "from": "feature-code-editor",
+        "allow": [
+          "trading-core",
+          "shared"
+        ]
+      },
+      {
+        "from": "feature-strategies",
+        "allow": [
+          "trading-core",
+          "shared"
+        ]
+      },
+      {
+        "from": "trading-core",
+        "allow": []
+      },
+      {
+        "from": "shared",
+        "allow": []
+      },
+      {
+        "from": "feature-agent",
+        "allow": [
+          "shared"
+        ]
+      }
+    ],
+    "coverage": {
+      "requireAllFiles": true,
+      "allowUnmatched": [
+        "scripts/**",
+        "tests/**",
+        "playwright.config.ts",
+        "vite.config.ts",
+        "index.html",
+        "docs/index.html"
+      ]
+    },
+    "calls": {
+      "forbidden": [
+        {
+          "from": "app-shell",
+          "callee": [
+            "eval",
+            "Function",
+            "child_process.*",
+            "vm.*",
+            "document.write"
+          ]
+        },
+        {
+          "from": "feature-backtesting",
+          "callee": [
+            "eval",
+            "Function",
+            "child_process.*",
+            "vm.*",
+            "document.write"
+          ]
+        },
+        {
+          "from": "feature-code-editor",
+          "callee": [
+            "eval",
+            "Function",
+            "child_process.*",
+            "vm.*",
+            "document.write"
+          ]
+        },
+        {
+          "from": "feature-strategies",
+          "callee": [
+            "eval",
+            "Function",
+            "child_process.*",
+            "vm.*",
+            "document.write"
+          ]
+        },
+        {
+          "from": "trading-core",
+          "callee": [
+            "eval",
+            "Function",
+            "child_process.*",
+            "vm.*",
+            "document.write"
+          ]
+        },
+        {
+          "from": "shared",
+          "callee": [
+            "eval",
+            "Function",
+            "child_process.*",
+            "vm.*",
+            "document.write"
+          ]
+        }
+      ]
+    }
+  }
+}

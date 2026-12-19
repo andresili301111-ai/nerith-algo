@@ -13,7 +13,9 @@
     "desktop:dev": "tauri dev",
     "desktop:icons": "tauri icon src-tauri/icons/icon.svg",
     "desktop:build": "tauri build",
-    "doctor": "node scripts/doctor.mjs"
+    "doctor": "node scripts/doctor.mjs",
+    "autonomous:dry-run": "node scripts/autonomous-engine/run.mjs",
+    "autonomous:inventory": "node scripts/autonomous-engine/inventory-run.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.8.0",
@@ -21,7 +23,6 @@
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "recharts": "^3.11.3",
-    "zustand": "^5.0.0",
     "@xyflow/react": "^12.8.4",
     "papaparse": "^5.5.3",
     "monaco-editor": "^0.52.2",

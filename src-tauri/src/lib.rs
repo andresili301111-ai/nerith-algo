@@ -1,3 +1,4 @@
+mod agent;
 mod git;
 mod teardown;
 mod terminal;
@@ -32,6 +33,8 @@ pub fn run() {
             terminal::terminal_ack_output,
             terminal::terminal_resize,
             terminal::terminal_close,
+            agent::agent_list_models,
+            agent::agent_run_task,
             git::git_status
         ])
         .build(tauri::generate_context!())
