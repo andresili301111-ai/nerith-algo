@@ -487,5 +487,13 @@ class ProviderClassificationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "provider retry state is invalid"):
             durable_state.validate_checkpoint(bad_retry, 1)
 
+    def test_checkpoint_total_size_is_bounded_before_write(self) -> None:
+        messages = [{"role": "system", "content": "s"}]
+        messages.extend({"role": "user", "content": "x" * 1_300_000} for _ in range(4))
+        with self.assertRaisesRegex(ValueError, "5 MiB total size limit"):
+            durable_state.validate_checkpoint(
+                {"version": 1, "messages": messages, "report": {}}, 1
+            )
+
 if __name__ == "__main__":
     unittest.main()
