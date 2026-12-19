@@ -114,6 +114,7 @@ TOKEN AND QUOTA DISCIPLINE
 - Prefer a focused first pass: inspect the file map once, read the few relevant project files, compare only the strongest candidates, then implement. Do not spend repeated turns re-listing or re-searching the same material.
 - Keep tool outputs and edits focused. Avoid long speculative explanations, duplicate inspections, and unnecessary follow-up calls.
 - Never try a different paid model, provider, account or billing path when a quota is reached; pause and preserve a resumable checkpoint.
+- Treat each completed tool transition as durable. On resume, inspect persisted tool history and failure state before acting; do not repeat an identical failed action. Respect the provider Retry-After window instead of probing the model repeatedly.
 
 QUALITY AND PRODUCT STANDARDS
 - Build production-quality foundations: clear module boundaries, predictable state management, robust input validation, useful error and empty states, responsive layouts, keyboard accessibility, sensible loading states, and no console noise.
@@ -651,6 +652,8 @@ def save_checkpoint(messages: list, report: dict) -> None:
         "message_count": len(messages),
         "tool_calls": report.get("tool_calls", 0),
         "changed": sorted(set(report.get("changed", []))),
+        "last_tool": (report.get("tool_history") or [])[-1] if report.get("tool_history") else None,
+        "consecutive_tool_errors": report.get("consecutive_tool_errors", 0),
     })
 
 
@@ -930,7 +933,7 @@ def main() -> int:
         }
         save_usage_ledger()
         REPORT.parent.mkdir(parents=True, exist_ok=True)
-        REPORT.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        atomic_write_json(REPORT, report)
     print(json.dumps(report, ensure_ascii=False, indent=2))
     if report["status"] in ("quota_exhausted", "budget_target_reached", "time_budget_reached"):
         return 75
