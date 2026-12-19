@@ -131,7 +131,6 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           NERITH_CHECKPOINT_PATH: ${{ runner.temp }}/nerith-autopilot-checkpoint.json
           NERITH_USAGE_LEDGER_PATH: ${{ runner.temp }}/nerith-autopilot-usage.json
-          NERITH_DAILY_NEURON_BUDGET: "9500"
           NERITH_TIME_RESERVE_SECONDS: "1200"
           NERITH_RESUME_BRANCH: ${{ steps.restore.outputs.branch }}
           NERITH_RESUME_HEAD_SHA: ${{ steps.restore.outputs.head_sha }}
@@ -244,7 +243,7 @@ jobs:
                 echo "Cloudflare rejected inference because the account daily quota is exhausted."
               elif [ "$AGENT_STATUS" = "budget_target_reached" ]; then
                 STOP_REASON="conservative_neuron_budget_reached"
-                echo "The 9,500-Neuron local safety target was reached; preserving the checkpoint."
+                echo "An explicitly configured local Neuron override was reached; preserving the checkpoint."
               else
                 STOP_REASON="workflow_time_budget"
                 echo "The safe workflow deadline was reached; preserving the checkpoint."
