@@ -903,20 +903,25 @@ def save_checkpoint(messages: list, report: dict, *, event_kind: str = "checkpoi
         raise ValueError("Autopilot checkpoint exceeds the 5 MiB safe-write limit")
     validate_checkpoint(payload, CHECKPOINT_VERSION)
     atomic_write_json(CHECKPOINT, payload)
-    append_jsonl(EVENT_LOG, {
-        "kind": event_kind,
-        "model": MODEL,
-        "status": report.get("status"),
-        "message_count": len(messages),
-        "tool_calls": report.get("tool_calls", 0),
-        "changed": sorted(set(report.get("changed", []))),
-        "last_tool": ({key: (report.get("tool_history") or [])[-1][key]
-                       for key in ("tool", "success", "error_type")
-                       if key in (report.get("tool_history") or [])[-1]}
-                      if report.get("tool_history") else None),
-        "consecutive_tool_errors": report.get("consecutive_tool_errors", 0),
-        "phase_state": report.get("phase_state", {"phase": "planning", "sequence": 0}),
-    })
+    try:
+        append_jsonl(EVENT_LOG, {
+            "kind": event_kind,
+            "model": MODEL,
+            "status": report.get("status"),
+            "message_count": len(snapshot),
+            "tool_calls": report.get("tool_calls", 0),
+            "changed": sorted(set(report.get("changed", []))),
+            "last_tool": ({key: (report.get("tool_history") or [])[-1][key]
+                           for key in ("tool", "success", "error_type")
+                           if key in (report.get("tool_history") or [])[-1]}
+                          if report.get("tool_history") else None),
+            "consecutive_tool_errors": report.get("consecutive_tool_errors", 0),
+            "phase_state": report.get("phase_state", {"phase": "planning", "sequence": 0}),
+        })
+    except (OSError, ValueError, TypeError) as error:
+        # The checkpoint is already durable; a secondary event-log failure must
+        # not turn a successful checkpoint into a lost-work agent failure.
+        print(f"Warning: checkpoint saved but event journal append failed: {type(error).__name__}")
 
 
 def load_checkpoint() -> tuple[list | None, dict | None]:
@@ -982,6 +987,7 @@ def reject_provider_payload(messages: list, report: dict, reason: str) -> None:
 def call_model(messages: list, report: dict) -> dict:
     # A long run may cross 00:00 UTC; refresh the ledger before every inference.
     load_usage_ledger()
+    report["token_usage"] = TOKEN_USAGE
     url = f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}/ai/v1/chat/completions"
     request_messages = compact_messages(messages, report)
     payload_body = {"model": MODEL, "messages": request_messages, "tools": TOOLS,
@@ -1110,6 +1116,7 @@ def call_model(messages: list, report: dict) -> dict:
             )
             TOKEN_USAGE["requests"] = int(TOKEN_USAGE.get("requests", 0)) + 1
             save_usage_ledger()
+            report["token_usage"] = TOKEN_USAGE
             report.pop("provider_not_before_epoch", None)
             report.pop("provider_retry", None)
             return message
