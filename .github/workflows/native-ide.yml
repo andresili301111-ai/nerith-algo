@@ -49,4 +49,12 @@ jobs:
           cargo install cargo-deny --version 0.22.3 --locked
           cargo install arbitre --version 3.1.0 --locked
       - name: Run complete native Doctor profile
-        run: npm run doctor -- --profile native --strict
+        run: node scripts/doctor.mjs --profile native --strict --json > doctor-native-report.json
+      - name: Upload native Doctor report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nerith-doctor-native-report
+          path: doctor-native-report.json
+          if-no-files-found: ignore
+          retention-days: 7
