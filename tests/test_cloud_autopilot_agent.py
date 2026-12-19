@@ -26,6 +26,9 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         agent.WRITE_COUNT = 0
         agent.WRITTEN_BYTES = 0
         agent.READ_BYTES = 0
+        agent.FILE_READ_CALLS = 0
+        agent.OPEN_SOURCE_FILE_READS = 0
+        agent.TOOL_HISTORY.clear()
         agent.RESEARCH_CALLS = 0
         agent.INSPECTED_REPOS.clear()
         agent.CHECK_RESULTS.clear()
@@ -79,6 +82,12 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
             })
         self.assertFalse((agent.ROOT / "src" / "leak.ts").exists())
 
+
+
+    def test_project_file_read_call_budget_is_enforced(self) -> None:
+        agent.FILE_READ_CALLS = agent.MAX_FILE_READ_CALLS
+        with self.assertRaises(ValueError):
+            agent.read_file({"path": "src/not-read.ts"})
 
     def test_total_read_context_budget_is_enforced(self) -> None:
         for index in range(3):
