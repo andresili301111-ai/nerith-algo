@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState } from "react";
-import { ArrowRight, Activity, Bot, CheckCircle2, Code2, Database, LayoutDashboard, LineChart, Settings2, SlidersHorizontal, X } from "lucide-react";
+import { ArrowRight, Activity, Bot, Code2, Info, Database, LayoutDashboard, LineChart, Settings2, SlidersHorizontal, X } from "lucide-react";
 import StrategiesPage from "./features/strategies/StrategiesPage";
 import StrategyBuilder from "./features/strategies/StrategyBuilder";
 import BacktestingPage from "./features/backtesting/BacktestingPage";
@@ -73,7 +73,7 @@ function App() {
             page === "Builder" ? <StrategyBuilder /> :
             page === "Backtesting" ? <BacktestingPage /> :
             <ModulePage page={page} />}
-          <footer className="page-footer"><span>NERITH ALGO <span className="footer-separator">/</span> VERSION 0.2.0</span><span>Local desktop workspace</span></footer>
+          <footer className="page-footer"><span>NERITH ALGO <span className="footer-separator">/</span> VERSION 0.2.0</span><span>Local workspace</span></footer>
         </div>
       </main>
     </div>
@@ -83,11 +83,11 @@ function App() {
 function Overview({ onCreate, onTest }: { onCreate: () => void; onTest: () => void }) {
   return <div className="restored-overview">
     <div className="page-heading"><div><div className="eyebrow">YOUR WORKSPACE</div><h1>Overview</h1><p className="page-description">Strategies and historical tests in this workspace.</p></div></div>
-    <div className="notice-strip"><CheckCircle2 size={17} /><span>Local workspace. Exchange accounts, live balances and order execution are not connected.</span></div>
+    <div className="notice-strip"><Info size={17} /><span>Local workspace. Exchange accounts, live balances and order execution are not connected.</span></div>
     <section className="quick-start-grid" aria-label="Getting started">
       <button className="quick-start-card" onClick={onCreate}><span className="quick-start-icon"><SlidersHorizontal size={22} /></span><span className="quick-start-copy"><strong>Strategy library</strong><small>Create and maintain reusable trading rules.</small></span><ArrowRight size={19} /></button>
       <button className="quick-start-card" onClick={onTest}><span className="quick-start-icon"><LineChart size={22} /></span><span className="quick-start-copy"><strong>Historical tests</strong><small>Import candle data and test a strategy locally.</small></span><ArrowRight size={19} /></button>
-      <div className="quick-start-card static"><span className="quick-start-icon"><Bot size={22} /></span><span className="quick-start-copy"><strong>Bot execution</strong><small>Unavailable in this build. No orders can be placed.</small></span><span className="coming-label">LATER</span></div>
+      <div className="quick-start-card static"><span className="quick-start-icon"><Bot size={22} /></span><span className="quick-start-copy"><strong>Bot execution</strong><small>Unavailable in this build. No orders can be placed.</small></span><span className="coming-label">UNAVAILABLE</span></div>
     </section>
     <section className="workspace-status-grid" aria-label="Workspace status">
       <article className="panel workspace-status-card"><span className="panel-kicker">STRATEGIES</span><strong>Stored locally</strong><small>Saved in this device's browser storage.</small></article>
