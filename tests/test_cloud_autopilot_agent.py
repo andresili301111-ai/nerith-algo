@@ -682,5 +682,70 @@ class DurableAutopilotStateTests(unittest.TestCase):
         self.assertNotEqual(first, changed)
 
 
+    def test_checkpoint_snapshot_completes_interrupted_tool_batch(self) -> None:
+        messages = [
+            {"role": "system", "content": "system"},
+            {"role": "user", "content": "task"},
+            {"role": "assistant", "tool_calls": [
+                {"id": "call-1", "type": "function", "function": {"name": "read_file", "arguments": '{"path":"src/a.ts"}'}},
+                {"id": "call-2", "type": "function", "function": {"name": "read_file", "arguments": '{"path":"src/b.ts"}'}},
+            ]},
+            {"role": "tool", "tool_call_id": "call-1", "content": '{"ok":true}'},
+        ]
+        snapshot = agent.checkpoint_message_snapshot(messages)
+        self.assertEqual(len(messages), 4)
+        self.assertEqual(snapshot[-1]["tool_call_id"], "call-2")
+        durable_state.validate_checkpoint({"version": 1, "messages": snapshot, "report": {}}, 1)
+
+    def test_checkpoint_snapshot_rejects_unmatched_tool_result(self) -> None:
+        with self.assertRaisesRegex(ValueError, "unmatched tool response"):
+            agent.checkpoint_message_snapshot([
+                {"role": "system", "content": "system"},
+                {"role": "user", "content": "task"},
+                {"role": "tool", "tool_call_id": "missing", "content": "{}"},
+            ])
+
+    def test_load_checkpoint_rejects_oversized_state_with_bounded_read(self) -> None:
+        original = agent.CHECKPOINT
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                agent.CHECKPOINT = Path(temp) / "checkpoint.json"
+                agent.CHECKPOINT.write_bytes(b"x" * 5_000_001)
+                with self.assertRaisesRegex(RuntimeError, "5 MiB"):
+                    agent.load_checkpoint()
+        finally:
+            agent.CHECKPOINT = original
+
+    def test_usage_ledger_rejects_oversized_state(self) -> None:
+        original = agent.USAGE_LEDGER
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                agent.USAGE_LEDGER = Path(temp) / "usage.json"
+                agent.USAGE_LEDGER.write_bytes(b"x" * 256_001)
+                agent.load_usage_ledger()
+                self.assertEqual(agent.TOKEN_USAGE["requests"], 0)
+                self.assertEqual(json.loads(agent.USAGE_LEDGER.read_text())["requests"], 0)
+        finally:
+            agent.USAGE_LEDGER = original
+
+    def test_run_check_handles_invalid_deadline_environment(self) -> None:
+        completed = subprocess.CompletedProcess(["npm", "run", "build"], 0, "ok")
+        with mock.patch.dict(os.environ, {
+            "NERITH_DEADLINE_EPOCH": "not-an-epoch",
+            "NERITH_TIME_RESERVE_SECONDS": "invalid",
+        }), mock.patch.object(agent.subprocess, "run", return_value=completed):
+            result = agent.run_check({"name": "build"}, {})
+        self.assertTrue(result["success"])
+
+    def test_run_check_refuses_to_start_when_deadline_reserve_is_exhausted(self) -> None:
+        with mock.patch.dict(os.environ, {
+            "NERITH_DEADLINE_EPOCH": "1",
+            "NERITH_TIME_RESERVE_SECONDS": "900",
+        }), mock.patch.object(agent.subprocess, "run") as run:
+            result = agent.run_check({"name": "build"}, {})
+        self.assertFalse(result["success"])
+        run.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
