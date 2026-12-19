@@ -36,59 +36,121 @@ function spawnAllowedCommand(command, args, options) {
     : { status: 127, error: new Error("Unsupported Doctor command: " + command) };
 }
 
-function getCheckStatus(check, result) {
-  if (result.error?.code === "ENOENT") {
-    return check.optional && !strictTools ? "skipped" : "failed";
+function isMissingTool(result) {
+  return result.error?.code === "ENOENT";
+}
+
+function getMissingToolStatus(check) {
+  return check.optional && !strictTools ? "skipped" : "failed";
+}
+
+function isAdvisoryExitCode(check, result) {
+  return check.advisoryExitCodes?.includes(result.status) ?? false;
+}
+
+function parseFallowAudit(result) {
+  try {
+    return JSON.parse(result.stdout ?? "");
+  } catch {
+    return null;
   }
+}
+
+function getFallowAuditStatus(result) {
+  const report = parseFallowAudit(result);
+  const statuses = { pass: "passed", warn: "warning", fail: "failed" };
+  return report ? (statuses[report.verdict] ?? "failed") : "failed";
+}
+
+function getCheckStatus(check, result) {
+  if (check.reportType === "fallow-audit") return getFallowAuditStatus(result);
+  if (isMissingTool(result)) return getMissingToolStatus(check);
   if (result.status === 0) return "passed";
-  return check.advisoryExitCodes?.includes(result.status) ? "warning" : "failed";
+  return isAdvisoryExitCode(check, result) ? "warning" : "failed";
+}
+
+function createOutputFields(result) {
+  if (!jsonMode) return {};
+  return {
+    stdout: (result.stdout ?? "").slice(-50000),
+    stderr: (result.stderr ?? "").slice(-50000),
+  };
 }
 
 function createCheckRecord(check, result, durationMs, status) {
-  return {
+  const record = {
     name: check.name,
     status,
     exitCode: result.status ?? 1,
     durationMs,
     hint: check.hint,
-    timedOut: result.error?.code === "ETIMEDOUT" || undefined,
     spawnError: result.error?.message,
-    ...(jsonMode ? {
-      stdout: (result.stdout ?? "").slice(-50000),
-      stderr: (result.stderr ?? "").slice(-50000),
-    } : {}),
   };
+  if (result.error?.code === "ETIMEDOUT") record.timedOut = true;
+  return { ...record, ...createOutputFields(result) };
 }
 
 function printCheckHeader(check) {
-  console.log("\n" + "=".repeat(76));
+  console.log("\\n" + "=".repeat(76));
   console.log("CHECK: " + check.name);
   console.log("COMMAND: " + check.command + " " + check.args.join(" "));
   console.log("=".repeat(76));
 }
 
-function printCheckResult(check, result, durationMs, status) {
-  const label = status === "passed" ? "PASS" : status === "warning" ? "WARN" : status === "skipped" ? "SKIP" : "FAIL";
-  console.log("\n" + label + ": " + check.name + " (" + (durationMs / 1000).toFixed(1) + "s)");
+function getStatusLabel(status) {
+  return { passed: "PASS", warning: "WARN", skipped: "SKIP", failed: "FAIL" }[status] ?? "FAIL";
+}
+
+function printCheckHint(check, status) {
   if (status !== "passed" && check.hint) console.log(check.hint);
+}
+
+function printSpawnError(result) {
   if (result.error) console.error(result.error.message);
+}
+
+function printCheckResult(check, result, durationMs, status) {
+  console.log("\\n" + getStatusLabel(status) + ": " + check.name + " (" + (durationMs / 1000).toFixed(1) + "s)");
+  printCheckHint(check, status);
+  printSpawnError(result);
+}
+
+function createSpawnOptions(check) {
+  const options = {
+    cwd: root,
+    stdio: "inherit",
+    timeout: check.timeout ?? 15 * 60 * 1000,
+    env: { ...process.env, CI: process.env.CI ?? "" },
+    windowsHide: true,
+  };
+  if (jsonMode || check.reportType === "fallow-audit") {
+    options.stdio = ["ignore", "pipe", "pipe"];
+    options.encoding = "utf8";
+    options.maxBuffer = 30 * 1024 * 1024;
+  }
+  return options;
+}
+
+function printFallowAuditSummary(result) {
+  const report = parseFallowAudit(result);
+  if (!report) {
+    console.error("Fallow audit returned an unreadable report.");
+    return;
+  }
+  const attribution = report.attribution ?? {};
+  console.log("Fallow audit: " + report.verdict +
+    " · new complexity findings: " + (attribution.complexity_introduced ?? 0) +
+    " · new dead-code findings: " + (attribution.dead_code_introduced ?? 0));
 }
 
 function runCheck(check) {
   if (!jsonMode) printCheckHeader(check);
   const checkStarted = Date.now();
-  const result = spawnAllowedCommand(check.command, check.args, {
-    cwd: root,
-    stdio: jsonMode ? ["ignore", "pipe", "pipe"] : "inherit",
-    encoding: jsonMode ? "utf8" : undefined,
-    maxBuffer: 30 * 1024 * 1024,
-    timeout: check.timeout ?? 15 * 60 * 1000,
-    env: { ...process.env, CI: process.env.CI ?? "" },
-    windowsHide: true,
-  });
+  const result = spawnAllowedCommand(check.command, check.args, createSpawnOptions(check));
   const durationMs = Date.now() - checkStarted;
   const status = getCheckStatus(check, result);
   results.push(createCheckRecord(check, result, durationMs, status));
+  if (check.reportType === "fallow-audit" && !jsonMode) printFallowAuditSummary(result);
   if (!jsonMode) printCheckResult(check, result, durationMs, status);
 }
 
@@ -132,6 +194,7 @@ const frontendChecks = [
   },
   {
     name: "Fallow pull request regression gate",
+    reportType: "fallow-audit",
     command: "npx",
     args: ["--yes", "fallow@3.36.0", "audit", "--base", "origin/main", "--format", "json", "--quiet", "--no-cache", "--fail-on-parse-error"],
     hint: "Fix new or worsened dead-code, duplication, complexity, architecture, and related findings introduced by this change.",
