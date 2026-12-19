@@ -261,8 +261,7 @@ jobs:
           import json,sys
           try:
               r=json.load(open(sys.argv[1],encoding="utf-8"))
-              w=r.get("writes") or {}
-              print("yes" if r.get("changed") or w.get("files",0) or r.get("checks") else "no")
+              print("yes" if r.get("session_progress") is True else "no")
           except Exception:
               print("no")
           PY
