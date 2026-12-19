@@ -983,6 +983,8 @@ def call_model(messages: list, report: dict) -> dict:
             raw_calls = message.get("tool_calls") or []
             if not isinstance(raw_calls, list):
                 reject_provider_payload(messages, report, "tool_calls is not a list")
+            if len(raw_calls) > 1:
+                reject_provider_payload(messages, report, "multiple tool calls were returned despite sequential execution mode")
             seen_call_ids = set()
             for call in raw_calls:
                 if (not isinstance(call, dict) or not isinstance(call.get("id"), str)
@@ -1187,8 +1189,10 @@ def main() -> int:
             if not isinstance(calls, list):
                 raise RuntimeError("Cloudflare AI returned malformed tool_calls")
             if not calls:
-                report["status"] = "no_tool_call"
-                report["summary"] = (message.get("content") or "Model ended without invoking finish.")[:4000]
+                report["status"] = "turn_limit"
+                report["summary"] = (message.get("content") or "Model ended without invoking finish; checkpointing for a bounded resume.")[:4000]
+                report["checkpoint_saved"] = True
+                save_checkpoint(messages, report, event_kind="model_returned_without_tool")
                 break
             for call in calls:
                 tool_call_count += 1
