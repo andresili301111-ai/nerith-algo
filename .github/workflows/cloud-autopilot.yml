@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "17 6 * * *"
   workflow_dispatch:
+    inputs:
+      task:
+        description: "Optional engineering task for NERITH Autopilot (leave empty for autonomous maintenance)"
+        required: false
+        type: string
   issues:
     types: [opened]
 
@@ -53,6 +58,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           NERITH_REPORT_PATH: ${{ runner.temp }}/nerith-autopilot-report.json
+          NERITH_TASK: ${{ github.event_name == 'issues' && github.event.issue.body || github.event.inputs.task || '' }}
         run: python scripts/cloud-autopilot/agent.py
 
       - name: Stage permitted source changes
