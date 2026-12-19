@@ -230,7 +230,7 @@ fn invalid(message: impl Into<String>) -> ErrorData {
 }
 
 fn safe_relative(input: &str) -> Result<PathBuf, ErrorData> {
-    if input.trim().is_empty() || input.contains('\\') {
+    if input.trim().is_empty() || input.contains('\\') || input.chars().any(char::is_control) {
         return Err(invalid("Use a non-empty workspace-relative POSIX path."));
     }
     let path = Path::new(input);
@@ -669,17 +669,64 @@ impl ToolBase for GitDiff {
 
 impl AsyncTool<AgentSession> for GitDiff {
     async fn invoke(session: &AgentSession, _input: GitDiffInput) -> Result<GitDiffOutput, ErrorData> {
-        let mut command = Command::new("git");
-        command.args(["diff", "--no-ext-diff", "--unified=3"])
+        let mut names = Command::new("git");
+        names.args(["diff", "--name-only", "-z"])
             .current_dir(&session.workspace)
             .stdin(Stdio::null())
             .kill_on_drop(true)
             .env_clear();
-        if let Some(path) = std::env::var_os("PATH") { command.env("PATH", path); }
-        let output = tokio::time::timeout(Duration::from_secs(20), command.output())
-            .await.map_err(|_| invalid("Git diff timed out."))?
-            .map_err(|_| invalid("Git is not available in this environment."))?;
-        let mut diff = String::from_utf8_lossy(&output.stdout).into_owned();
+        if let Some(path) = std::env::var_os("PATH") { names.env("PATH", path); }
+        let listed = match tokio::time::timeout(Duration::from_secs(20), names.output()).await {
+            Ok(Ok(output)) if output.status.success() => output,
+            _ => return Ok(GitDiffOutput { diff: String::new() }),
+        };
+
+        let mut diff = String::new();
+        for raw_path in listed.stdout.split(|byte| *byte == 0).filter(|path| !path.is_empty()) {
+            let path = String::from_utf8_lossy(raw_path).into_owned();
+            let Ok(file_path) = resolve_existing(&session.workspace, &path) else { continue; };
+            let Ok(metadata) = fs::metadata(&file_path) else { continue; };
+            if metadata.len() > MAX_FILE_BYTES { continue; }
+            let Ok(contents) = fs::read_to_string(&file_path) else { continue; };
+            if contains_potential_secret(&contents) { continue; }
+
+            let mut command = Command::new("git");
+            command.args(["diff", "--no-ext-diff", "--unified=3", "--"])
+                .arg(&path)
+                .current_dir(&session.workspace)
+                .stdin(Stdio::null())
+                .kill_on_drop(true)
+                .env_clear();
+            if let Some(path) = std::env::var_os("PATH") { command.env("PATH", path); }
+            let output = match tokio::time::timeout(Duration::from_secs(20), command.output()).await {
+                Ok(Ok(output)) if output.status.success() => output,
+                _ => continue,
+            };
+            let file_diff = String::from_utf8_lossy(&output.stdout).into_owned();
+            if contains_potential_secret(&file_diff) { continue; }
+            diff.push_str(&file_diff);
+            if diff.len() >= 48 * 1024 { break; }
+        }
+
+        let new_files = session.summary.lock()
+            .map(|summary| summary.new_files.clone())
+            .unwrap_or_default();
+        for path in new_files {
+            let Ok(file_path) = resolve_existing(&session.workspace, &path) else { continue; };
+            let Ok(metadata) = fs::metadata(&file_path) else { continue; };
+            if metadata.len() > MAX_FILE_BYTES { continue; }
+            let Ok(contents) = fs::read_to_string(file_path) else { continue; };
+            if contains_potential_secret(&contents) { continue; }
+            diff.push_str("\n--- /dev/null\n+++ b/");
+            diff.push_str(&path);
+            diff.push_str("\n");
+            for line in contents.lines() {
+                diff.push('+');
+                diff.push_str(line);
+                diff.push('\n');
+            }
+            if diff.len() >= 48 * 1024 { break; }
+        }
         truncate_utf8(&mut diff, 48 * 1024);
         Ok(GitDiffOutput { diff })
     }
