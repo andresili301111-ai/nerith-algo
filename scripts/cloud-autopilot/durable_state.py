@@ -606,21 +606,29 @@ def extract_provider_error_detail(body: str, *, limit: int = 1800) -> str:
     import re
     detail = re.sub(r"(?i)(bearer\s+)[A-Za-z0-9._~+/-]+=*", r"\1[REDACTED]", detail)
     detail = re.sub(
-        r"(?i)((?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password|signature|client_secret)"
-        r"\s*[=:]\s*)[^\s,;&]+", r"\1[REDACTED]", detail,
+        r"(?i)((?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password|signature|client_secret|"
+        r"private[_-]?key|cookie|set-cookie|session|key)\b\s*[=:]\s*)[^\s,;&]+",
+        r"\1[REDACTED]", detail,
     )
     detail = re.sub(
         r"(?i)([?&](?:key|api_key|access_token|refresh_token|token|secret|password|signature|sig)=)[^&#\s]+",
         r"\1[REDACTED]", detail,
     )
-    detail = re.sub(r"(?i)(authorization|x-api-key)(\s*[:=]\s*)[^,;\s]+",
+    detail = re.sub(r"(?i)(authorization|x-api-key|cookie|set-cookie)(\s*[:=]\s*)[^,;\s]+",
                     r"\1\2[REDACTED]", detail)
     detail = re.sub(
-        r"(?<![A-Za-z0-9])(?:sk-|ghp_|github_pat_|xox[baprs]-)[A-Za-z0-9_./+-]{16,}",
+        r"(?<![A-Za-z0-9])(?:sk-|sk_(?:live|test)_|rk_(?:live|test)_|ghp_|gho_|ghu_|ghs_|ghr_|"
+        r"github_pat_|xox[baprs]-|AIza)[A-Za-z0-9_./+-]{12,}",
         "[REDACTED]", detail,
     )
+    detail = re.sub(r"(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}(?![A-Za-z0-9])", "[REDACTED_AWS_KEY]", detail)
+    detail = re.sub(r"(?<![A-Za-z0-9])mfa\\.[A-Za-z0-9_-]{20,}", "[REDACTED_DISCORD_TOKEN]", detail)
     detail = re.sub(
-        r"(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",
+        r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
+        "[REDACTED_PRIVATE_KEY]", detail, flags=re.DOTALL,
+    )
+    detail = re.sub(
+        r"(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}",
         "[REDACTED_JWT]", detail,
     )
     return detail[:limit]
