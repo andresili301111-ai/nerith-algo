@@ -259,8 +259,60 @@ fn safe_relative(input: &str) -> Result<PathBuf, ErrorData> {
     Ok(path.to_path_buf())
 }
 
+fn reject_symlink_components(root: &Path, relative: &Path) -> Result<(), ErrorData> {
+    let mut current = root.to_path_buf();
+    for component in relative.components() {
+        if let Component::Normal(part) = component {
+            current.push(part);
+            match fs::symlink_metadata(&current) {
+                Ok(metadata) if metadata.file_type().is_symlink() => {
+                    return Err(invalid("Symbolic links are not accessible to the agent."));
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+                Err(_) => return Err(invalid("Workspace path could not be inspected.")),
+            }
+        }
+    }
+    Ok(())
+}
+
+fn contains_potential_secret(source: &str) -> bool {
+    let mut in_private_key = false;
+    for line in source.lines() {
+        let upper = line.to_ascii_uppercase();
+        if upper.contains("BEGIN") && upper.contains("PRIVATE KEY") {
+            in_private_key = true;
+            return true;
+        }
+        if in_private_key {
+            if upper.contains("END") && upper.contains("PRIVATE KEY") {
+                in_private_key = false;
+            }
+            continue;
+        }
+        let lower = line.to_ascii_lowercase();
+        let assignment = line.contains('=') || line.contains(':');
+        if assignment && [
+            "api_key", "api-key", "secret", "token", "password",
+            "credential", "private_key", "private-key", "access_key",
+        ].iter().any(|needle| lower.contains(needle)) {
+            return true;
+        }
+        if line.split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_' && ch != '-').any(|part| {
+            part.starts_with("ghp_") || part.starts_with("github_pat_")
+                || part.starts_with("sk-") || part.starts_with("xoxb-")
+                || part.starts_with("xoxp-")
+        }) {
+            return true;
+        }
+    }
+    false
+}
+
 fn resolve_existing(root: &Path, relative: &str) -> Result<PathBuf, ErrorData> {
     let relative = safe_relative(relative)?;
+    reject_symlink_components(root, &relative)?;
     let candidate = root.join(relative);
     let metadata = fs::symlink_metadata(&candidate)
         .map_err(|_| invalid("The requested file does not exist or cannot be inspected."))?;
@@ -309,6 +361,7 @@ impl AsyncTool<AgentSession> for ListFiles {
         let base = match input.directory {
             Some(path) => {
                 let relative = safe_relative(&path)?;
+                reject_symlink_components(&session.workspace, &relative)?;
                 let candidate = session.workspace.join(relative);
                 let canonical = candidate.canonicalize().map_err(|_| invalid("Directory does not exist."))?;
                 if !canonical.starts_with(&session.workspace) || !canonical.is_dir() {
@@ -382,6 +435,9 @@ impl AsyncTool<AgentSession> for ReadFile {
             return Err(invalid("File exceeds the size limit or is binary."));
         }
         let content = String::from_utf8(bytes.clone()).map_err(|_| invalid("Only valid UTF-8 text files are readable."))?;
+        if contains_potential_secret(&content) {
+            return Err(invalid("This file contains a potential credential or secret and is not exposed to the model."));
+        }
         Ok(ReadFileOutput {
             path: input.path,
             content,
@@ -429,6 +485,7 @@ impl AsyncTool<AgentSession> for WriteFile {
             return Err(invalid("File content exceeds the 1 MiB write limit."));
         }
         let relative = safe_relative(&input.path)?;
+        reject_symlink_components(&session.workspace, &relative)?;
         let candidate = session.workspace.join(&relative);
         let parent = candidate.parent().ok_or_else(|| invalid("A parent directory is required."))?;
         let canonical_parent = parent.canonicalize().map_err(|_| invalid("Parent directory must already exist."))?;
