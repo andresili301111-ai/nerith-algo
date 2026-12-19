@@ -306,8 +306,10 @@ def missing_required_checks(checks: list[dict[str, Any]], has_changes: bool) -> 
 
 DAILY_QUOTA_MARKERS = (
     "daily quota", "daily limit", "daily_limit_exceeded",
-    "daily neuron", "daily neurons", "neuron allowance for the day",
-    "daily allowance", "usage limit for the day", "free tier daily limit",
+    "daily neuron", "daily neurons", "daily neuron quota",
+    "daily workers ai quota", "daily workers ai neuron",
+    "neuron allowance for the day", "daily allowance",
+    "usage limit for the day", "free tier daily limit",
     "workers ai daily quota",
 )
 
