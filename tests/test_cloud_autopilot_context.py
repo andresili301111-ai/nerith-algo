@@ -96,6 +96,17 @@ class ContextOptimizerTests(unittest.TestCase):
         self.assertIn("tool output 3:", json.dumps(compacted, ensure_ascii=False))
         self.assertEqual(sum(1 for item in compacted if item.get("role") == "tool"), 3)
 
+    def test_non_saving_unicode_replacement_is_reverted(self) -> None:
+        payload = "🧪" * 130  # 520 UTF-8 bytes, but fewer serialized characters than the marker
+        messages = [
+            {"role": "tool", "tool_call_id": "a", "content": payload},
+            {"role": "tool", "tool_call_id": "b", "content": payload},
+        ]
+        optimized, stats = optimize_tool_results(messages)
+        self.assertEqual(optimized, messages)
+        self.assertEqual(stats["duplicate_tool_results"], 0)
+        self.assertEqual(stats["chars_saved"], 0)
+
     def test_non_list_input_is_passed_through_safely(self) -> None:
         value = {"unexpected": "shape"}
         optimized, stats = optimize_tool_results(value)  # type: ignore[arg-type]
