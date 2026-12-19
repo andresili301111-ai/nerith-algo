@@ -76,7 +76,7 @@ jobs:
             # Only resume a checkpoint produced by the immediately preceding
             # Cloud Autopilot run. An old artifact must never resurrect a stale task
             # after a newer run completed without saving a checkpoint.
-            PREVIOUS_RUN_ID="$(gh run list --workflow cloud-autopilot.yml --repo "$GITHUB_REPOSITORY" --limit 10 --json databaseId --jq ".[] | select(.databaseId != $GITHUB_RUN_ID) | .databaseId" | head -n 1)"
+            PREVIOUS_RUN_ID="$(gh run list --workflow cloud-autopilot.yml --repo "$GITHUB_REPOSITORY" --status completed --limit 10 --json databaseId --jq ".[] | select(.databaseId != $GITHUB_RUN_ID) | .databaseId" | head -n 1)"
             if [ -n "$PREVIOUS_RUN_ID" ]; then
               CHECKPOINT_FILTER=".artifacts | map(select(.expired == false and (.workflow_run.id | tostring) == \"$PREVIOUS_RUN_ID\")) | sort_by(.created_at) | last | .workflow_run.id // empty"
               RESUME_RUN_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=nerith-autopilot-checkpoint&per_page=100" --jq "$CHECKPOINT_FILTER")"
