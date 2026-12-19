@@ -166,7 +166,16 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
     if isinstance(error_count, bool) or not isinstance(error_count, int) or error_count < 0:
         raise ValueError("Autopilot checkpoint tool error counter is invalid")
     not_before = report.get("provider_not_before_epoch", 0)
-    if isinstance(not_before, bool) or not isinstance(not_before, (int, float)) or not math.isfinite(not_before) or not_before < 0:
+    try:
+        valid_not_before = (
+            not isinstance(not_before, bool)
+            and isinstance(not_before, (int, float))
+            and math.isfinite(float(not_before))
+            and not_before >= 0
+        )
+    except (OverflowError, TypeError, ValueError):
+        valid_not_before = False
+    if not valid_not_before:
         raise ValueError("Autopilot checkpoint provider retry timestamp is invalid")
     if len(json.dumps(report, ensure_ascii=False)) > 1_000_000:
         raise ValueError("Autopilot checkpoint report exceeds the safe size limit")
