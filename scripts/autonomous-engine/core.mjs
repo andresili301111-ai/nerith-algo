@@ -1,21 +1,38 @@
 const TASK_ID = /^[a-z0-9][a-z0-9-]{2,63}$/;
 const STATUSES = new Set(["queued", "in_progress", "blocked", "done", "failed"]);
 const RISKS = new Set(["low", "medium", "high"]);
+const TASK_KEYS = new Set(["schemaVersion", "id", "objective", "allowedPaths", "forbiddenPaths", "acceptanceCriteria", "riskLevel", "maxAttempts", "attemptCount", "status"]);
+const QUEUE_KEYS = new Set(["schemaVersion", "tasks"]);
+const PROTECTED_PATHS = [".git", ".github", "node_modules", ".env", "secrets"];
 
 function isRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function hasOnlyKeys(value, allowed) {
+  return Object.keys(value).every((key) => allowed.has(key));
+}
+
+function normalizePath(value) {
+  return value.toLowerCase();
+}
+
+function overlapsPath(left, right) {
+  const a = normalizePath(left);
+  const b = normalizePath(right);
+  return a === b || a.startsWith(b + "/") || b.startsWith(a + "/");
+}
+
 function isSafeRelativePath(value) {
   if (typeof value !== "string" || value.length === 0 || value.length > 240) return false;
-  if (value.startsWith("/") || value.startsWith("\\") || /^[a-zA-Z]:/.test(value)) return false;
-  const normalized = value.replaceAll("\\", "/");
-  return normalized.split("/").every((part) => part !== "" && part !== "." && part !== "..");
+  if (value.includes("\\\\") || value.startsWith("/") || /^[a-zA-Z]:/.test(value)) return false;
+  return value.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 }
 
 export function validateTask(task) {
   const errors = [];
   if (!isRecord(task)) return { valid: false, errors: ["Task must be an object."] };
+  if (!hasOnlyKeys(task, TASK_KEYS)) errors.push("Task contains unsupported properties.");
 
   if (task.schemaVersion !== 1) errors.push("schemaVersion must equal 1.");
   if (typeof task.id !== "string" || !TASK_ID.test(task.id)) errors.push("id must be a 3–64 character lowercase slug.");
@@ -24,14 +41,18 @@ export function validateTask(task) {
   }
   if (!Array.isArray(task.allowedPaths) || task.allowedPaths.length === 0 ||
       !task.allowedPaths.every(isSafeRelativePath)) {
-    errors.push("allowedPaths must contain one or more safe relative paths.");
+    errors.push("allowedPaths must contain one or more safe POSIX relative paths.");
   }
   if (!Array.isArray(task.forbiddenPaths) || !task.forbiddenPaths.every(isSafeRelativePath)) {
-    errors.push("forbiddenPaths must be an array of safe relative paths.");
+    errors.push("forbiddenPaths must be an array of safe POSIX relative paths.");
+  }
+  if (Array.isArray(task.allowedPaths) && task.allowedPaths.some((allowed) =>
+      PROTECTED_PATHS.some((protectedPath) => overlapsPath(allowed, protectedPath)))) {
+    errors.push("allowedPaths must not include protected repository paths.");
   }
   if (Array.isArray(task.allowedPaths) && Array.isArray(task.forbiddenPaths) &&
       task.allowedPaths.some((allowed) => task.forbiddenPaths.some((forbidden) =>
-        allowed === forbidden || allowed.startsWith(forbidden + "/") || forbidden.startsWith(allowed + "/")
+        overlapsPath(allowed, forbidden)
       ))) {
     errors.push("allowedPaths must not overlap forbiddenPaths.");
   }
@@ -53,8 +74,8 @@ export function validateTask(task) {
 }
 
 export function validateQueue(queue) {
-  if (!isRecord(queue) || queue.schemaVersion !== 1 || !Array.isArray(queue.tasks)) {
-    return { valid: false, errors: ["Queue must be an object with schemaVersion 1 and a tasks array."], tasks: [] };
+  if (!isRecord(queue) || !hasOnlyKeys(queue, QUEUE_KEYS) || queue.schemaVersion !== 1 || !Array.isArray(queue.tasks)) {
+    return { valid: false, errors: ["Queue must contain only schemaVersion 1 and a tasks array."], tasks: [] };
   }
 
   const errors = [];
@@ -88,7 +109,7 @@ export function createDryRunReport(queue, now = new Date()) {
   const selection = selectNextTask(queue);
   return {
     engine: "NERITH AUTONOMOUS ENGINE",
-    engineVersion: "0.1.0",
+    engineVersion: "0.1.1",
     mode: "dry-run",
     timestamp: now.toISOString(),
     queueValid: selection.ok,
