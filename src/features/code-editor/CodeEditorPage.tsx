@@ -204,7 +204,7 @@ export default function CodeEditorPage() {
       setStatus("Workspace opened"); setError("");
       setLogs((items) => [...items, "Opened workspace: " + path].slice(-100));
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-  }, [native]);
+  }, [native, dirty]);
 
   const openFile = useCallback(async (path: string) => {
     if (opened.some((file) => file.path === path)) { setActive(path); setQuickOpen(false); return; }
