@@ -58,6 +58,20 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         self.assertLess(len(compacted), len(messages))
         self.assertEqual(compacted[-1]["role"], "tool")
 
+    def test_checkpoint_round_trip_preserves_conversation_and_changes(self) -> None:
+        original = agent.CHECKPOINT
+        agent.CHECKPOINT = agent.ROOT / "checkpoint.json"
+        try:
+            messages = [{"role": "system", "content": "system"},
+                        {"role": "user", "content": "task"}]
+            report = {"changed": ["src/a.ts"], "status": "quota_exhausted"}
+            agent.save_checkpoint(messages, report)
+            restored_messages, restored_report = agent.load_checkpoint()
+            self.assertEqual(restored_messages, messages)
+            self.assertEqual(restored_report["changed"], ["src/a.ts"])
+        finally:
+            agent.CHECKPOINT = original
+
     def test_file_listing_is_bounded_to_one_call(self) -> None:
         agent.list_files({})
         with self.assertRaises(ValueError):
