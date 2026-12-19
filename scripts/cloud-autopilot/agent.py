@@ -436,6 +436,17 @@ class QuotaBudgetReached(RuntimeError):
     """The agent reached its conservative local daily Neuron budget."""
 
 
+class TimeBudgetReached(RuntimeError):
+    """The workflow's reserved execution window is nearly exhausted."""
+
+
+def enforce_time_budget() -> None:
+    deadline = int(os.environ.get("NERITH_DEADLINE_EPOCH", "0") or 0)
+    reserve = max(60, int(os.environ.get("NERITH_TIME_RESERVE_SECONDS", "900") or 900))
+    if deadline and time.time() >= deadline - reserve:
+        raise TimeBudgetReached("Autopilot reached its safe execution deadline; checkpoint saved for a later run.")
+
+
 def estimate_neurons(prompt_tokens: int, completion_tokens: int) -> float:
     """Estimate model Neurons from Cloudflare published per-token rates."""
     return (max(0, prompt_tokens) * MODEL_INPUT_NEURONS_PER_MILLION
@@ -644,6 +655,7 @@ def main() -> int:
     tool_call_count = 0
     try:
         for _ in range(MAX_TURNS):
+            enforce_time_budget()
             message = call_model(messages, report)
             messages.append(message)
             calls = message.get("tool_calls") or []
@@ -710,6 +722,11 @@ def main() -> int:
         report["summary"] = str(error)[:2000]
         report["checkpoint_saved"] = True
         save_checkpoint(messages, report)
+    except TimeBudgetReached as error:
+        report["status"] = "time_budget_reached"
+        report["summary"] = str(error)[:2000]
+        report["checkpoint_saved"] = True
+        save_checkpoint(messages, report)
     except Exception as error:
         report["status"] = "error"
         report["summary"] = str(error)[:3000]
@@ -737,7 +754,7 @@ def main() -> int:
         REPORT.parent.mkdir(parents=True, exist_ok=True)
         REPORT.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    if report["status"] in ("quota_exhausted", "budget_target_reached"):
+    if report["status"] in ("quota_exhausted", "budget_target_reached", "time_budget_reached"):
         return 75
     if report["status"] in ("turn_limit", "tool_budget_exhausted"):
         report["checkpoint_saved"] = True
