@@ -169,7 +169,6 @@ jobs:
 
       - name: Ensure tests did not mutate staged source
         if: success() && steps.agent.outputs.quota_exhausted != 'true'
-        if: success()
         run: |
           git diff --exit-code -- src tests docs
           if [ -n "$(git ls-files --others --exclude-standard -- src tests docs)" ]; then
