@@ -25,7 +25,7 @@ const IGNORED_FILES = new Set([
   "id_rsa", "id_ed25519",
 ]);
 
-const SECRET_FILE_PATTERN = /(^|\/)(\.env(?:\..*)?|secrets?)(\/|$)/i;
+const SECRET_FILE_PATTERN = /(^|\/)(\.env(?:\..*)?|secrets?|credentials?)(\.[^/]*)?(\/|$)/i;
 const SECRET_CONTENT_PATTERNS = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
   /\bAKIA[0-9A-Z]{16}\b/,
