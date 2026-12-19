@@ -500,6 +500,38 @@ class DurableAutopilotStateTests(unittest.TestCase):
     def test_verification_checks_without_changes_remain_rejected(self) -> None:
         with self.assertRaisesRegex(ValueError, "only after a source edit"):
             agent.run_check({"name": "doctor"}, {"changed": []})
+    def test_edit_file_applies_one_exact_match_with_compare_before_write(self) -> None:
+        path = agent.ROOT / "src" / "edit-target.ts"
+        path.write_text("const status = 'old';\\n", encoding="utf-8")
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        result = agent.edit_file({
+            "path": "src/edit-target.ts",
+            "old_text": "'old'",
+            "new_text": "'ready'",
+            "expected_sha256": digest,
+        })
+        self.assertEqual(result["replacements"], 1)
+        self.assertEqual(path.read_text(encoding="utf-8"), "const status = 'ready';\\n")
+
+    def test_edit_file_rejects_ambiguous_matches(self) -> None:
+        path = agent.ROOT / "src" / "ambiguous.ts"
+        path.write_text("value + value", encoding="utf-8")
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        with self.assertRaisesRegex(ValueError, "found 2"):
+            agent.edit_file({"path": "src/ambiguous.ts", "old_text": "value",
+                             "new_text": "fixed", "expected_sha256": digest})
+        self.assertEqual(path.read_text(encoding="utf-8"), "value + value")
+
+    def test_edit_file_rejects_stale_sha_and_invalid_cardinality(self) -> None:
+        path = agent.ROOT / "src" / "stale.ts"
+        path.write_text("old", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Compare-before-edit failed"):
+            agent.edit_file({"path": "src/stale.ts", "old_text": "old",
+                             "new_text": "new", "expected_sha256": "stale"})
+        with self.assertRaisesRegex(ValueError, "positive integer"):
+            agent.edit_file({"path": "src/stale.ts", "old_text": "old",
+                             "new_text": "new", "expected_sha256": hashlib.sha256(b"old").hexdigest(),
+                             "expected_replacements": True})
     def test_finish_refuses_to_complete_before_required_checks(self) -> None:
         with self.assertRaisesRegex(ValueError, "Completion gate blocked"):
             agent.finish({"summary": "done"}, {"changed": ["src/a.ts"]})
