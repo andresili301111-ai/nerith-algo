@@ -3,7 +3,7 @@ const STATUSES = new Set(["queued", "in_progress", "blocked", "done", "failed"])
 const RISKS = new Set(["low", "medium", "high"]);
 const TASK_KEYS = new Set(["schemaVersion", "id", "objective", "allowedPaths", "forbiddenPaths", "acceptanceCriteria", "riskLevel", "maxAttempts", "attemptCount", "status"]);
 const QUEUE_KEYS = new Set(["schemaVersion", "tasks"]);
-const PROTECTED_PATHS = [".git", ".github", "node_modules", ".env", "secrets"];
+const PROTECTED_SEGMENTS = new Set([".git", ".github", "node_modules", "secrets"]);
 
 function isRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -23,7 +23,7 @@ function overlapsPath(left, right) {
   return a === b || a.startsWith(b + "/") || b.startsWith(a + "/");
 }
 
-function isSafeRelativePath(value) {
+function includesProtectedSegment(value) {\n  return value.split("/").some((part) => {\n    const segment = normalizePath(part);\n    return PROTECTED_SEGMENTS.has(segment) || segment === ".env" || segment.startsWith(".env.");\n  });\n}\n\nfunction isSafeRelativePath(value) {
   if (typeof value !== "string" || value.length === 0 || value.length > 240) return false;
   if (value.includes("\\") || value.startsWith("/") || /^[a-zA-Z]:/.test(value)) return false;
   return value.split("/").every((part) => part !== "" && part !== "." && part !== "..");
