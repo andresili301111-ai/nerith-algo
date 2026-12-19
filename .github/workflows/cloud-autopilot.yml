@@ -413,6 +413,7 @@ jobs:
         env:
           NERITH_CHECKPOINT_PATH: ${{ runner.temp }}/nerith-autopilot-checkpoint.json
           NERITH_USAGE_LEDGER_PATH: ${{ runner.temp }}/nerith-autopilot-usage.json
+          BRANCH: ${{ steps.agent.outputs.branch }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/nerith-checkpoint-artifact"
