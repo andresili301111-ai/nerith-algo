@@ -27,6 +27,7 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         agent.WRITTEN_BYTES = 0
         agent.READ_BYTES = 0
         agent.FILE_READ_CALLS = 0
+        agent.READ_FILE_CACHE.clear()
         agent.OPEN_SOURCE_FILE_READS = 0
         agent.TOOL_HISTORY.clear()
         agent.LIST_FILES_CALLED = False
@@ -220,10 +221,10 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         (agent.ROOT / "tests").mkdir()
         fixture = agent.ROOT / "tests" / "safe_fixture.py"
         fixture.write_text(
-            "def helper(agent):\\n"
-            "    return agent.looks_secret\\n"
-            "def looks_secret(content):\\n"
-            "    return False\\n",
+            "def helper(agent):\n"
+            "    return agent.looks_secret\n"
+            "def looks_secret(content):\n"
+            "    return False\n",
             encoding="utf-8",
         )
         result = agent.read_file({"path": "tests/safe_fixture.py"})
@@ -343,6 +344,62 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         self.assertTrue(result["success"])
         self.assertNotIn("".join(map(chr, (67, 76, 79, 85, 68, 70, 76, 65, 82, 69, 95, 65, 80, 73, 95, 84, 79, 75, 69, 78))), child_env)
         self.assertNotIn("CLOUDFLARE_ACCOUNT_ID", child_env)
+
+
+
+    def test_read_files_batches_multiple_paths_in_one_tool_call(self) -> None:
+        (agent.ROOT / "src" / "one.ts").write_text("export const one = 1;\n", encoding="utf-8")
+        (agent.ROOT / "src" / "two.ts").write_text("export const two = 2;\n", encoding="utf-8")
+        result = agent.read_files({"paths": ["src/one.ts", "src/two.ts"]})
+        self.assertEqual(len(result["files"]), 2)
+        self.assertIn("one = 1", result["files"][0]["content"])
+        self.assertIn("two = 2", result["files"][1]["content"])
+        self.assertEqual(agent.FILE_READ_CALLS, 2)
+
+    def test_read_files_returns_per_file_errors_without_spending_budget(self) -> None:
+        result = agent.read_files({"paths": ["src/missing.ts", "../outside.ts"]})
+        self.assertEqual(len(result["files"]), 2)
+        self.assertIn("error", result["files"][0])
+        self.assertIn("error", result["files"][1])
+        self.assertEqual(agent.FILE_READ_CALLS, 0)
+
+    def test_open_source_research_limits_are_bounded(self) -> None:
+        self.assertEqual(agent.MAX_SEARCH_CALLS, 1)
+        self.assertEqual(agent.MAX_REPO_INSPECTIONS, 2)
+        self.assertEqual(agent.MAX_OPEN_SOURCE_FILE_READS, 3)
+        self.assertEqual(agent.MAX_RESEARCH_CALLS, 6)
+
+    def test_read_file_caches_unchanged_files_without_spending_budget(self) -> None:
+        path = agent.ROOT / "src" / "cached.ts"
+        path.write_text("export const cached = true;\n", encoding="utf-8")
+        first = agent.read_file({"path": "src/cached.ts"})
+        self.assertEqual(agent.FILE_READ_CALLS, 1)
+        agent.FILE_READ_CALLS = agent.MAX_FILE_READ_CALLS
+        second = agent.read_file({"path": "src/cached.ts"})
+        self.assertEqual(second, first)
+        self.assertEqual(agent.FILE_READ_CALLS, agent.MAX_FILE_READ_CALLS)
+
+    def test_write_invalidates_cached_file_content(self) -> None:
+        path = agent.ROOT / "src" / "cached.ts"
+        path.write_text("export const value = 1;\n", encoding="utf-8")
+        first = agent.read_file({"path": "src/cached.ts"})
+        agent.write_file({
+            "path": "src/cached.ts",
+            "content": "export const value = 2;\n",
+            "expected_sha256": first["sha256"],
+        })
+        second = agent.read_file({"path": "src/cached.ts"})
+        self.assertNotEqual(second["sha256"], first["sha256"])
+        self.assertIn("value = 2", second["content"])
+
+    def test_secret_scanner_does_not_flag_risk_based_prose(self) -> None:
+        self.assertFalse(agent.looks_secret(
+            "The paper exchange uses risk-based position sizing."
+        ))
+
+    def test_secret_scanner_detects_token_shaped_secret_not_generic_sk_hyphen(self) -> None:
+        self.assertTrue(agent.looks_secret("value = sk-" + "A" * 24))
+        self.assertFalse(agent.looks_secret("risk-based position sizing"))
 
 
 if __name__ == "__main__":
