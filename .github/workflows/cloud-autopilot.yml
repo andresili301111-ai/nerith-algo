@@ -108,7 +108,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          MAX_ITERATIONS=12
+          ITERATION=0
           MAX_TOTAL_FILES=40
           MAX_TOTAL_DIFF_BYTES=1500000
           COMPLETED=0
@@ -116,8 +116,10 @@ jobs:
           STOP_REASON="iteration_limit"
           ORIGINAL_TASK="$NERITH_TASK_INPUT"
 
-          for iteration in $(seq 1 "$MAX_ITERATIONS"); do
-            echo "Starting autonomous engineering iteration $iteration/$MAX_ITERATIONS"
+          while true; do
+            ITERATION=$((ITERATION + 1))
+            iteration="$ITERATION"
+            echo "Starting autonomous engineering iteration $iteration (continues until quota exhaustion or a safe stop condition)"
             export NERITH_REPORT_PATH="$RUNNER_TEMP/nerith-autopilot-report-$iteration.json"
 
             if [ "$iteration" -eq 1 ] && [ -n "$ORIGINAL_TASK" ]; then
@@ -232,7 +234,7 @@ jobs:
             COMPLETED=$((COMPLETED + 1))
           done
 
-          export REPORTS_PATH STOP_REASON QUOTA_EXHAUSTED COMPLETED BRANCH MAX_ITERATIONS MAX_TOTAL_FILES MAX_TOTAL_DIFF_BYTES
+          export REPORTS_PATH STOP_REASON QUOTA_EXHAUSTED COMPLETED BRANCH MAX_TOTAL_FILES MAX_TOTAL_DIFF_BYTES
           python - "$RUNNER_TEMP/nerith-autopilot-report.json" <<'PY'
           import json
           import os
@@ -259,7 +261,8 @@ jobs:
               "completed_iterations": int(os.environ["COMPLETED"]),
               "stop_reason": os.environ["STOP_REASON"],
               "quota_exhausted": os.environ["QUOTA_EXHAUSTED"] == "true",
-              "iteration_safety_cap": int(os.environ["MAX_ITERATIONS"]),
+              "iteration_safety_cap": None,
+              "workflow_timeout_minutes": 180,
               "session_file_safety_cap": int(os.environ["MAX_TOTAL_FILES"]),
               "session_diff_byte_safety_cap": int(os.environ["MAX_TOTAL_DIFF_BYTES"]),
               "branch": os.environ["BRANCH"],
