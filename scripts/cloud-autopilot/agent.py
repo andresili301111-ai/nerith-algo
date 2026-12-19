@@ -432,7 +432,7 @@ def compact_messages(messages: list, report: dict) -> list:
         return messages
     starts = [i for i, item in enumerate(messages)
               if item.get("role") == "assistant" and item.get("tool_calls")]
-    start = starts[-MAX_PROMPT_TOOL_CYCLES] if starts else max(2, len(messages) - 8)
+    start = starts[max(0, len(starts) - MAX_PROMPT_TOOL_CYCLES)] if starts else max(2, len(messages) - 8)
     progress = {"completed_tools": TOOL_HISTORY[-12:],
                 "changed_files": report.get("changed", []),
                 "successful_checks": [x.get("check") for x in CHECK_RESULTS if x.get("success")]}
