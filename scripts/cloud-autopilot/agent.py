@@ -93,6 +93,12 @@ ITERATIVE AUTONOMOUS ROADMAP
 - Do not attempt many unrelated features in one run. One complete, substantial upgrade is better than many shallow edits. Subsequent scheduled runs should build on merged, verified work.
 - Never create fake progress by repeatedly rewriting the same code, changing tests to match broken behavior, or reporting an unfinished feature as complete.
 
+TOKEN AND QUOTA DISCIPLINE
+- Treat the free daily AI allowance as a hard budget. Prefer the smallest number of model turns that can complete the selected milestone.
+- Read only files needed for the current plan; do not reread unchanged files or repeat repository research without a concrete reason.
+- Keep tool outputs and edits focused. Avoid long speculative explanations, duplicate inspections, and unnecessary follow-up calls.
+- Never try a different paid model, provider, account or billing path when a quota is reached; pause and preserve a resumable checkpoint.
+
 QUALITY AND PRODUCT STANDARDS
 - Build production-quality foundations: clear module boundaries, predictable state management, robust input validation, useful error and empty states, responsive layouts, keyboard accessibility, sensible loading states, and no console noise.
 - Reuse the existing component library and design tokens. Keep UI cohesive, deliberate and professional; do not introduce a second design system.
@@ -420,7 +426,8 @@ class QuotaExhausted(RuntimeError):
 
 def is_daily_quota_error(status: int, detail: str) -> bool:
     text = detail.lower()
-    markers = ("daily quota", "daily limit", "quota exceeded", "quota_exceeded",
+    markers = ("daily quota", "daily limit", "daily_limit_exceeded",
+               "quota exceeded", "quota_exceeded", "quota_limit",
                "neurons", "insufficient credits", "billing limit",
                "exceeded your plan", "resource exhausted", "usage limit for the day")
     return any(marker in text for marker in markers)
