@@ -92,7 +92,7 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         completed = subprocess.CompletedProcess(args=["npm"], returncode=0, stdout="ok")
         with mock.patch.dict(os.environ, {
             "CLOUDFLARE_API_TOKEN": "placeholder",
-            "CLOUDFLARE_ACCOUNT_ID": "must-not-leak",
+            "CLOUDFLARE_ACCOUNT_ID": "placeholder",
         }), mock.patch.object(agent.subprocess, "run", return_value=completed) as run:
             result = agent.run_check({"name": "build"})
 
