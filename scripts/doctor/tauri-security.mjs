@@ -81,7 +81,7 @@ async function main() {
   }
   const errors = findings.filter((finding) => finding.severity === "error");
   console.log("Findings: " + findings.length + " · Errors: " + errors.length);
-  if (errors.length > 0) process.exitCode = 1;
+  if (errors.length > 0) process.exitCode = 2;
   else process.exitCode = 1;
 }
 
