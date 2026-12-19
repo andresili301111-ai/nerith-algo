@@ -62,10 +62,12 @@ indefinitely by repeatedly resuming the workflow.
 ### 5. Provider-aware retry semantics
 
 The Cloudflare adapter now accepts both delta-seconds and HTTP-date forms of
-`Retry-After`, and bounds the wait to five minutes. When the provider does
-not supply a valid value, bounded exponential backoff is used. Daily quota
-classification remains separate from temporary HTTP 429 rate limiting.
-The model and provider are unchanged.
+`Retry-After`. Short waits are honored directly; if the provider requests more
+than five minutes, the agent checkpoints and defers the next inference rather
+than retrying early or occupying the runner. When the provider does not supply
+a valid value, bounded exponential backoff is used. Daily quota classification
+remains separate from temporary HTTP 429 rate limiting. The model and provider
+are unchanged.
 
 ### 6. Exact-match source editing
 
