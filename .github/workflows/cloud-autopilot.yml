@@ -562,6 +562,25 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Prepare Autopilot event journal artifact
+        if: always()
+        env:
+          NERITH_EVENT_LOG_PATH: ${{ runner.temp }}/nerith-autopilot-checkpoint.events.jsonl
+        run: |
+          mkdir -p "$RUNNER_TEMP/nerith-events"
+          if [ -s "$NERITH_EVENT_LOG_PATH" ]; then
+            cp "$NERITH_EVENT_LOG_PATH" "$RUNNER_TEMP/nerith-events/events.jsonl"
+          fi
+
+      - name: Upload Autopilot event journal
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nerith-cloud-autopilot-events
+          path: ${{ runner.temp }}/nerith-events/
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Upload agent report
         if: always()
         uses: actions/upload-artifact@v7
