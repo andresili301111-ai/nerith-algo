@@ -62,14 +62,20 @@ function getFallowAuditStatus(result) {
   return report ? (statuses[report.verdict] ?? "failed") : "failed";
 }
 
+function hasFindingData(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  return Object.entries(value).some(([key, child]) => {
+    const findingKey = /(issues|findings|unused|clone_groups|circular_dependencies|violations|diagnostics)$/i.test(key);
+    const hasCount = typeof child === "number" && child > 0;
+    const hasItems = Array.isArray(child) && child.length > 0;
+    return (findingKey && (hasCount || hasItems)) || hasFindingData(child);
+  });
+}
+
 function getFallowFullStatus(result) {
   const report = parseFallowAudit(result);
   if (!report) return "failed";
-  const summary = report.summary ?? {};
-  const issueCount = (summary.total_issues ?? 0) +
-    (summary.complexity_findings ?? 0) +
-    (summary.duplication_clone_groups ?? 0);
-  return issueCount > 0 ? "warning" : "passed";
+  return hasFindingData(report) ? "warning" : "passed";
 }
 
 function getFallowSecurityStatus(result) {
