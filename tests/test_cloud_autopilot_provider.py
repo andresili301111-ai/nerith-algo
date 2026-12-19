@@ -1,0 +1,89 @@
+from __future__ import annotations
+
+import io
+import json
+import sys
+import tempfile
+import unittest
+from email.message import Message
+from pathlib import Path
+from unittest import mock
+import urllib.error
+
+AGENT_DIR = Path(__file__).resolve().parents[1] / "scripts" / "cloud-autopilot"
+sys.path.insert(0, str(AGENT_DIR))
+import durable_state
+import agent
+
+
+class ProviderClassificationTests(unittest.TestCase):
+    def test_http_429_is_transient_unless_body_proves_daily_quota(self) -> None:
+        self.assertEqual(durable_state.classify_provider_error(429, "Too many requests"), "transient")
+        self.assertEqual(
+            durable_state.classify_provider_error(429, "Daily Workers AI neuron quota exceeded"),
+            "daily_quota",
+        )
+        self.assertEqual(durable_state.classify_provider_error(503, "upstream unavailable"), "transient")
+        self.assertEqual(durable_state.classify_provider_error(401, "invalid token"), "authentication_or_permission")
+        self.assertEqual(durable_state.classify_provider_error(400, "invalid request schema"), "fatal")
+
+    def test_error_detail_extracts_nested_cloudflare_errors_and_redacts_secrets(self) -> None:
+        body = json.dumps({
+            "success": False,
+            "errors": [{"code": 4290, "message": "Too many requests; token=secret-value"}],
+        })
+        detail = durable_state.extract_provider_error_detail(body)
+        self.assertIn("4290", detail)
+        self.assertIn("Too many requests", detail)
+        self.assertNotIn("secret-value", detail)
+        self.assertIn("[REDACTED]", detail)
+
+    def test_only_diagnostic_headers_are_retained(self) -> None:
+        headers = Message()
+        headers["Retry-After"] = "30"
+        headers["CF-Ray"] = "abc123"
+        headers["Authorization"] = "Bearer do-not-store"
+        selected = durable_state.selected_provider_headers(headers)
+        self.assertEqual(selected["retry-after"], "30")
+        self.assertEqual(selected["cf-ray"], "abc123")
+        self.assertNotIn("authorization", selected)
+
+    def test_repeated_transient_429_is_deferred_with_a_persisted_resume_time(self) -> None:
+        body = json.dumps({"errors": [{"code": 1015, "message": "Too many requests"}]}).encode()
+
+        def make_error(_request, timeout):
+            headers = Message()
+            headers["Retry-After"] = "2"
+            headers["CF-Ray"] = "test-ray"
+            return urllib.error.HTTPError(
+                "https://api.cloudflare.com/client/v4/test", 429,
+                "Too Many Requests", headers, io.BytesIO(body),
+            )
+
+        report: dict = {}
+        with tempfile.TemporaryDirectory() as temp:
+            agent.USAGE_LEDGER = Path(temp) / "usage.json"
+            with mock.patch.object(agent, "ACCOUNT", "test-account"), \
+                 mock.patch.object(agent, "TOKEN", "test-token"), \
+                 mock.patch.object(agent, "load_usage_ledger"), \
+                 mock.patch.object(agent, "compact_messages", return_value=[]), \
+                 mock.patch.object(agent, "completion_budget", return_value=64), \
+                 mock.patch.object(agent, "save_checkpoint"), \
+                 mock.patch.object(agent.time, "sleep"), \
+                 mock.patch.object(agent.urllib.request, "urlopen", side_effect=make_error) as request:
+                with self.assertRaises(agent.ProviderBackoffDeferred) as raised:
+                    agent.call_model([{"role": "system", "content": "s"}], report)
+
+        self.assertEqual(request.call_count, agent.MAX_PROVIDER_ATTEMPTS)
+        self.assertEqual(raised.exception.diagnostic["category"], "transient")
+        self.assertEqual(report["provider_diagnostics"][-1]["http_status"], 429)
+        self.assertGreater(report["provider_not_before_epoch"], 0)
+        self.assertGreaterEqual(report["provider_retry"]["delay_seconds"], 60)
+
+    def test_explicit_long_retry_after_is_not_clamped_or_retried_early(self) -> None:
+        delay = durable_state.retry_delay(0, "3600", base_seconds=5, max_seconds=300)
+        self.assertEqual(delay, 3600)
+
+
+if __name__ == "__main__":
+    unittest.main()
