@@ -379,8 +379,8 @@ class ProviderClassificationTests(unittest.TestCase):
     def test_checkpoint_rejects_inconsistent_phase_history(self) -> None:
         messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "task"}]
         report = {"phase_state": {
-            "phase": "implementation", "sequence": 2,
-            "history": [{"sequence": 2, "from": "planning", "to": "implementation",
+            "phase": "repair", "sequence": 2,
+            "history": [{"sequence": 2, "from": "planning", "to": "repair",
                          "reason": "invalid skipped phase", "timestamp": "2026-12-19T00:00:00Z"}],
         }}
         with self.assertRaisesRegex(ValueError, "transitions are inconsistent"):
