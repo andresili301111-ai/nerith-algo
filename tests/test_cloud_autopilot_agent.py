@@ -948,5 +948,11 @@ class DurableAutopilotStateTests(unittest.TestCase):
             agent.MAX_PROMPT_CHARS,
         )
 
+    def test_safe_path_rejects_ambiguous_and_oversized_path_strings(self) -> None:
+        for raw in ("src//file.ts", "src/./file.ts", "src/file\nname.ts", "src/" + "a" * 1001):
+            with self.subTest(path=raw[:40]):
+                with self.assertRaisesRegex(ValueError, "Invalid relative path"):
+                    agent.safe_path(raw)
+
 if __name__ == "__main__":
     unittest.main()
