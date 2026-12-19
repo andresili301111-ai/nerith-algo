@@ -31,17 +31,17 @@ function add(check) {
   results.push(check);
 }
 
-function runCheck({ name, command, args = [], hint, optional = false, advisoryExitCodes = [], timeout = 15 * 60 * 1000 }) {
+function runCheck({ name, command, args = [], hint, tool = command, optional = false, advisoryExitCodes = [], timeout = 15 * 60 * 1000 }) {
   console.log("\n" + "=".repeat(76));
   console.log("CHECK: " + name);
   console.log("COMMAND: " + command + " " + args.join(" "));
   console.log("=".repeat(76));
 
-  if (!commandExists(command)) {
+  if (!commandExists(tool)) {
     const status = optional && !strictTools ? "skipped" : "failed";
-    add({ name, status, exitCode: null, durationMs: 0, hint: command + " is not installed." });
+    add({ name, status, exitCode: null, durationMs: 0, hint: tool + " is not installed." });
     console.log((status === "skipped" ? "SKIP: " : "FAIL: ") + name);
-    console.log(command + " is not installed." + (strictTools ? " Strict mode requires this tool." : ""));
+    console.log(tool + " is not installed." + (strictTools ? " Strict mode requires this tool." : ""));
     return;
   }
 
@@ -114,6 +114,7 @@ const nativeChecks = [
   {
     name: "Rust formatting",
     command: "cargo",
+    tool: "rustfmt",
     args: ["fmt", "--manifest-path", "src-tauri/Cargo.toml", "--all", "--", "--check"],
     hint: "Run cargo fmt --manifest-path src-tauri/Cargo.toml --all and review the diff.",
     optional: true,
@@ -137,6 +138,7 @@ const nativeChecks = [
   {
     name: "Rust static analysis (Clippy)",
     command: "cargo",
+    tool: "clippy-driver",
     args: ["clippy", "--locked", "--manifest-path", "src-tauri/Cargo.toml", "--all-targets", "--all-features", "--", "-D", "warnings"],
     hint: "Resolve Clippy diagnostics rather than suppressing them globally.",
     optional: true,
@@ -145,6 +147,7 @@ const nativeChecks = [
   {
     name: "Rust dependency vulnerability audit",
     command: "cargo",
+    tool: isWindows ? "cargo-audit.exe" : "cargo-audit",
     args: ["audit", "--file", "src-tauri/Cargo.lock", "--deny", "warnings"],
     hint: "Review RustSec advisories and update affected crates where possible.",
     optional: true,
@@ -153,6 +156,7 @@ const nativeChecks = [
   {
     name: "Rust dependency policy (cargo-deny)",
     command: "cargo",
+    tool: isWindows ? "cargo-deny.exe" : "cargo-deny",
     args: ["deny", "--manifest-path", "src-tauri/Cargo.toml", "check", "advisories", "bans", "licenses", "sources"],
     hint: "Review vulnerable, duplicate, unknown-source, or disallowed dependency findings.",
     optional: true,
