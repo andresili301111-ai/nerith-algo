@@ -265,7 +265,10 @@ def read_file(args: dict) -> dict:
         raise ValueError("File is too large or binary")
     if READ_BYTES + len(data) > MAX_TOTAL_CONTEXT:
         raise ValueError("Agent read-context budget exhausted")
-    content = data.decode("utf-8")
+    try:
+        content = data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError("Project file is not valid UTF-8 text") from error
     if looks_secret(content):
         raise ValueError("Potential secret detected; file withheld")
     result = {"path": cache_key, "content": content, "sha256": hashlib.sha256(data).hexdigest()}
@@ -650,7 +653,10 @@ def read_open_source_file(args: dict) -> dict:
         raise ValueError("GitHub returned malformed base64 source content") from error
     if len(data) > 20_000 or b"\0" in data:
         raise ValueError("Open-source file exceeds the 20 KiB text inspection limit or is binary")
-    content = data.decode("utf-8")
+    try:
+        content = data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError("Open-source file is not valid UTF-8 text") from error
     if looks_secret(content):
         raise ValueError("Potential secret or credential example detected; file withheld")
     return {"full_name": full_name, "path": path.as_posix(), "license_spdx": license_id,
@@ -950,6 +956,8 @@ def save_checkpoint(messages: list, report: dict, *, event_kind: str = "checkpoi
 def load_checkpoint() -> tuple[list | None, dict | None]:
     if CHECKPOINT.is_symlink():
         raise RuntimeError("Autopilot checkpoint is a symlink; refusing to read external state")
+    if CHECKPOINT.exists() and not CHECKPOINT.is_file():
+        raise RuntimeError("Autopilot checkpoint path is not a regular file")
     if not CHECKPOINT.is_file():
         return None, None
     try:
