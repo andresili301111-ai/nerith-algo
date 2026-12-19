@@ -79,7 +79,7 @@ fn run_git(root: &Path) -> Result<(String, String), String> {
         return Ok((String::new(), String::new()));
     };
     let prefix = prefix
-        .trim_end_matches(|character| character == '\r' || character == '\n')
+        .trim_end_matches(['\r', '\n'])
         .to_string();
 
     let Some(status) = git_output(
@@ -180,7 +180,7 @@ fn parse_status(output: &str, prefix: &str) -> GitStatus {
         });
     }
 
-    changes.sort_by(|left, right| left.path.to_lowercase().cmp(&right.path.to_lowercase()));
+    changes.sort_by_key(|change| change.path.to_lowercase());
 
     GitStatus {
         is_repo: true,

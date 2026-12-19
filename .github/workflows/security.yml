@@ -36,4 +36,4 @@ jobs:
           node-version: 22
       - run: npm ci
       - name: Fail on high or critical npm advisories
-        run: npm audit --audit-level=high
+        run: npm audit --audit-level=moderate
