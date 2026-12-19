@@ -166,6 +166,15 @@ const nativeChecks = [
     optional: true,
     timeout: 5 * 60 * 1000,
   },
+  {
+    name: "GitHub Actions security and policy review (advisory)",
+    command: "arbitre",
+    args: ["--profile", "pedantic"],
+    hint: "Review security and policy findings such as unpinned actions, broad permissions, injection risks, and runner safeguards. Existing findings stay advisory until triaged and baselined.",
+    optional: true,
+    advisoryExitCodes: [1],
+    timeout: 5 * 60 * 1000,
+  },
 ];
 
 console.log("\nNERITH ALGO — DOCTOR");
