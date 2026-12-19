@@ -341,8 +341,10 @@ def write_file(args: dict) -> dict:
         raise ValueError("Agent write budget exhausted")
     path = safe_path(raw, writing=True)
     old = None
+    old_mode = None
     if path.exists():
         try:
+            old_mode = path.stat().st_mode & 0o777
             with path.open("rb") as handle:
                 old = handle.read(MAX_FILE_BYTES + 1)
         except FileNotFoundError as error:
@@ -368,8 +370,8 @@ def write_file(args: dict) -> dict:
             handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())
-        if old is not None:
-            os.chmod(temp, path.stat().st_mode)
+        if old_mode is not None:
+            os.chmod(temp, old_mode)
         os.replace(temp, path)
     except BaseException:
         try:
@@ -378,7 +380,7 @@ def write_file(args: dict) -> dict:
             pass
         raise
     READ_FILE_CACHE.pop(path.relative_to(ROOT).as_posix(), None)
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    digest = hashlib.sha256(encoded).hexdigest()
     WRITE_COUNT += 1
     WRITTEN_BYTES += len(encoded)
     CURRENT_CHANGE_CHECKS.clear()
@@ -427,8 +429,15 @@ def run_check(args: dict, report: dict | None = None) -> dict:
                 if key in {"PATH", "HOME", "TMPDIR", "TMP", "TEMP", "SYSTEMROOT",
                            "WINDIR", "COMSPEC", "PATHEXT", "PLAYWRIGHT_BROWSERS_PATH"}}
     safe_env.update({"CI": "true", "NO_COLOR": "1"})
-    deadline = int(os.environ.get("NERITH_DEADLINE_EPOCH", "0") or 0)
-    reserve = max(60, int(os.environ.get("NERITH_TIME_RESERVE_SECONDS", "900") or 900))
+    try:
+        deadline = int(os.environ.get("NERITH_DEADLINE_EPOCH", "0") or 0)
+    except (TypeError, ValueError, OverflowError):
+        deadline = 0
+    try:
+        configured_reserve = int(os.environ.get("NERITH_TIME_RESERVE_SECONDS", "900") or 900)
+    except (TypeError, ValueError, OverflowError):
+        configured_reserve = 900
+    reserve = min(3600, max(60, configured_reserve))
     timeout_seconds = 900
     if deadline:
         remaining = deadline - time.time() - reserve
@@ -451,7 +460,7 @@ def run_check(args: dict, report: dict | None = None) -> dict:
         if isinstance(output, bytes):
             output = output.decode("utf-8", errors="replace")
         outcome = {"check": name, "success": False, "exit_code": None,
-                   "output": (output + "\nCheck timed out after 900 seconds.")[-14000:]}
+                   "output": (output + f"\nCheck timed out after {timeout_seconds} seconds.")[-14000:]}
     CHECK_RESULTS.append(outcome)
     CURRENT_CHANGE_CHECKS.append(outcome)
     return outcome
@@ -643,8 +652,15 @@ class TimeBudgetReached(RuntimeError):
 
 
 def enforce_time_budget() -> None:
-    deadline = int(os.environ.get("NERITH_DEADLINE_EPOCH", "0") or 0)
-    reserve = max(60, int(os.environ.get("NERITH_TIME_RESERVE_SECONDS", "900") or 900))
+    try:
+        deadline = int(os.environ.get("NERITH_DEADLINE_EPOCH", "0") or 0)
+    except (TypeError, ValueError, OverflowError):
+        deadline = 0
+    try:
+        reserve = int(os.environ.get("NERITH_TIME_RESERVE_SECONDS", "900") or 900)
+    except (TypeError, ValueError, OverflowError):
+        reserve = 900
+    reserve = min(3600, max(60, reserve))
     if deadline and time.time() >= deadline - reserve:
         raise TimeBudgetReached("Autopilot reached its safe execution deadline; checkpoint saved for a later run.")
 
@@ -661,7 +677,11 @@ def load_usage_ledger() -> None:
     today = time.strftime("%Y-%m-%d", time.gmtime())
     if USAGE_LEDGER.is_file():
         try:
-            saved = json.loads(USAGE_LEDGER.read_text(encoding="utf-8"))
+            with USAGE_LEDGER.open("rb") as handle:
+                raw = handle.read(256_001)
+            if len(raw) > 256_000:
+                raise ValueError("Usage ledger exceeds the 256 KiB safety limit")
+            saved = json.loads(raw.decode("utf-8"))
             if isinstance(saved, dict) and saved.get("utc_date") == today and saved.get("model") == MODEL:
                 restored = {}
                 for key in ("prompt_tokens", "completion_tokens", "estimated_prompt_tokens", "requests"):
@@ -755,9 +775,55 @@ def compact_messages(messages: list, report: dict) -> list:
             *messages[start:]]
 
 
+def checkpoint_message_snapshot(messages: list) -> list:
+    """Make an interrupted tool-call batch API-valid without mutating live state."""
+    snapshot = [dict(message) if isinstance(message, dict) else message for message in messages]
+    pending: dict[str, str] = {}
+    for message in snapshot:
+        if not isinstance(message, dict):
+            raise ValueError("Cannot checkpoint a malformed conversation message")
+        role = message.get("role")
+        if role == "assistant" and message.get("tool_calls"):
+            if pending:
+                raise ValueError("Cannot checkpoint overlapping assistant tool-call batches")
+            calls = message["tool_calls"]
+            if not isinstance(calls, list):
+                raise ValueError("Cannot checkpoint malformed tool calls")
+            for call in calls:
+                if not isinstance(call, dict) or not isinstance(call.get("id"), str) or not call["id"]:
+                    raise ValueError("Cannot checkpoint a tool call without an ID")
+                if call["id"] in pending:
+                    raise ValueError("Cannot checkpoint duplicate tool-call IDs")
+                function = call.get("function")
+                name = function.get("name", "unknown") if isinstance(function, dict) else "unknown"
+                pending[call["id"]] = str(name)
+        elif role == "tool":
+            call_id = message.get("tool_call_id")
+            if call_id not in pending:
+                raise ValueError("Cannot checkpoint an unmatched tool response")
+            del pending[call_id]
+        elif role in {"assistant", "user", "system"} and pending:
+            raise ValueError("Cannot checkpoint a conversation with an unfinished earlier tool batch")
+    if pending:
+        for call_id, name in pending.items():
+            snapshot.append({
+                "role": "tool", "tool_call_id": call_id,
+                "content": json.dumps({
+                    "error": f"Execution of {name} was interrupted before a result was checkpointed.",
+                    "recovery": "No result is available. Reinspect current state before deciding whether to retry.",
+                }, ensure_ascii=False),
+            })
+    return snapshot
+
+
 def save_checkpoint(messages: list, report: dict, *, event_kind: str = "checkpoint_saved") -> None:
-    """Persist the complete resumable conversation and append a durable audit event."""
-    payload = {"version": CHECKPOINT_VERSION, "messages": messages, "report": report}
+    """Persist a bounded, API-valid conversation and append a durable audit event."""
+    snapshot = checkpoint_message_snapshot(messages)
+    payload = {"version": CHECKPOINT_VERSION, "messages": snapshot, "report": report}
+    encoded = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    if len(encoded) > 5_000_000:
+        raise ValueError("Autopilot checkpoint exceeds the 5 MiB safe-write limit")
+    validate_checkpoint(payload, CHECKPOINT_VERSION)
     atomic_write_json(CHECKPOINT, payload)
     append_jsonl(EVENT_LOG, {
         "kind": event_kind,
@@ -779,9 +845,11 @@ def load_checkpoint() -> tuple[list | None, dict | None]:
     if not CHECKPOINT.is_file():
         return None, None
     try:
-        if CHECKPOINT.stat().st_size > 5_000_000:
+        with CHECKPOINT.open("rb") as handle:
+            raw = handle.read(5_000_001)
+        if len(raw) > 5_000_000:
             raise ValueError("Autopilot checkpoint exceeds the 5 MiB size limit")
-        payload = json.loads(CHECKPOINT.read_text(encoding="utf-8"))
+        payload = json.loads(raw.decode("utf-8"))
         return validate_checkpoint(payload, CHECKPOINT_VERSION)
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError) as error:
         raise RuntimeError(f"Autopilot checkpoint validation failed; refusing unsafe resume: {error}") from error
@@ -1087,16 +1155,16 @@ def main() -> int:
                 break
             for call in calls:
                 tool_call_count += 1
-                if tool_call_count > MAX_TOOL_CALLS:
-                    report["status"] = "tool_budget_exhausted"
-                    report["summary"] = "The agent reached its bounded tool-call budget; the same task will resume in a fresh bounded session."
-                    messages.append({"role": "tool", "tool_call_id": call.get("id", ""),
-                                     "content": json.dumps({"error": "Per-session tool-call budget reached; resume from checkpoint."})})
-                    break
                 if not isinstance(call, dict) or not isinstance(call.get("function"), dict):
                     raise RuntimeError("Cloudflare AI returned a malformed tool call structure")
                 if not isinstance(call.get("id"), str) or not call["id"]:
                     raise RuntimeError("Cloudflare AI returned a tool call without an ID")
+                if tool_call_count > MAX_TOOL_CALLS:
+                    report["status"] = "tool_budget_exhausted"
+                    report["summary"] = "The agent reached its bounded tool-call budget; the same task will resume in a fresh bounded session."
+                    messages.append({"role": "tool", "tool_call_id": call["id"],
+                                     "content": json.dumps({"error": "Per-session tool-call budget reached; resume from checkpoint."})})
+                    break
                 name = call["function"].get("name")
                 if not isinstance(name, str) or not name:
                     raise RuntimeError("Cloudflare AI returned a tool call without a function name")
