@@ -156,7 +156,7 @@ def safe_path(raw: str, *, writing: bool = False) -> pathlib.Path:
     current = ROOT
     for part in rel.parts:
         current = current / part
-        if current.exists() and current.is_symlink():
+        if current.is_symlink():
             raise ValueError("Symlinks are blocked")
     if not path.resolve(strict=False).is_relative_to(ROOT):
         raise ValueError("Path escapes workspace")
@@ -202,7 +202,7 @@ def list_files(_args: dict) -> dict:
     total = 0
     for root_name in ALLOWED_ROOTS:
         base = ROOT / root_name
-        if not base.is_dir():
+        if base.is_symlink() or not base.is_dir():
             continue
         for path in base.rglob("*"):
             if len(found) >= MAX_FILES or total >= MAX_TOTAL_CONTEXT:
@@ -211,6 +211,15 @@ def list_files(_args: dict) -> dict:
                 continue
             rel = path.relative_to(ROOT)
             if len(rel.parts) > 10:
+                continue
+            current = ROOT
+            has_symlink_parent = False
+            for part in rel.parts[:-1]:
+                current = current / part
+                if current.is_symlink():
+                    has_symlink_parent = True
+                    break
+            if has_symlink_parent:
                 continue
             if any(part.lower() in EXCLUDED or part.lower().startswith(".env") for part in rel.parts):
                 continue
@@ -373,6 +382,14 @@ def write_file(args: dict) -> dict:
         if old_mode is not None:
             os.chmod(temp, old_mode)
         os.replace(temp, path)
+        try:
+            directory_fd = os.open(str(path.parent), os.O_RDONLY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+        except OSError:
+            pass
     except BaseException:
         try:
             temp.unlink(missing_ok=True)
