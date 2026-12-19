@@ -773,6 +773,8 @@ def main() -> int:
         report["status"] = "resumed"
         report["summary"] = "Resumed from a saved checkpoint."
         TOOL_HISTORY.extend(resumed_report.get("tool_history", [])[-36:])
+    session_start_writes = WRITE_COUNT
+    session_start_checks = len(CHECK_RESULTS)
     tool_call_count = 0
     last_tool_error_signature = None
     consecutive_tool_errors = 0
@@ -894,6 +896,9 @@ def main() -> int:
         report["checks"] = CHECK_RESULTS
         report["current_change_checks"] = CURRENT_CHANGE_CHECKS
         report["writes"] = {"files": WRITE_COUNT, "bytes": WRITTEN_BYTES}
+        report["session_progress"] = bool(
+            WRITE_COUNT > session_start_writes or len(CHECK_RESULTS) > session_start_checks
+        )
         report["read_bytes"] = READ_BYTES
         report["research_calls"] = RESEARCH_CALLS
         report["search_calls"] = SEARCH_CALLS
