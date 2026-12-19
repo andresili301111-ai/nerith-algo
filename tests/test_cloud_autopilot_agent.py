@@ -508,6 +508,15 @@ class DurableAutopilotStateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "lifecycle phase"):
             durable_state.validate_checkpoint({"version": 1, "messages": [{"role": "system"}],
                                                 "report": {"phase_state": {"phase": "unknown"}}}, 1)
+    def test_checkpoint_validation_rejects_malformed_report_fields(self) -> None:
+        base = {"version": 1, "messages": [{"role": "system"}, {"role": "user"}], "report": {"changed": "src/a.ts"}}
+        with self.assertRaisesRegex(ValueError, "changed must be a list"):
+            durable_state.validate_checkpoint(base, 1)
+        huge = {"version": 1, "messages": [{"role": "system"}, {"role": "user"}],
+                "report": {"provider_not_before_epoch": 10 ** 1000}}
+        with self.assertRaisesRegex(ValueError, "retry timestamp is invalid"):
+            durable_state.validate_checkpoint(huge, 1)
+
     def test_checkpoint_validation_rejects_unsupported_versions(self) -> None:
         with self.assertRaises(ValueError):
             durable_state.validate_checkpoint({"version": 2, "messages": [{"role": "system"}], "report": {}}, 1)
