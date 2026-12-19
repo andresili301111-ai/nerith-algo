@@ -9,10 +9,15 @@ on:
         description: "Optional engineering task for NERITH Autopilot (leave empty for autonomous maintenance)"
         required: false
         type: string
+      resume_run_id:
+        description: "Prior workflow run ID containing a saved quota checkpoint"
+        required: false
+        type: string
   issues:
     types: [opened]
 
 permissions:
+  actions: read
   contents: write
   pull-requests: write
 
@@ -55,21 +60,83 @@ jobs:
       - name: Run cloud agent safety tests
         run: python3 -B -m unittest discover -s tests -p 'test_cloud_autopilot_agent.py' -v
 
+      - name: Restore a previous quota checkpoint
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.resume_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESUME_RUN_ID: ${{ github.event.inputs.resume_run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$RESUME_RUN_ID" =~ ^[0-9]+$ ]] || { echo "Invalid workflow run ID"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/nerith-resume"
+          gh run download "$RESUME_RUN_ID" --repo "$GITHUB_REPOSITORY" --name nerith-autopilot-checkpoint --dir "$RUNNER_TEMP/nerith-resume"
+          test -s "$RUNNER_TEMP/nerith-resume/checkpoint.json"
+          test -f "$RUNNER_TEMP/nerith-resume/changes.patch"
+          python - "$RUNNER_TEMP/nerith-resume/changes.patch" <<'PY'
+          from pathlib import PurePosixPath
+          import re
+          import sys
+
+          patch = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+          paths = re.findall(r"^\+\+\+ b/(.+)$", patch, flags=re.MULTILINE)
+          for raw in paths:
+              path = PurePosixPath(raw)
+              if path.is_absolute() or ".." in path.parts or not raw.startswith(("src/", "tests/", "docs/")):
+                  raise SystemExit("Checkpoint patch contains a path outside the permitted source roots.")
+          if patch.strip() and not paths:
+              raise SystemExit("Checkpoint patch has no verifiable permitted file paths.")
+          PY
+          git apply --check "$RUNNER_TEMP/nerith-resume/changes.patch"
+          git apply "$RUNNER_TEMP/nerith-resume/changes.patch"
+          cp "$RUNNER_TEMP/nerith-resume/checkpoint.json" "$RUNNER_TEMP/nerith-autopilot-checkpoint.json"
+
       - name: Run bounded Cloudflare AI engineering agent
+        id: agent
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           NERITH_REPORT_PATH: ${{ runner.temp }}/nerith-autopilot-report.json
+          NERITH_CHECKPOINT_PATH: ${{ runner.temp }}/nerith-autopilot-checkpoint.json
           NERITH_TASK: ${{ github.event_name == 'issues' && github.event.issue.body || github.event.inputs.task || '' }}
-        run: python scripts/cloud-autopilot/agent.py
+        run: |
+          set +e
+          python scripts/cloud-autopilot/agent.py
+          code=$?
+          set -e
+          if [ "$code" -eq 75 ]; then
+            echo "quota_exhausted=true" >> "$GITHUB_OUTPUT"
+            echo "Workers AI daily quota reached. Checkpoint saved; no paid fallback and no partial PR."
+            exit 0
+          fi
+          exit "$code"
+
+      - name: Prepare resumable quota checkpoint
+        if: steps.agent.outputs.quota_exhausted == 'true'
+        run: |
+          set -euo pipefail
+          git add -N src tests docs
+          mkdir -p "$RUNNER_TEMP/nerith-checkpoint"
+          git diff --binary > "$RUNNER_TEMP/nerith-checkpoint/changes.patch"
+          cp "$RUNNER_TEMP/nerith-autopilot-checkpoint.json" "$RUNNER_TEMP/nerith-checkpoint/checkpoint.json"
+
+      - name: Upload resumable quota checkpoint
+        if: steps.agent.outputs.quota_exhausted == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: nerith-autopilot-checkpoint
+          path: ${{ runner.temp }}/nerith-checkpoint/
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Stage permitted source changes
+        if: success() && steps.agent.outputs.quota_exhausted != 'true'
         run: |
           find src tests docs -type d -name __pycache__ -prune -exec rm -rf {} +
           find src tests docs -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
           git add src tests docs
 
       - name: Validate agent report and verification evidence
+        if: success() && steps.agent.outputs.quota_exhausted != 'true'
         env:
           REPORT_PATH: ${{ runner.temp }}/nerith-autopilot-report.json
         run: |
@@ -109,13 +176,13 @@ jobs:
           PY
 
       - name: Run independent final validation
-        if: success()
+        if: success() && steps.agent.outputs.quota_exhausted != 'true'
         run: |
           npm run doctor
           git diff --cached --check
 
       - name: Ensure tests did not mutate staged source
-        if: success()
+        if: success() && steps.agent.outputs.quota_exhausted != 'true'
         run: |
           git diff --exit-code -- src tests docs
           if [ -n "$(git ls-files --others --exclude-standard -- src tests docs)" ]; then
@@ -124,6 +191,7 @@ jobs:
           fi
 
       - name: Detect source changes
+        if: success() && steps.agent.outputs.quota_exhausted != 'true'
         id: changes
         run: |
           if ! git diff --cached --quiet; then
@@ -133,7 +201,7 @@ jobs:
           fi
 
       - name: Commit and open a reviewable pull request
-        if: steps.changes.outputs.changed == 'true'
+        if: success() && steps.agent.outputs.quota_exhausted != 'true' && steps.changes.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPORT_PATH: ${{ runner.temp }}/nerith-autopilot-report.json

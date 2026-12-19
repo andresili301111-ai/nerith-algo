@@ -41,6 +41,37 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         self.temp_dir.cleanup()
 
 
+    def test_daily_quota_detection_distinguishes_temporary_rate_limits(self) -> None:
+        self.assertTrue(agent.is_daily_quota_error(429, "Daily Workers AI quota exceeded: neurons limit"))
+        self.assertTrue(agent.is_daily_quota_error(400, "insufficient credits for this account"))
+        self.assertFalse(agent.is_daily_quota_error(429, "rate limit exceeded; retry after 5 seconds"))
+
+    def test_prompt_compaction_keeps_system_task_and_recent_tool_cycles(self) -> None:
+        messages = [{"role": "system", "content": "system"},
+                    {"role": "user", "content": "task"}]
+        for index in range(6):
+            messages.append({"role": "assistant", "tool_calls": [{"id": str(index)}]})
+            messages.append({"role": "tool", "tool_call_id": str(index), "content": "result"})
+        compacted = agent.compact_messages(messages, {"changed": ["src/a.ts"]})
+        self.assertEqual(compacted[0]["content"], "system")
+        self.assertEqual(compacted[1]["content"], "task")
+        self.assertLess(len(compacted), len(messages))
+        self.assertEqual(compacted[-1]["role"], "tool")
+
+    def test_checkpoint_round_trip_preserves_conversation_and_changes(self) -> None:
+        original = agent.CHECKPOINT
+        agent.CHECKPOINT = agent.ROOT / "checkpoint.json"
+        try:
+            messages = [{"role": "system", "content": "system"},
+                        {"role": "user", "content": "task"}]
+            report = {"changed": ["src/a.ts"], "status": "quota_exhausted"}
+            agent.save_checkpoint(messages, report)
+            restored_messages, restored_report = agent.load_checkpoint()
+            self.assertEqual(restored_messages, messages)
+            self.assertEqual(restored_report["changed"], ["src/a.ts"])
+        finally:
+            agent.CHECKPOINT = original
+
     def test_file_listing_is_bounded_to_one_call(self) -> None:
         agent.list_files({})
         with self.assertRaises(ValueError):
@@ -117,13 +148,17 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
             agent.read_file({"path": "src/not-read.ts"})
 
     def test_total_read_context_budget_is_enforced(self) -> None:
-        for index in range(3):
-            (agent.ROOT / "src" / f"part{index}.txt").write_text("a" * 80_000, encoding="utf-8")
+        for index in range(5):
+            (agent.ROOT / "src" / f"part{index}.txt").write_text(
+                "a" * agent.MAX_FILE_BYTES, encoding="utf-8"
+            )
 
-        agent.read_file({"path": "src/part0.txt"})
-        agent.read_file({"path": "src/part1.txt"})
-        with self.assertRaises(ValueError):
-            agent.read_file({"path": "src/part2.txt"})
+        for index in range(4):
+            agent.read_file({"path": f"src/part{index}.txt"})
+
+        self.assertEqual(agent.READ_BYTES, agent.MAX_FILE_BYTES * 4)
+        with self.assertRaisesRegex(ValueError, "read-context budget exhausted"):
+            agent.read_file({"path": "src/part4.txt"})
 
 
     def test_open_source_code_requires_allowlisted_license(self) -> None:
