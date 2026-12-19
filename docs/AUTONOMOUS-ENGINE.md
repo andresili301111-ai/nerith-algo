@@ -7,7 +7,7 @@ The first implementation is deliberately read-only. It validates a task queue, d
 ## Run locally or in CI
 
 ```bash
-node scripts/autonomous-engine/run.mjs
+npm run autonomous:dry-run
 node --test scripts/autonomous-engine/core.test.mjs
 ```
 
