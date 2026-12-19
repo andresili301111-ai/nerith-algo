@@ -204,8 +204,9 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
                         or call["id"] in seen_call_ids
                         or not isinstance(call.get("function"), dict)
                         or not isinstance(call["function"].get("name"), str)
-                        or not call["function"]["name"]
+                        or not call["function"]["name"] or len(call["function"]["name"]) > 80
                         or not isinstance(call["function"].get("arguments"), str)
+                        or len(call["function"]["arguments"]) > 100_000
                         or (call.get("type") is not None and call.get("type") != "function")):
                     raise ValueError("Autopilot checkpoint contains malformed assistant tool calls")
                 seen_call_ids.add(call["id"])
