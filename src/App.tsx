@@ -2,17 +2,19 @@ import { lazy, Suspense, useState } from "react";
 import { Activity, Bot, Code2, Info, Database, LayoutDashboard, LineChart, Settings2, SlidersHorizontal, X } from "lucide-react";
 import StrategiesPage from "./features/strategies/StrategiesPage";
 import StrategyBuilder from "./features/strategies/StrategyBuilder";
+import AgentPage from "./features/agent/AgentPage";
 import BacktestingPage from "./features/backtesting/BacktestingPage";
 
 const CodeEditorPage = lazy(() => import("./features/code-editor/CodeEditorPage"));
 
-type Page = "Overview" | "Strategies" | "Builder" | "Bots" | "Markets" | "Backtesting" | "Integrations" | "Settings";
+type Page = "Overview" | "Strategies" | "Builder" | "AI Agent" | "Bots" | "Markets" | "Backtesting" | "Integrations" | "Settings";
 type StrategyTab = "library" | "code";
 
 const navigation: { label: Page; icon: typeof LayoutDashboard; section: "WORKSPACE" | "SYSTEM" }[] = [
   { label: "Overview", icon: LayoutDashboard, section: "WORKSPACE" },
   { label: "Strategies", icon: LineChart, section: "WORKSPACE" },
   { label: "Builder", icon: SlidersHorizontal, section: "WORKSPACE" },
+  { label: "AI Agent", icon: Bot, section: "WORKSPACE" },
   { label: "Bots", icon: Bot, section: "WORKSPACE" },
   { label: "Markets", icon: Activity, section: "WORKSPACE" },
   { label: "Backtesting", icon: LineChart, section: "WORKSPACE" },
@@ -71,6 +73,7 @@ function App() {
           {page === "Overview" ? <Overview /> :
             page === "Strategies" ? <StrategyWorkspace activeTab={strategyTab} onTabChange={setStrategyTab} /> :
             page === "Builder" ? <StrategyBuilder /> :
+            page === "AI Agent" ? <AgentPage /> :
             page === "Backtesting" ? <BacktestingPage /> :
             <ModulePage page={page} />}
           <footer className="page-footer"><span>NERITH ALGO <span className="footer-separator">/</span> VERSION 0.2.0</span><span>Local workspace</span></footer>
