@@ -597,7 +597,7 @@ def read_open_source_file(args: dict) -> dict:
     encoded_path = urllib.parse.quote(path.as_posix(), safe="/")
     ref = urllib.parse.quote(inspected.get("branch", "main"), safe="")
     item = github_get("/repos/" + full_name + "/contents/" + encoded_path + "?ref=" + ref)
-    if item.get("type") != "file" or item.get("encoding") != "base64":
+    if not isinstance(item, dict) or item.get("type") != "file" or item.get("encoding") != "base64":
         raise ValueError("Only ordinary base64-encoded text files can be inspected")
     try:
         data = base64.b64decode(item.get("content", ""), validate=True)
