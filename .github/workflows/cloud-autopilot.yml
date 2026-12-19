@@ -4,6 +4,8 @@ on:
   schedule:
     - cron: "17 6 * * *"
   workflow_dispatch:
+  issues:
+    types: [opened]
 
 permissions:
   contents: write
@@ -16,6 +18,8 @@ concurrency:
 jobs:
   autonomous-engineering:
     name: Cloud AI engineering cycle
+    # Issue-based dispatch is restricted to the repository owner and an exact command title.
+    if: github.event_name != 'issues' || (github.event.issue.title == '[NERITH AUTOPILOT RUN]' && github.event.issue.user.login == github.repository_owner)
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
