@@ -334,7 +334,7 @@ fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Default, Deserialize, JsonSchema)]
 struct ListFilesInput {
     /// Optional directory relative to the workspace root.
     directory: Option<String>,
@@ -404,7 +404,7 @@ impl AsyncTool<AgentSession> for ListFiles {
     }
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Default, Deserialize, JsonSchema)]
 struct ReadFileInput {
     /// Workspace-relative path.
     path: String,
@@ -449,7 +449,7 @@ impl AsyncTool<AgentSession> for ReadFile {
     }
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Default, Deserialize, JsonSchema)]
 struct WriteFileInput {
     /// Workspace-relative path.
     path: String,
@@ -539,9 +539,10 @@ impl AsyncTool<AgentSession> for WriteFile {
     }
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Default, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 enum CheckKind {
+    #[default]
     FrontendBuild,
     BrowserTests,
     RustTests,
@@ -550,7 +551,7 @@ enum CheckKind {
     GitDiffCheck,
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Default, Deserialize, JsonSchema)]
 struct RunCheckInput {
     /// One of the fixed, allowlisted check names.
     check: CheckKind,
@@ -641,7 +642,7 @@ impl AsyncTool<AgentSession> for RunCheck {
     }
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Default, Deserialize, JsonSchema)]
 struct GitDiffInput {}
 
 #[derive(Serialize, JsonSchema)]
