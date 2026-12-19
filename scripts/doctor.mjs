@@ -158,6 +158,14 @@ const nativeChecks = [
     timeout: 20 * 60 * 1000,
   },
   {
+    name: "Rust documentation build",
+    command: "cargo",
+    args: ["doc", "--locked", "--manifest-path", "src-tauri/Cargo.toml", "--no-deps", "--all-features"],
+    hint: "Fix missing or broken Rust documentation and intra-doc links.",
+    optional: true,
+    timeout: 15 * 60 * 1000,
+  },
+  {
     name: "Rust static analysis (Clippy)",
     command: "cargo",
     tool: "clippy-driver",
