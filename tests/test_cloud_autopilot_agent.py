@@ -585,6 +585,7 @@ class DurableAutopilotStateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Completion gate blocked"):
             agent.finish({"summary": "done"}, {"changed": ["src/a.ts"]})
         report = {"changed": ["src/a.ts"]}
+        agent.set_plan({"tasks": [{"id": "T1", "description": "Implement the change", "status": "in_progress", "depends_on": []}]}, report)
         agent.set_plan({"tasks": [{"id": "T1", "description": "Implement the change", "status": "done", "depends_on": []}]}, report)
         agent.CURRENT_CHANGE_CHECKS.extend([
             {"check": "doctor", "success": True},
@@ -592,14 +593,20 @@ class DurableAutopilotStateTests(unittest.TestCase):
         ])
         self.assertTrue(agent.finish({"summary": "done"}, report)["finished"])
     def test_plan_requires_dependencies_to_finish_before_task_starts(self) -> None:
-        tasks = [
+        initial = [
             {"id": "T1", "description": "Inspect current architecture", "status": "pending", "depends_on": []},
-            {"id": "T2", "description": "Implement the feature", "status": "in_progress", "depends_on": ["T1"]},
+            {"id": "T2", "description": "Implement the feature", "status": "pending", "depends_on": ["T1"]},
         ]
+        started = [dict(item) for item in initial]
+        started[0]["status"] = "in_progress"
         with self.assertRaisesRegex(ValueError, "cannot start before dependencies"):
-            durable_state.validate_plan_update([], tasks)
-        tasks[0]["status"] = "done"
-        self.assertEqual(durable_state.validate_plan_update([], tasks)[1]["status"], "in_progress")
+            durable_state.validate_plan_update(initial, [{**started[0], "status": "done"},
+                                                       {**started[1], "status": "in_progress"}])
+        updated = [dict(item) for item in started]
+        updated[0]["status"] = "done"
+        updated[1]["status"] = "in_progress"
+        result = durable_state.validate_plan_update(started, updated)
+        self.assertEqual(result[1]["status"], "in_progress")
 
     def test_plan_rejects_cycles_and_unknown_dependencies(self) -> None:
         cycle = [{"id": "A", "description": "A", "depends_on": ["B"]},
@@ -609,6 +616,10 @@ class DurableAutopilotStateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unknown dependency"):
             durable_state.validate_plan_update([], [{"id": "A", "description": "A", "depends_on": ["missing"]}])
 
+    def test_new_plan_cannot_mark_tasks_done_before_work_starts(self) -> None:
+        tasks = [{"id": "A", "description": "Implement", "status": "done", "depends_on": []}]
+        with self.assertRaisesRegex(ValueError, "must start pending or in_progress"):
+            durable_state.validate_plan_update([], tasks)
     def test_plan_allows_only_one_in_progress_task(self) -> None:
         tasks = [
             {"id": "A", "description": "First task", "status": "in_progress", "depends_on": []},
