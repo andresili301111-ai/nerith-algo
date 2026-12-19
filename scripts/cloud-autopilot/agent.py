@@ -23,6 +23,7 @@ from durable_state import (
     validate_checkpoint, validate_plan_update, classify_provider_error,
     extract_provider_error_detail, selected_provider_headers, provider_retry_after,
 )
+from context_optimizer import optimize_tool_results
 
 ROOT = pathlib.Path.cwd().resolve()
 REPORT = pathlib.Path(os.environ.get("NERITH_REPORT_PATH", "/tmp/nerith-autopilot-report.json"))
@@ -72,7 +73,8 @@ MAX_FILE_BYTES = 80_000
 MAX_WRITE_BYTES = 120_000
 MAX_TOTAL_CONTEXT = 500_000
 MAX_READ_FILES_RESPONSE_BYTES = 100_000
-MAX_PROMPT_CHARS = 250_000
+MAX_PROMPT_CHARS = 250_000  # hard safety ceiling; never truncate a live tool result
+TARGET_PROMPT_CHARS = 80_000  # compact history before it grows into a repeated-token tax
 MAX_WRITES = 8
 MAX_TOTAL_WRITTEN = 450_000
 MAX_RESEARCH_CALLS = 6
@@ -927,7 +929,7 @@ def compact_messages(messages: list, report: dict) -> list:
     if any(not isinstance(item, dict) for item in messages):
         raise ValueError("Conversation is malformed; refusing unsafe prompt compaction")
     serialized_chars = len(json.dumps(messages, ensure_ascii=False, separators=(",", ":")))
-    if len(messages) <= 12 and serialized_chars <= MAX_PROMPT_CHARS:
+    if len(messages) <= 12 and serialized_chars <= TARGET_PROMPT_CHARS:
         return messages
     starts = [i for i, item in enumerate(messages)
               if isinstance(item, dict) and item.get("role") == "assistant" and item.get("tool_calls")]
@@ -946,7 +948,7 @@ def compact_messages(messages: list, report: dict) -> list:
     compacted = [messages[0], messages[1], progress_message, *messages[start:]]
     if starts:
         keep_cycles = min(MAX_PROMPT_TOOL_CYCLES, len(starts))
-        while len(json.dumps(compacted, ensure_ascii=False, separators=(",", ":"))) > MAX_PROMPT_CHARS and keep_cycles > 1:
+        while len(json.dumps(compacted, ensure_ascii=False, separators=(",", ":"))) > TARGET_PROMPT_CHARS and keep_cycles > 1:
             keep_cycles -= 1
             start = starts[-keep_cycles]
             compacted = [messages[0], messages[1], progress_message, *messages[start:]]
@@ -1109,6 +1111,8 @@ def call_model(messages: list, report: dict) -> dict:
     report["token_usage"] = TOKEN_USAGE
     url = f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}/ai/v1/chat/completions"
     request_messages = compact_messages(messages, report)
+    request_messages, context_stats = optimize_tool_results(request_messages)
+    report["context_optimization"] = context_stats
     payload_body = {"model": MODEL, "messages": request_messages, "tools": TOOLS,
                     "tool_choice": "auto", "parallel_tool_calls": False,
                     "max_completion_tokens": MAX_COMPLETION_TOKENS, "temperature": 0.12}
