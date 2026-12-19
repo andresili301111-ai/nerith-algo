@@ -40,6 +40,14 @@ MODEL_INPUT_NEURONS_PER_MILLION = 5500
 MODEL_OUTPUT_NEURONS_PER_MILLION = 36400
 
 
+def _reject_nonfinite_json_constant(value: str):
+    raise ValueError(f"Non-finite JSON number is not permitted: {value}")
+
+
+def _strict_json_loads(value):
+    return json.loads(value, parse_constant=_reject_nonfinite_json_constant)
+
+
 def _read_daily_neuron_budget() -> int:
     """Read an optional local override without allowing malformed env to crash import."""
     try:
@@ -530,8 +538,8 @@ def github_get(path: str) -> dict:
     if len(raw) > 1_500_000:
         raise ValueError("GitHub API response exceeds the 1.5 MiB inspection limit")
     try:
-        payload = json.loads(raw)
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        payload = _strict_json_loads(raw)
+    except (UnicodeDecodeError, ValueError, RecursionError) as error:
         raise ValueError("GitHub API returned malformed JSON") from error
     if not isinstance(payload, dict):
         raise ValueError("GitHub API returned a non-object response")
@@ -801,7 +809,7 @@ def load_usage_ledger() -> None:
                 raw = handle.read(256_001)
             if len(raw) > 256_000:
                 raise ValueError("Usage ledger exceeds the 256 KiB safety limit")
-            saved = json.loads(raw.decode("utf-8"))
+            saved = _strict_json_loads(raw.decode("utf-8"))
             if isinstance(saved, dict) and saved.get("utc_date") == today and saved.get("model") == MODEL:
                 restored = {}
                 for key in ("prompt_tokens", "completion_tokens", "estimated_prompt_tokens", "requests"):
@@ -821,7 +829,7 @@ def load_usage_ledger() -> None:
                 restored["usage_source"] = source
                 TOKEN_USAGE.update(restored)
                 return
-        except (OSError, ValueError, TypeError, AttributeError, OverflowError):
+        except (OSError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
             pass
     TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0,
                    "estimated_prompt_tokens": 0, "estimated_neurons": 0.0,
@@ -985,12 +993,12 @@ def load_checkpoint() -> tuple[list | None, dict | None]:
             raw = handle.read(5_000_001)
         if len(raw) > 5_000_000:
             raise ValueError("Autopilot checkpoint exceeds the 5 MiB size limit")
-        payload = json.loads(raw.decode("utf-8"))
+        payload = _strict_json_loads(raw.decode("utf-8"))
         messages, report = validate_checkpoint(payload, CHECKPOINT_VERSION)
         if report.get("model") not in (None, MODEL):
             raise ValueError("Checkpoint model does not match the configured Cloudflare model")
         return messages, report
-    except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError) as error:
+    except (OSError, UnicodeError, ValueError, TypeError, RecursionError) as error:
         raise RuntimeError(f"Autopilot checkpoint validation failed; refusing unsafe resume: {error}") from error
 
 
@@ -1076,8 +1084,8 @@ def call_model(messages: list, report: dict) -> dict:
             with urllib.request.urlopen(request, timeout=180) as response:
                 raw_response = response.read(2_000_000)
                 try:
-                    payload = json.loads(raw_response)
-                except (UnicodeDecodeError, json.JSONDecodeError, TypeError) as error:
+                    payload = _strict_json_loads(raw_response)
+                except (UnicodeDecodeError, ValueError, TypeError, RecursionError) as error:
                     reject_provider_payload(messages, report, "response body is not valid UTF-8 JSON")
             if not isinstance(payload, dict):
                 reject_provider_payload(messages, report, "top-level JSON value is not an object")
@@ -1151,8 +1159,8 @@ def call_model(messages: list, report: dict) -> dict:
                     reject_provider_payload(messages, report, "tool call structure or ID is invalid")
                 seen_call_ids.add(call["id"])
                 try:
-                    call_args = json.loads(call["function"]["arguments"])
-                except (TypeError, ValueError):
+                    call_args = _strict_json_loads(call["function"]["arguments"])
+                except (TypeError, ValueError, RecursionError):
                     reject_provider_payload(messages, report, "tool call arguments are not valid JSON")
                 if not isinstance(call_args, dict):
                     reject_provider_payload(messages, report, "tool call arguments are not a JSON object")
@@ -1413,7 +1421,7 @@ def main() -> int:
                 error_type = None
                 error_message = None
                 try:
-                    args = json.loads(call["function"].get("arguments") or "{}")
+                    args = _strict_json_loads(call["function"].get("arguments") or "{}")
                     if not isinstance(args, dict):
                         raise ValueError("Tool arguments must decode to a JSON object")
                     if name == "list_files":
