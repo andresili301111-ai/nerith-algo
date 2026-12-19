@@ -935,7 +935,7 @@ class DurableAutopilotStateTests(unittest.TestCase):
         self.assertEqual(agent.FILE_READ_CALLS, reads_before)
         self.assertEqual(agent.FILE_READ_ATTEMPTS, attempts_before)
 
-    def test_prompt_compaction_uses_size_limit_before_message_limit(self) -> None:
+    def test_prompt_compaction_uses_target_before_message_limit(self) -> None:
         messages = [
             {"role": "system", "content": "system"},
             {"role": "user", "content": "task"},
@@ -951,7 +951,7 @@ class DurableAutopilotStateTests(unittest.TestCase):
         self.assertLess(len(compacted), len(messages))
         self.assertLess(
             len(json.dumps(compacted, ensure_ascii=False, separators=(",", ":"))),
-            agent.MAX_PROMPT_CHARS,
+            agent.TARGET_PROMPT_CHARS,
         )
 
     def test_safe_path_rejects_ambiguous_and_oversized_path_strings(self) -> None:

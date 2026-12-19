@@ -33,6 +33,19 @@ class ContextOptimizerTests(unittest.TestCase):
         self.assertGreater(stats["chars_saved"], 0)
         self.assertEqual(len(optimized), len(messages))
 
+    def test_duplicate_threshold_is_measured_in_utf8_bytes(self) -> None:
+        payload = "é" * 250  # 500 UTF-8 bytes
+        messages = [
+            {"role": "tool", "tool_call_id": "a", "content": payload},
+            {"role": "tool", "tool_call_id": "b", "content": payload},
+        ]
+        default_result, default_stats = optimize_tool_results(messages)
+        lower_threshold_result, lower_threshold_stats = optimize_tool_results(messages, min_bytes=400)
+        self.assertEqual(default_result, messages)
+        self.assertEqual(default_stats["duplicate_tool_results"], 0)
+        self.assertEqual(lower_threshold_stats["duplicate_tool_results"], 1)
+        self.assertNotEqual(lower_threshold_result[0]["content"], payload)
+
     def test_near_duplicates_are_never_collapsed(self) -> None:
         first = "A" * 700
         second = "A" * 699 + "B"
@@ -69,7 +82,7 @@ class ContextOptimizerTests(unittest.TestCase):
         self.assertNotEqual(optimized[0]["content"], payload)
         self.assertEqual(optimized[1]["content"], payload)
 
-    def test_large_short_history_compacts_at_target_not_hard_ceiling(self) -> None:
+    def test_large_short_history_compacts_at_target_threshold(self) -> None:
         messages = [
             {"role": "system", "content": "system"},
             {"role": "user", "content": "original task"},

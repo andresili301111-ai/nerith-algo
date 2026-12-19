@@ -11,7 +11,7 @@ import hashlib
 import json
 from typing import Any
 
-DEFAULT_MIN_DUPLICATE_CHARS = 512
+DEFAULT_MIN_DUPLICATE_BYTES = 512
 
 
 def _serialized_chars(messages: list[dict[str, Any]]) -> int:
@@ -21,7 +21,7 @@ def _serialized_chars(messages: list[dict[str, Any]]) -> int:
 def optimize_tool_results(
     messages: list[dict[str, Any]],
     *,
-    min_chars: int = DEFAULT_MIN_DUPLICATE_CHARS,
+    min_bytes: int = DEFAULT_MIN_DUPLICATE_BYTES,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """Replace earlier byte-identical tool messages with safe references.
 
@@ -53,7 +53,7 @@ def optimize_tool_results(
         if not isinstance(body, str):
             continue
         encoded = body.encode("utf-8")
-        if len(encoded) < min_chars:
+        if len(encoded) < min_bytes:
             continue
         digest = hashlib.sha256(encoded).hexdigest()
         last_occurrence[digest] = index
