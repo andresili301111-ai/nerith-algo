@@ -1,0 +1,53 @@
+from __future__ import annotations
+
+import unittest
+from pathlib import Path
+
+
+WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "cloud-autopilot.yml"
+
+
+class CloudAutopilotWorkflowTests(unittest.TestCase):
+    def test_fresh_cycle_skips_all_checkpoint_branch_restore_logic(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn(
+            "NERITH_CHECKPOINT_RESTORED: ${{ steps.restore.outputs.restored || 'false' }}",
+            workflow,
+        )
+        agent_step = workflow.split(
+            "- name: Run Cloud Autopilot until daily quota is exhausted", 1
+        )[1].split("- name: Validate completed iteration reports", 1)[0]
+        guard = 'if [ "$NERITH_CHECKPOINT_RESTORED" = "true" ]; then'
+        self.assertIn(guard, agent_step)
+        resume_logic = agent_step.index(guard)
+        fresh_fallback = agent_step.index(
+            'BRANCH="nerith-autopilot/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"',
+            resume_logic,
+        )
+        self.assertIn("git switch -c \"$BRANCH\"", agent_step[fresh_fallback:])
+        self.assertLess(resume_logic, fresh_fallback)
+        self.assertIn(
+            "No checkpoint was restored (fresh run or safely ignored stale automatic checkpoint).",
+            agent_step,
+        )
+
+    def test_resume_patch_is_only_applied_inside_restored_checkpoint_guard(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        agent_step = workflow.split(
+            "- name: Run Cloud Autopilot until daily quota is exhausted", 1
+        )[1].split("- name: Validate completed iteration reports", 1)[0]
+        guard_start = agent_step.index(
+            'if [ "$NERITH_CHECKPOINT_RESTORED" = "true" ]; then'
+        )
+        fallback_start = agent_step.index(
+            "# No checkpoint was restored", guard_start
+        )
+        self.assertLess(guard_start, agent_step.index("git apply \"$RESUME_PATCH\""))
+        self.assertLess(
+            agent_step.index("git apply \"$RESUME_PATCH\""),
+            fallback_start,
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
