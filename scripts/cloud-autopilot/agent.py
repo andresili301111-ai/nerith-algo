@@ -32,6 +32,7 @@ MAX_WRITES = 5
 MAX_TOTAL_WRITTEN = 300_000
 MAX_RESEARCH_CALLS = 6
 ALLOWED_ROOTS = ("src", "tests", "docs")
+PROTECTED_WRITE_PATHS = {"tests/test_cloud_autopilot_agent.py"}
 EXCLUDED = {
     ".git", ".github", ".env", ".venv", "venv", "node_modules", "dist",
     "target", "coverage", ".next", ".nerith", "__pycache__", "secrets",
@@ -82,6 +83,8 @@ def safe_path(raw: str, *, writing: bool = False) -> pathlib.Path:
         raise ValueError("Protected path")
     if rel.parts[0] not in ALLOWED_ROOTS:
         raise ValueError("Path is outside the agent's allowed source roots")
+    if writing and rel.as_posix() in PROTECTED_WRITE_PATHS:
+        raise ValueError("Agent safety tests are immutable to the model")
     path = ROOT.joinpath(*rel.parts)
     current = ROOT
     for part in rel.parts:
