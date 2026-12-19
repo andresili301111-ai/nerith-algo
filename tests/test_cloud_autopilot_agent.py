@@ -470,6 +470,36 @@ class DurableAutopilotStateTests(unittest.TestCase):
         event = __import__("json").loads(events.read_text(encoding="utf-8").splitlines()[0])
         self.assertEqual(event["kind"], "checkpoint_saved")
         self.assertEqual(event["message_count"], 2)
+    def test_lifecycle_phase_transitions_are_validated(self) -> None:
+        state = {"phase": "planning", "sequence": 0, "history": []}
+        state = durable_state.transition_phase(state, "discovery", "inspect repository")
+        state = durable_state.transition_phase(state, "implementation", "start code changes")
+        state = durable_state.transition_phase(state, "verification", "run checks")
+        self.assertEqual(state["phase"], "verification")
+        self.assertEqual(state["sequence"], 3)
+        with self.assertRaises(ValueError):
+            durable_state.transition_phase(state, "planning", "must not regress")
+
+    def test_tool_phase_mapping_does_not_regress_during_implementation(self) -> None:
+        state = {"phase": "implementation", "sequence": 2, "history": []}
+        self.assertIsNone(durable_state.phase_for_tool(state, "read_files", True, {}))
+        self.assertEqual(durable_state.phase_for_tool(state, "run_check", False, {"success": False}), "repair")
+
+    def test_completion_gate_requires_current_doctor_and_diff(self) -> None:
+        checks = [{"check": "doctor", "success": True}, {"check": "diff", "success": False}]
+        self.assertEqual(durable_state.missing_required_checks(checks, True), ["diff"])
+        checks[1]["success"] = True
+        self.assertEqual(durable_state.missing_required_checks(checks, True), [])
+        self.assertEqual(durable_state.missing_required_checks([], False), [])
+
+    def test_finish_refuses_to_complete_before_required_checks(self) -> None:
+        with self.assertRaisesRegex(ValueError, "Completion gate blocked"):
+            agent.finish({"summary": "done"}, {"changed": ["src/a.ts"]})
+        agent.CURRENT_CHANGE_CHECKS.extend([
+            {"check": "doctor", "success": True},
+            {"check": "diff", "success": True},
+        ])
+        self.assertTrue(agent.finish({"summary": "done"}, {"changed": ["src/a.ts"]})["finished"])
     def test_failure_fingerprint_is_stable_and_sensitive_to_input(self) -> None:
         first = durable_state.failure_fingerprint("write_file", {"path": "src/a.ts"}, "ValueError", "bad content")
         same = durable_state.failure_fingerprint("write_file", {"path": "src/a.ts"}, "ValueError", "bad content")
