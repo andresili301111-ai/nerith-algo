@@ -119,6 +119,7 @@ def atomic_write_json(path: str | Path, payload: dict[str, Any]) -> None:
 
 
 MAX_EVENT_LOG_BYTES = 2_000_000
+MAX_CHECKPOINT_BYTES = 5_000_000
 
 
 def append_jsonl(path: str | Path, event: dict[str, Any]) -> None:
@@ -399,6 +400,15 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
         raise ValueError("Autopilot checkpoint report contains non-JSON values") from error
     if len(encoded_report.encode("utf-8")) > 1_000_000:
         raise ValueError("Autopilot checkpoint report exceeds the safe size limit")
+    try:
+        encoded_checkpoint = json.dumps(
+            {"version": expected_version, "messages": messages, "report": report},
+            ensure_ascii=False, allow_nan=False,
+        ).encode("utf-8")
+    except (TypeError, ValueError, OverflowError, RecursionError) as error:
+        raise ValueError("Autopilot checkpoint contains non-JSON conversation state") from error
+    if len(encoded_checkpoint) > MAX_CHECKPOINT_BYTES:
+        raise ValueError("Autopilot checkpoint exceeds the 5 MiB total size limit")
     return messages, report
 
 def failure_fingerprint(tool: str, safe_input: dict, error_type: str, error_message: str) -> str:
