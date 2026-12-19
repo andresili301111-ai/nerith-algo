@@ -427,7 +427,7 @@ def main() -> int:
         {"role":"user","content":user_request},
     ]
     report = {"model": MODEL, "status": "started", "summary": "", "changed": [],
-              "checks": CHECK_RESULTS, "limits": {"max_turns": MAX_TURNS, "max_tool_calls": MAX_TOOL_CALLS, "max_file_read_calls": MAX_FILE_READ_CALLS, "max_open_source_file_reads": MAX_OPEN_SOURCE_FILE_READS,
+              "checks": CHECK_RESULTS, "limits": {"max_turns": MAX_TURNS, "max_tool_calls": MAX_TOOL_CALLS, "max_file_read_calls": MAX_FILE_READ_CALLS, "max_open_source_file_reads": MAX_OPEN_SOURCE_FILE_READS, "max_search_calls": MAX_SEARCH_CALLS, "max_repo_inspections": MAX_REPO_INSPECTIONS,
               "max_writes": MAX_WRITES, "max_total_write_bytes": MAX_TOTAL_WRITTEN, "max_context_bytes": MAX_TOTAL_CONTEXT}}
     tool_call_count = 0
     try:
