@@ -4,6 +4,8 @@ on:
   schedule:
     - cron: "17 6 * * *"
   workflow_dispatch:
+  issues:
+    types: [opened]
 
 permissions:
   contents: write
@@ -16,6 +18,8 @@ concurrency:
 jobs:
   autonomous-engineering:
     name: Cloud AI engineering cycle
+    # Issue-based dispatch is restricted to the repository owner and an exact command title.
+    if: github.event_name != 'issues' || (github.event.issue.title == '[NERITH AUTOPILOT RUN]' && github.event.issue.user.login == github.repository_owner)
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -41,9 +45,9 @@ jobs:
 
       - name: Run bounded cloud AI agent
         env:
-          CLOUDFLARE_ACCOUNT_ID: \${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}
-          NERITH_REPORT_PATH: \${{ runner.temp }}/nerith-autopilot-report.json
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          NERITH_REPORT_PATH: ${{ runner.temp }}/nerith-autopilot-report.json
         run: python scripts/cloud-autopilot/agent.py
 
       - name: Stage permitted source changes
@@ -66,12 +70,12 @@ jobs:
       - name: Commit and open a reviewable pull request
         if: steps.changes.outputs.changed == 'true'
         env:
-          GH_TOKEN: \${{ github.token }}
-          REPORT_PATH: \${{ runner.temp }}/nerith-autopilot-report.json
-          REPOSITORY: \${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          REPORT_PATH: ${{ runner.temp }}/nerith-autopilot-report.json
+          REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
-          BRANCH="nerith-autopilot/\${GITHUB_RUN_ID}"
+          BRANCH="nerith-autopilot/${GITHUB_RUN_ID}"
           git switch -c "$BRANCH"
           git add src tests docs
           if git diff --cached --quiet; then
@@ -95,14 +99,14 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: nerith-cloud-autopilot-report
-          path: \${{ runner.temp }}/nerith-autopilot-report.json
+          path: ${{ runner.temp }}/nerith-autopilot-report.json
           if-no-files-found: ignore
           retention-days: 7
 
       - name: Write run summary
         if: always()
         env:
-          REPORT_PATH: \${{ runner.temp }}/nerith-autopilot-report.json
+          REPORT_PATH: ${{ runner.temp }}/nerith-autopilot-report.json
         run: |
           {
             echo "## NERITH Cloud Autopilot"
