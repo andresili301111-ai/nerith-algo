@@ -341,13 +341,13 @@ def extract_provider_error_detail(body: str, *, limit: int = 1800) -> str:
     if payload is not None:
         visit(payload)
     detail = "; ".join(fragments) if fragments else raw
-    detail = detail.replace("\\n", " ")[:limit]
+    detail = detail.replace("\\n", " ").replace("\n", " ")[:limit]
     # Provider error payloads should not echo bearer/API credentials, but redact
     # common token forms defensively before the data reaches a workflow artifact.
     import re
     detail = re.sub(r"(?i)(bearer\s+)[A-Za-z0-9._~+/-]+=*", r"\1[REDACTED]", detail)
     detail = re.sub(r"(?i)(api[_-]?key|token|secret|password)(\s*[=:]\s*)[^,;\s]+",
-                    r"\\1\\2[REDACTED]", detail)
+                    r"\1\2[REDACTED]", detail)
     detail = re.sub(r"(?<![A-Za-z0-9])(?:sk-|ghp_|github_pat_)[A-Za-z0-9_./+-]{16,}",
                     "[REDACTED]", detail)
     return detail[:limit]
