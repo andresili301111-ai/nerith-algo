@@ -76,7 +76,7 @@ jobs:
         run: python3 -B -m unittest discover -s tests -p 'test_cloud_autopilot_*.py' -v
 
   web-doctor:
-    name: Web application doctor
+    name: Doctor validation suite
     needs: detect-changes
     if: needs.detect-changes.outputs.web_app == 'true'
     runs-on: ubuntu-latest
