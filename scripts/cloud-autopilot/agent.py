@@ -19,7 +19,7 @@ from durable_state import (
     append_jsonl, atomic_write_json, failure_fingerprint, missing_required_checks,
     incomplete_plan_tasks, phase_for_tool, retry_delay, transition_phase,
     validate_checkpoint, validate_plan_update, classify_provider_error,
-    extract_provider_error_detail, selected_provider_headers,
+    extract_provider_error_detail, selected_provider_headers, provider_retry_after,
 )
 
 ROOT = pathlib.Path.cwd().resolve()
@@ -798,9 +798,11 @@ def call_model(messages: list, report: dict) -> dict:
                     delay = min(PROVIDER_RETRY_MAX_SECONDS,
                                 PROVIDER_RETRY_BASE_SECONDS * (2 ** min(attempt, 6)))
                     if attempt == MAX_PROVIDER_ATTEMPTS - 1:
-                        record_provider_failure(report, diagnostic, max(60.0, delay))
+                        deferred_delay = max(60.0, delay)
+                        record_provider_failure(report, diagnostic, deferred_delay)
                         save_checkpoint(messages, report, event_kind="provider_retry_deferred")
-                        raise ProviderBackoffDeferred(max(60.0, delay), diagnostic)
+                        raise ProviderBackoffDeferred(deferred_delay, diagnostic)
+                    record_provider_failure(report, diagnostic)
                     save_checkpoint(messages, report, event_kind="provider_retry")
                     time.sleep(delay)
                     continue
@@ -860,13 +862,14 @@ def call_model(messages: list, report: dict) -> dict:
 
             if category == "transient":
                 retry_after = headers.get("retry-after")
-                delay = retry_delay(
-                    attempt, retry_after,
-                    base_seconds=PROVIDER_RETRY_BASE_SECONDS,
-                    max_seconds=PROVIDER_RETRY_MAX_SECONDS,
+                provider_hint = provider_retry_after(error.headers)
+                delay = (
+                    provider_hint if provider_hint is not None else retry_delay(
+                        attempt, retry_after,
+                        base_seconds=PROVIDER_RETRY_BASE_SECONDS,
+                        max_seconds=PROVIDER_RETRY_MAX_SECONDS,
+                    )
                 )
-                record_provider_failure(report, diagnostic)
-                save_checkpoint(messages, report, event_kind="provider_rate_limited")
                 if delay > PROVIDER_RETRY_MAX_SECONDS:
                     record_provider_failure(report, diagnostic, delay)
                     save_checkpoint(messages, report, event_kind="provider_retry_deferred")
@@ -876,6 +879,8 @@ def call_model(messages: list, report: dict) -> dict:
                     record_provider_failure(report, diagnostic, deferred_delay)
                     save_checkpoint(messages, report, event_kind="provider_retry_deferred")
                     raise ProviderBackoffDeferred(deferred_delay, diagnostic) from error
+                record_provider_failure(report, diagnostic)
+                save_checkpoint(messages, report, event_kind="provider_rate_limited")
                 time.sleep(delay)
                 continue
 
