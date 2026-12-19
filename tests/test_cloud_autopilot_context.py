@@ -9,6 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "cloud-autopilot"))
 from context_optimizer import optimize_tool_results
+import agent as cloud_agent
 
 
 class ContextOptimizerTests(unittest.TestCase):
@@ -67,6 +68,33 @@ class ContextOptimizerTests(unittest.TestCase):
         self.assertEqual(messages, original)
         self.assertNotEqual(optimized[0]["content"], payload)
         self.assertEqual(optimized[1]["content"], payload)
+
+    def test_large_short_history_compacts_at_target_not_hard_ceiling(self) -> None:
+        messages = [
+            {"role": "system", "content": "system"},
+            {"role": "user", "content": "original task"},
+        ]
+        for index in range(4):
+            messages.append({
+                "role": "assistant",
+                "tool_calls": [{"id": f"call-{index}", "type": "function",
+                                "function": {"name": "read_file", "arguments": "{}"}}],
+            })
+            messages.append({
+                "role": "tool", "tool_call_id": f"call-{index}",
+                "content": f"tool output {index}: " + ("detail " * 3000),
+            })
+        original = copy.deepcopy(messages)
+        report = {"changed": [], "plan": [], "phase_state": {"phase": "implementation", "sequence": 1}}
+        compacted = cloud_agent.compact_messages(messages, report)
+
+        self.assertEqual(compacted[0], messages[0])
+        self.assertEqual(compacted[1], messages[1])
+        self.assertLess(len(compacted), len(messages))
+        self.assertEqual(messages, original)
+        self.assertNotIn("tool output 0:", json.dumps(compacted, ensure_ascii=False))
+        self.assertIn("tool output 3:", json.dumps(compacted, ensure_ascii=False))
+        self.assertEqual(sum(1 for item in compacted if item.get("role") == "tool"), 3)
 
     def test_non_list_input_is_passed_through_safely(self) -> None:
         value = {"unexpected": "shape"}
