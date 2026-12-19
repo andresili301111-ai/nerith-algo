@@ -62,14 +62,22 @@ function getFallowAuditStatus(result) {
   return report ? (statuses[report.verdict] ?? "failed") : "failed";
 }
 
+function isFindingKey(key) {
+  return /(issues|findings|unused|clone_groups|circular_dependencies|violations|diagnostics)$/i.test(key);
+}
+
+function hasFindingCount(value) {
+  if (typeof value === "number") return value > 0;
+  return Array.isArray(value) && value.length > 0;
+}
+
 function hasFindingData(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  return Object.entries(value).some(([key, child]) => {
-    const findingKey = /(issues|findings|unused|clone_groups|circular_dependencies|violations|diagnostics)$/i.test(key);
-    const hasCount = typeof child === "number" && child > 0;
-    const hasItems = Array.isArray(child) && child.length > 0;
-    return (findingKey && (hasCount || hasItems)) || hasFindingData(child);
-  });
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  for (const [key, child] of Object.entries(value)) {
+    if (isFindingKey(key) && hasFindingCount(child)) return true;
+    if (hasFindingData(child)) return true;
+  }
+  return false;
 }
 
 function getFallowFullStatus(result) {
