@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import importlib.util
 import os
 import subprocess
@@ -428,6 +429,18 @@ class DurableAutopilotStateTests(unittest.TestCase):
         self.assertEqual(durable_state.retry_delay(3, "900", max_seconds=300), 900.0)
         self.assertEqual(agent.ProviderBackoffDeferred(900).delay_seconds, 900)
 
+    def test_model_call_defers_long_provider_retry_after_without_retrying_early(self) -> None:
+        error = __import__("urllib.error", fromlist=["HTTPError"]).HTTPError(
+            "https://api.cloudflare.com/test", 429, "rate limited",
+            {"Retry-After": "600"}, io.BytesIO(b'{"error":"rate limit"}'),
+        )
+        with mock.patch.object(agent, "load_usage_ledger"),
+             mock.patch.object(agent.urllib.request, "urlopen", side_effect=error) as request:
+            with self.assertRaises(agent.ProviderBackoffDeferred) as raised:
+                agent.call_model([{"role": "system", "content": "system"},
+                                  {"role": "user", "content": "task"}], {})
+        self.assertEqual(raised.exception.delay_seconds, 600)
+        self.assertEqual(request.call_count, 1)
     def test_retry_delay_uses_bounded_exponential_backoff(self) -> None:
         self.assertEqual(durable_state.retry_delay(0, base_seconds=3, max_seconds=20), 3)
         self.assertEqual(durable_state.retry_delay(3, base_seconds=3, max_seconds=20), 20)
