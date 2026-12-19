@@ -24,7 +24,7 @@ npm run desktop:dev
 
 ## Build installers locally
 
-Generate the platform icons from the checked-in 256×256 source icon, then build for the current operating system:
+Generate the platform icons from the checked-in 1024×1024 SVG source icon, then build for the current operating system:
 
 ```bash
 npm install
@@ -36,6 +36,21 @@ npm run desktop:build
 - Windows produces an x64 NSIS `-setup.exe` installer.
 
 The installers are platform-specific. Build macOS packages on macOS and Windows packages on Windows. The GitHub Actions desktop workflow builds both platforms independently and stores the installers as downloadable workflow artifacts.
+
+### Windows WebView2 prerequisite
+
+The NSIS installer uses the WebView2 download bootstrapper when the Microsoft Edge WebView2 Runtime is not already present. The target computer therefore needs an internet connection during that prerequisite installation. The app does not bundle a private Chromium runtime.
+
+### Release readiness
+
+The CI installer build confirms that the packages compile and bundle; it is not a substitute for installing and launching each package on a clean Windows/macOS machine. Before a public release:
+
+- Install and launch the Windows installer on a clean Windows 10/11 machine.
+- Install and launch the macOS universal DMG on Apple Silicon and Intel hardware where available.
+- Verify workspace open/save, terminal lifecycle, and application restart.
+- Configure Windows code signing and Apple Developer ID signing/notarization when release certificates and accounts are available.
+
+Unsigned development artifacts may trigger operating-system security warnings.
 
 ## Local validation
 
