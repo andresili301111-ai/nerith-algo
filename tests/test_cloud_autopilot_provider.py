@@ -453,5 +453,20 @@ class ProviderClassificationTests(unittest.TestCase):
         detail = durable_state.extract_provider_error_detail(body)
         self.assertEqual(detail, "Provider returned an unstructured error response")
 
+    def test_error_detail_redacts_more_secret_families(self) -> None:
+        secrets = [
+            "key=private-value-123",
+            "sk_live_12345678901234567890",
+            "ghs_12345678901234567890",
+            "AKIA1234567890ABCDEF",
+            "mfa.abcdefghijklmnopqrstuvwx",
+        ]
+        detail = durable_state.extract_provider_error_detail(
+            json.dumps({"message": " ".join(secrets)})
+        )
+        for secret in secrets:
+            with self.subTest(secret=secret):
+                self.assertNotIn(secret, detail)
+
 if __name__ == "__main__":
     unittest.main()
