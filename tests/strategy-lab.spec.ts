@@ -8,7 +8,10 @@ test.beforeEach(async ({ page }) => {
 
 test("visual strategy builder adds and persists nodes", async ({ page }) => {
   await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Builder", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Strategy Builder" })).toBeVisible();\n  await expect(page.locator(".react-flow__node-condition .react-flow__handle")).toHaveCount(3);\n  await expect(page.locator(".builder-condition-inputs").getByText("Fast SMA")).toBeVisible();\n  await expect(page.locator(".builder-condition-inputs").getByText("Slow SMA")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Strategy Builder" })).toBeVisible();
+  await expect(page.locator(".react-flow__node-condition .react-flow__handle")).toHaveCount(3);
+  await expect(page.locator(".builder-condition-inputs").getByText("Fast SMA")).toBeVisible();
+  await expect(page.locator(".builder-condition-inputs").getByText("Slow SMA")).toBeVisible();
   await page.getByRole("button", { name: "RSI indicator" }).click();
   await expect(page.locator(".builder-canvas").getByText("RSI indicator")).toBeVisible();
   await page.getByRole("button", { name: "Save flow" }).click();
@@ -25,7 +28,8 @@ test("CSV candles can be imported and simulated locally", async ({ page }) => {
   await page.locator('input[type="file"]').setInputFiles({
     name: "sample-candles.csv",
     mimeType: "text/csv",
-    buffer: Buffer.from(lines.join("\n")),
+    buffer: Buffer.from(lines.join("
+")),
   });
   await expect(page.getByText(/20 candles loaded/)).toBeVisible();
   await page.getByLabel("Fast SMA").fill("3");
