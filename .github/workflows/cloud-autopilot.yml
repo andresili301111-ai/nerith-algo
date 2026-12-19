@@ -113,10 +113,13 @@ jobs:
           test -f "$RUNNER_TEMP/nerith-resume/changes.patch"
           python - "$RUNNER_TEMP/nerith-resume/changes.patch" "$RUNNER_TEMP/nerith-resume/full-branch.patch" <<'PY'
           from pathlib import PurePosixPath
+          import os
           import re
           import sys
 
           for filename in sys.argv[1:]:
+              if not os.path.isfile(filename):
+                  continue
               patch = open(filename, encoding="utf-8", errors="replace").read()
               paths = re.findall(r"^(?:\+\+\+ b/|--- a/)(.+)$", patch, flags=re.MULTILINE)
               for raw in paths:
