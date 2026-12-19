@@ -53,7 +53,9 @@ def retry_delay(attempt: int, retry_after: str | None = None, *,
         raise ValueError("retry bounds must be non-negative")
     explicit = parse_retry_after(retry_after)
     if explicit is not None:
-        return min(max_seconds, explicit)
+        # Never retry earlier than the provider explicitly requested. The caller
+        # can defer long waits to a later checkpointed workflow run.
+        return explicit
     return min(max_seconds, base_seconds * (2 ** min(attempt, 20)))
 
 
