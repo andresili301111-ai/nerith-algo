@@ -40,8 +40,8 @@ test("redacts likely secret assignments, common tokens, and private key blocks",
   const keyName = ["API", "KEY"].join("_");
   const apiValue = ["super", "secret", "value"].join("-");
   const token = ["ghp", "a".repeat(36)].join("_");
-  const privateKeyHeader = ["-----BEGIN", "PRIVATE KEY-----"].join(" ");
-  const privateKeyFooter = ["-----END", "PRIVATE KEY-----"].join(" ");
+  const privateKeyHeader = ["-----BEGIN", "PRIVATE", "KEY-----"].join(" ");
+  const privateKeyFooter = ["-----END", "PRIVATE", "KEY-----"].join(" ");
   const source = [
     keyName + " = " + JSON.stringify(apiValue),
     "const value = " + token,
