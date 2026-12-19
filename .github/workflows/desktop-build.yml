@@ -51,7 +51,7 @@ jobs:
           # Release tags always build. Manual runs are opt-in to avoid accidental platform builds.
           if [[ "$REF_NAME" == refs/tags/v* ]]; then
             echo "build_required=true" >> "$GITHUB_OUTPUT"
-            echo "Desktop builds required: release tag or manual dispatch."
+            echo "Desktop builds required: release tag."
             exit 0
           fi
 
