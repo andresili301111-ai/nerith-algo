@@ -747,5 +747,17 @@ class DurableAutopilotStateTests(unittest.TestCase):
         run.assert_not_called()
 
 
+    def test_compact_messages_rejects_missing_system_or_task(self) -> None:
+        with self.assertRaisesRegex(ValueError, "system and task"):
+            agent.compact_messages([{"role": "system", "content": "only system"}], {})
+
+    def test_read_open_source_file_rejects_malformed_base64(self) -> None:
+        agent.INSPECTED_REPOS["owner/repo"] = {"license": "MIT", "branch": "main"}
+        with mock.patch.object(agent, "github_get", return_value={
+            "type": "file", "encoding": "base64", "content": "%%%not-base64%%%"
+        }):
+            with self.assertRaisesRegex(ValueError, "malformed base64"):
+                agent.read_open_source_file({"full_name": "owner/repo", "path": "src/index.ts"})
+
 if __name__ == "__main__":
     unittest.main()
