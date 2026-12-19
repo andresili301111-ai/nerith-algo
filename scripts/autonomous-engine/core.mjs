@@ -53,8 +53,7 @@ export function validateTask(task) {
   if (!Array.isArray(task.forbiddenPaths) || !task.forbiddenPaths.every(isSafeRelativePath)) {
     errors.push("forbiddenPaths must be an array of safe POSIX relative paths.");
   }
-  if (Array.isArray(task.allowedPaths) && task.allowedPaths.some((allowed) =>
-      PROTECTED_PATHS.some((protectedPath) => overlapsPath(allowed, protectedPath)))) {
+  if (Array.isArray(task.allowedPaths) && task.allowedPaths.some(includesProtectedSegment)) {
     errors.push("allowedPaths must not include protected repository paths.");
   }
   if (Array.isArray(task.allowedPaths) && Array.isArray(task.forbiddenPaths) &&
