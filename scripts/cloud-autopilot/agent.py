@@ -916,11 +916,11 @@ def compact_messages(messages: list, report: dict) -> list:
             or messages[0].get("role") != "system"
             or messages[1].get("role") not in {"user", "assistant"}):
         raise ValueError("Conversation must contain valid system and task messages")
+    if any(not isinstance(item, dict) for item in messages):
+        raise ValueError("Conversation is malformed; refusing unsafe prompt compaction")
     serialized_chars = len(json.dumps(messages, ensure_ascii=False, separators=(",", ":")))
     if len(messages) <= 12 and serialized_chars <= MAX_PROMPT_CHARS:
         return messages
-    if any(not isinstance(item, dict) for item in messages):
-        raise ValueError("Conversation is malformed; refusing unsafe prompt compaction")
     starts = [i for i, item in enumerate(messages)
               if isinstance(item, dict) and item.get("role") == "assistant" and item.get("tool_calls")]
     start = starts[max(0, len(starts) - MAX_PROMPT_TOOL_CYCLES)] if starts else max(2, len(messages) - 8)
