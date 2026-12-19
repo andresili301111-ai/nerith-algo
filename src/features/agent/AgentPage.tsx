@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Bot, CheckCircle2, CircleAlert, LoaderCircle, Play, RefreshCw, ShieldCheck } from "lucide-react";
 
 type AgentCheck = { check: string; success: boolean; exitCode: number | null; output: string };
-type AgentResultData = { model: string; finalText: string; changedFiles: string[]; checks: AgentCheck[] };
+type AgentResultData = { model: string; finalText: string; changedFiles: string[]; diff: string; checks: AgentCheck[] };
 type ChatLine = { role: "user" | "assistant" | "system"; text: string };
 
 function useAgentModels() {
@@ -138,6 +138,7 @@ function AgentResult({ result }: { result: AgentResultData }) {
   return <section className="agent-result panel">
     <div className="agent-result-heading"><CheckCircle2 size={18} /><strong>Task report</strong><span>{result.model}</span></div>
     <div className="agent-result-group"><h3>Agent summary</h3><p>{result.finalText}</p></div>
+    <details className="agent-diff"><summary>Review workspace diff</summary><pre>{result.diff || "No Git diff available for this task."}</pre></details>
     {result.changedFiles.length > 0 && <div className="agent-result-group"><h3>Changed files</h3><ul>{result.changedFiles.map((path) => <li key={path}><code>{path}</code></li>)}</ul></div>}
     <div className="agent-result-group"><h3>Validation runs</h3>
       {result.checks.length === 0 ? <p>No validation command was run.</p> : result.checks.map((check, index) =>
