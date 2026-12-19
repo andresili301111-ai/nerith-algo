@@ -7,6 +7,7 @@ const npm = isWindows ? "npm.cmd" : "npm";
 const npx = isWindows ? "npx.cmd" : "npx";
 const root = process.cwd();
 const strictTools = process.argv.includes("--strict") || process.env.DOCTOR_STRICT_TOOLS === "1";
+const jsonMode = process.argv.includes("--json");
 const profileArg = process.argv.find((arg) => arg.startsWith("--profile="));
 const profileIndex = process.argv.indexOf("--profile");
 const profile = profileArg?.split("=")[1] ?? (profileIndex >= 0 ? process.argv[profileIndex + 1] : "frontend");
@@ -40,15 +41,19 @@ function runCheck({ name, command, args = [], hint, tool = command, optional = f
   if (!commandExists(tool)) {
     const status = optional && !strictTools ? "skipped" : "failed";
     add({ name, status, exitCode: null, durationMs: 0, hint: tool + " is not installed." });
-    console.log((status === "skipped" ? "SKIP: " : "FAIL: ") + name);
-    console.log(tool + " is not installed." + (strictTools ? " Strict mode requires this tool." : ""));
+    if (!jsonMode) {
+      console.log((status === "skipped" ? "SKIP: " : "FAIL: ") + name);
+      console.log(tool + " is not installed." + (strictTools ? " Strict mode requires this tool." : ""));
+    }
     return;
   }
 
   const checkStarted = Date.now();
   const result = spawnSync(command, args, {
     cwd: root,
-    stdio: "inherit",
+    stdio: jsonMode ? ["ignore", "pipe", "pipe"] : "inherit",
+    encoding: jsonMode ? "utf8" : undefined,
+    maxBuffer: 20 * 1024 * 1024,
     shell: isWindows && /\.(cmd|bat)$/i.test(command),
     timeout,
     env: { ...process.env, CI: process.env.CI ?? "" },
@@ -58,7 +63,7 @@ function runCheck({ name, command, args = [], hint, tool = command, optional = f
   const exitCode = result.status ?? (result.error ? 1 : 1);
   const timedOut = result.error?.code === "ETIMEDOUT";
   const status = exitCode === 0 ? "passed" : advisoryExitCodes.includes(exitCode) ? "warning" : "failed";
-  add({ name, status, exitCode, durationMs, hint, timedOut: timedOut || undefined });
+  add({ name, status, exitCode, durationMs, hint, timedOut: timedOut || undefined, ...(jsonMode ? { stdout: result.stdout ?? "", stderr: result.stderr ?? "" } : {}) });
 
   const label = status === "passed" ? "PASS" : status === "warning" ? "WARN" : "FAIL";
   console.log("\n" + label + ": " + name + " (" + (durationMs / 1000).toFixed(1) + "s)");
