@@ -66,7 +66,21 @@ not supply a valid value, bounded exponential backoff is used. Daily quota
 classification remains separate from temporary HTTP 429 rate limiting.
 The model and provider are unchanged.
 
-### 6. Strict resume validation
+### 6. Explicit lifecycle state machine and completion gate
+
+The agent now records validated phase transitions across planning, discovery,
+implementation, verification, repair, blocked, and completed states. The phase
+and bounded transition history are included in each checkpoint and journal
+entry. Tool outcomes move the run forward; read-only investigation does not
+regress an implementation or verification phase.
+
+The model cannot call `finish` after source changes until both operator-required
+checks (`doctor` and `diff`) have succeeded for the current change set. A new
+write invalidates the current-change check set, so stale green checks cannot
+authorize completion. The outer workflow still independently validates the
+report and runs its own final checks.
+
+### 7. Strict resume validation
 
 Checkpoint structure is validated before resuming. Unsupported versions,
 invalid message entries, missing system context, and malformed report state
@@ -88,5 +102,5 @@ conversation.
 
 The regression suite covers numeric and HTTP-date retry headers, invalid
 headers, retry caps, atomic JSON state, append-only events, checkpoint
-validation, stable failure fingerprints, and the integrated agent checkpoint
-path. The repository CI remains the authority for the final result.
+validation, stable failure fingerprints, lifecycle transitions, non-regressing
+phase mapping, the finish gate, and the integrated agent checkpoint path. The repository CI remains the authority for the final result.
