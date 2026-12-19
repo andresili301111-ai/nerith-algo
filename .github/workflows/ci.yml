@@ -15,29 +15,85 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-and-test:
-    name: Doctor validation suite
+  detect-changes:
+    name: Detect affected components
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    outputs:
+      cloud_agent: ${{ steps.filter.outputs.cloud_agent }}
+      web_app: ${{ steps.filter.outputs.web_app }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
+      - uses: actions/checkout@v4
         with:
-          node-version: 22
-      - name: Install dependencies
-        run: npm ci
+          fetch-depth: 0
+      - id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            echo "cloud_agent=true" >> "$GITHUB_OUTPUT"
+            echo "web_app=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          base="$BASE_SHA"
+          if [[ "$EVENT_NAME" != "pull_request" ]]; then base="$BEFORE_SHA"; fi
+          if [[ -z "$base" || "$base" =~ ^0+$ ]] || ! changed="$(git diff --name-only "$base" "$HEAD_SHA")"; then
+            echo "Diff unavailable; running full CI as a safe fallback."
+            echo "cloud_agent=true" >> "$GITHUB_OUTPUT"
+            echo "web_app=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          cloud=false
+          web=false
+          while IFS= read -r file; do
+            case "$file" in
+              scripts/cloud-autopilot/*|tests/test_cloud_autopilot_*.py)
+                cloud=true ;;
+            esac
+            case "$file" in
+              src/*|public/*|index.html|package.json|package-lock.json|vite.config.*|tsconfig*.json|playwright.config.*|tests/*|scripts/*)
+                web=true ;;
+            esac
+          done <<< "$changed"
+          echo "cloud_agent=$cloud" >> "$GITHUB_OUTPUT"
+          echo "web_app=$web" >> "$GITHUB_OUTPUT"
+
+  cloud-agent-tests:
+    name: Cloud agent safety tests
+    needs: detect-changes
+    if: needs.detect-changes.outputs.cloud_agent == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
       - name: Validate cloud agent Python syntax
         run: python3 -B -c "import ast, pathlib; ast.parse(pathlib.Path('scripts/cloud-autopilot/agent.py').read_text(encoding='utf-8'))"
       - name: Run cloud agent safety tests
         run: python3 -B -m unittest discover -s tests -p 'test_cloud_autopilot_*.py' -v
+
+  web-doctor:
+    name: Web application doctor
+    needs: detect-changes
+    if: needs.detect-changes.outputs.web_app == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
       - name: Run full doctor validation
         run: npm run doctor
       - name: Upload production build
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: nerith-algo-web-build
           path: dist/
@@ -45,20 +101,23 @@ jobs:
           retention-days: 7
       - name: Upload browser test evidence
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: nerith-algo-playwright-results
           path: test-results/
           if-no-files-found: ignore
           retention-days: 7
-      - name: Write workflow summary
-        if: always()
-        run: |
+
+  write-summary:
+    name: CI summary
+    if: always()
+    needs: [detect-changes, cloud-agent-tests, web-doctor]
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
           {
-            echo "## NERITH ALGO doctor validation"
-            echo ""
+            echo "## NERITH ALGO targeted CI"
             echo "- Commit: $GITHUB_SHA"
             echo "- Trigger: $GITHUB_EVENT_NAME"
-            echo "- The doctor command runs build, bundle budget, browser regression tests, and npm audit."
-            echo "- Downloadable build and test evidence are attached as workflow artifacts when produced."
+            echo "- Unaffected suites are skipped; diff failures trigger the full suite."
           } >> "$GITHUB_STEP_SUMMARY"
