@@ -88,7 +88,9 @@ jobs:
             exit 1
           fi
           test -f "$RUNNER_TEMP/nerith-resume/changes.patch"
-          test -f "$RUNNER_TEMP/nerith-resume/full-branch.patch"
+          if [ ! -f "$RUNNER_TEMP/nerith-resume/full-branch.patch" ]; then
+            cp "$RUNNER_TEMP/nerith-resume/changes.patch" "$RUNNER_TEMP/nerith-resume/full-branch.patch"
+          fi
           python - "$RUNNER_TEMP/nerith-resume/changes.patch" "$RUNNER_TEMP/nerith-resume/full-branch.patch" <<'PY'
           from pathlib import PurePosixPath
           import re
