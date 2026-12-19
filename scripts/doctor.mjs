@@ -179,6 +179,16 @@ function createSpawnOptions(check) {
   return options;
 }
 
+function getReportNumber(report, key) {
+  const value = report?.[key];
+  return typeof value === "number" ? value : 0;
+}
+
+function getReportArrayLength(report, key) {
+  const value = report?.[key];
+  return Array.isArray(value) ? value.length : 0;
+}
+
 function printFallowAuditSummary(result) {
   const report = parseFallowAudit(result);
   if (!report) {
@@ -187,26 +197,22 @@ function printFallowAuditSummary(result) {
   }
   const attribution = report.attribution ?? {};
   console.log("Fallow audit: " + report.verdict +
-    " · new complexity findings: " + (attribution.complexity_introduced ?? 0) +
-    " · new dead-code findings: " + (attribution.dead_code_introduced ?? 0));
+    " · new complexity findings: " + getReportNumber(attribution, "complexity_introduced") +
+    " · new dead-code findings: " + getReportNumber(attribution, "dead_code_introduced"));
 }
 
 function printFallowFullSummary(result) {
   const report = parseFallowAudit(result);
   const summary = report?.summary ?? {};
-  console.log("Fallow codebase: " + (summary.total_issues ?? 0) + " issues · " +
-    (summary.complexity_findings ?? 0) + " complexity findings · " +
-    (summary.duplication_clone_groups ?? 0) + " duplication groups");
+  console.log("Fallow codebase: " + getReportNumber(summary, "total_issues") + " issues · " +
+    getReportNumber(summary, "complexity_findings") + " complexity findings · " +
+    getReportNumber(summary, "duplication_clone_groups") + " duplication groups");
 }
 
 function printFallowSecuritySummary(result) {
   const report = parseFallowAudit(result);
-  console.log("Fallow security: " + (report?.security_findings?.length ?? 0) +
-    " candidates · " + (report?.unresolved_callee_sites ?? 0) + " unresolved call sites");
-}
-
-function printOxlintSummary(result) {
-  process.stdout.write(result.stdout ?? "");
+  console.log("Fallow security: " + getReportArrayLength(report, "security_findings") +
+    " candidates · " + getReportNumber(report, "unresolved_callee_sites") + " unresolved call sites");
 }
 
 const reportPrinters = {
