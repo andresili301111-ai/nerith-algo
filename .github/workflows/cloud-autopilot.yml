@@ -347,6 +347,7 @@ jobs:
               )"
               if [ "$AGENT_STATUS" = "invalid_checkpoint" ]; then
                 AGENT_ERROR=true
+                CHECKPOINT_SAVED=false
                 STOP_REASON="invalid_checkpoint"
                 echo "Checkpoint validation failed. Refusing to re-upload or repeatedly resume corrupt state; discarding only the unfinished iteration."
                 git reset --hard HEAD
