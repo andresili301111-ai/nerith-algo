@@ -845,29 +845,15 @@ pub async fn agent_run_task(
     drop(emitter);
     let _ = event_task.await;
     let completed = run_result.map_err(|error| format!("Agent runtime failed: {error:#}"))?;
-    let (changed_files, new_files, checks) = {
+    let (changed_files, checks) = {
         let summary = completed.summary.lock()
             .map_err(|_| "Agent summary is unavailable.".to_string())?;
-        (summary.changed_files.clone(), summary.new_files.clone(), summary.checks.clone())
+        (summary.changed_files.clone(), summary.checks.clone())
     };
     let mut diff = GitDiff::invoke(&completed, GitDiffInput::default())
         .await
         .map(|result| result.diff)
         .unwrap_or_default();
-    for path in new_files {
-        if let Ok(file_path) = resolve_existing(&completed.workspace, &path) {
-            if let Ok(contents) = fs::read_to_string(file_path) {
-                diff.push_str("\n--- /dev/null\n+++ b/");
-                diff.push_str(&path);
-                diff.push_str("\n");
-                for line in contents.lines() {
-                    diff.push('+');
-                    diff.push_str(line);
-                    diff.push('\n');
-                }
-            }
-        }
-    }
     truncate_utf8(&mut diff, 48 * 1024);
     Ok(AgentTaskResult {
         model: model.to_string(),
