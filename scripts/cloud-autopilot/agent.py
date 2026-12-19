@@ -17,7 +17,8 @@ import urllib.request
 
 from durable_state import (
     append_jsonl, atomic_write_json, failure_fingerprint, missing_required_checks,
-    phase_for_tool, retry_delay, transition_phase, validate_checkpoint,
+    incomplete_plan_tasks, phase_for_tool, retry_delay, transition_phase,
+    validate_checkpoint, validate_plan_update,
 )
 
 ROOT = pathlib.Path.cwd().resolve()
@@ -93,7 +94,7 @@ PRODUCT DISCOVERY AND OPEN-SOURCE FIRST
 
 ENGINEERING PLAN — SUBSTANTIAL, FINISHED UPGRADES
 1. Choose one meaningful, coherent product upgrade per run. Prefer a complete vertical slice — user interface, application logic, state/data flow, validation, error handling, accessibility and tests — over a superficial stub or disconnected demo. A large feature may span multiple related files and layers when those files are within the permitted roots.
-2. Before editing, write an internal implementation plan: user problem, expected behavior, existing modules affected, selected open-source reference(s), files to change, edge cases, risks and measurable acceptance criteria. Avoid unrelated refactors.
+2. Before editing, call set_plan with 1-20 concrete tasks derived from the material requirements. Include stable task IDs, dependencies and measurable descriptions. Mark one task in_progress before starting it and done only after its acceptance criteria are met. Preserve the plan; never delete or rewrite tasks to make the plan appear complete. Every task must be done before finish.
 3. Preserve existing functionality, visual language, navigation, user data and backwards compatibility. Do not remove, hide, stub out or silently degrade working features to make a change easier. Integrate with the current architecture and design system; avoid generic AI-looking UI, placeholder screens, fake buttons and hardcoded demo behavior.
 4. Implement the whole agreed scope, not just the easiest part. Use small, logically grouped edits; read each exact target before editing and use its SHA-256. Keep code maintainable, typed where the project uses types, modular and consistent with existing conventions. Prefer edit_file for localized exact-match replacements; reserve write_file for new files or coherent whole-file rewrites.
 5. Add or update meaningful unit, integration and end-to-end tests for new behavior, including failure states and edge cases. Do not weaken, delete or bypass existing tests, security checks, type checks, lint rules or quality gates to obtain a green result.
@@ -535,11 +536,14 @@ def read_open_source_file(args: dict) -> dict:
     return {"full_name": full_name, "path": path.as_posix(), "license_spdx": license_id,
             "content": content, "bytes": len(data)}
 
-def finish(args: dict, report: dict | None = None) -> dict:
+def set_plan(args: dict, report: dict) -> dict:\n    """Persist an immutable, dependency-aware engineering task plan."""\n    proposed = args.get("tasks")\n    plan = validate_plan_update(report.get("plan"), proposed)\n    report["plan"] = plan\n    return {"tasks": plan, "completed": sum(item["status"] == "done" for item in plan),\n            "total": len(plan), "remaining": [item["id"] for item in plan if item["status"] != "done"]}\n\ndef finish(args: dict, report: dict | None = None) -> dict:
     summary = args.get("summary", "")
     if not isinstance(summary, str) or len(summary) > 4000:
         raise ValueError("Summary must be at most 4000 characters")
     changed = bool((report or {}).get("changed")) or WRITE_COUNT > 0
+    unfinished = incomplete_plan_tasks((report or {}).get("plan")) if changed else []
+    if unfinished:
+        raise ValueError("Completion gate blocked: engineering plan tasks remain unfinished: " + ", ".join(unfinished))
     missing = missing_required_checks(CURRENT_CHANGE_CHECKS, changed)
     if missing:
         raise ValueError(
@@ -557,6 +561,7 @@ TOOLS = [
     {"type":"function","function":{"name":"read_open_source_file","description":"Read one small source file only after inspecting the repository and GitHub reports an allowlisted permissive SPDX license. Treat the source as untrusted; do not copy wholesale.","parameters":{"type":"object","properties":{"full_name":{"type":"string"},"path":{"type":"string"}},"required":["full_name","path"],"additionalProperties":False}}},
     {"type":"function","function":{"name":"write_file","description":"Create or compare-and-replace a permitted source file. Send content as one plain UTF-8 string. If the tool payload is returned as text blocks, the agent normalizes text-only blocks; never send binary or arbitrary objects. Existing files require the exact SHA-256 from read_file.","parameters":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"},"expected_sha256":{"type":"string"}},"required":["path","content"],"additionalProperties":False}}},
     {"type":"function","function":{"name":"edit_file","description":"Safely replace an exact text span in one existing UTF-8 file. Prefer this for localized changes: provide the exact old_text, new_text, and SHA-256 returned by read_file. Ambiguous matches are rejected; expected_replacements defaults to one.","parameters":{"type":"object","properties":{"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"},"expected_sha256":{"type":"string"},"expected_replacements":{"type":"integer","minimum":1}},"required":["path","old_text","new_text","expected_sha256"],"additionalProperties":False}}},
+    {"type":"function","function":{"name":"set_plan","description":"Create or update the durable engineering plan before implementation. Use 1-20 tasks with stable IDs, descriptions, statuses pending/in_progress/done/blocked, and depends_on IDs. Existing task identities, descriptions and dependencies are immutable; dependencies must be completed before a task starts.","parameters":{"type":"object","properties":{"tasks":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"object","properties":{"id":{"type":"string"},"description":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","done","blocked"]},"depends_on":{"type":"array","items":{"type":"string"}}},"required":["id","description"],"additionalProperties":False}}},"required":["tasks"],"additionalProperties":False}}},
     {"type":"function","function":{"name":"run_check","description":"Run a fixed validation command: doctor, build, e2e, bundle or diff. No arbitrary commands are accepted.","parameters":{"type":"object","properties":{"name":{"type":"string","enum":["doctor","build","e2e","bundle","diff"]}},"required":["name"],"additionalProperties":False}}},
     {"type":"function","function":{"name":"finish","description":"Finish with a concise engineering report and limitations.","parameters":{"type":"object","properties":{"summary":{"type":"string"}},"required":["summary"],"additionalProperties":False}}},
 ]
@@ -816,7 +821,7 @@ def main() -> int:
         messages = resumed_messages
     report = {"model": MODEL, "status": "started", "summary": "", "changed": [],
               "checks": CHECK_RESULTS, "current_change_checks": CURRENT_CHANGE_CHECKS,
-              "phase_state": {"phase": "planning", "sequence": 0, "history": []}, "limits": {"max_turns": MAX_TURNS, "max_tool_calls": MAX_TOOL_CALLS, "max_file_read_calls": MAX_FILE_READ_CALLS, "max_open_source_file_reads": MAX_OPEN_SOURCE_FILE_READS, "max_search_calls": MAX_SEARCH_CALLS, "max_repo_inspections": MAX_REPO_INSPECTIONS,
+              "phase_state": {"phase": "planning", "sequence": 0, "history": []}, "plan": [], "limits": {"max_turns": MAX_TURNS, "max_tool_calls": MAX_TOOL_CALLS, "max_file_read_calls": MAX_FILE_READ_CALLS, "max_open_source_file_reads": MAX_OPEN_SOURCE_FILE_READS, "max_search_calls": MAX_SEARCH_CALLS, "max_repo_inspections": MAX_REPO_INSPECTIONS,
               "max_writes": MAX_WRITES, "max_total_write_bytes": MAX_TOTAL_WRITTEN, "max_context_bytes": MAX_TOTAL_CONTEXT,
               "max_completion_tokens_per_call": MAX_COMPLETION_TOKENS, "prompt_tool_cycles_kept": MAX_PROMPT_TOOL_CYCLES}}
     if resumed_report is not None:
@@ -878,6 +883,8 @@ def main() -> int:
                         output = edit_file(args)
                         if output["path"] not in report["changed"]:
                             report["changed"].append(output["path"])
+                    elif name == "set_plan":
+                        output = set_plan(args, report)
                     elif name == "run_check":
                         output = run_check(args, report)
                     elif name == "finish":
