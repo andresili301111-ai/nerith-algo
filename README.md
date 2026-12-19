@@ -18,7 +18,7 @@
 Install Node.js (LTS), Rust stable, and the platform prerequisites listed in the [Tauri prerequisites guide](https://v2.tauri.app/start/prerequisites/).
 
 ```bash
-npm install
+npm ci
 npm run desktop:dev
 ```
 
@@ -27,7 +27,7 @@ npm run desktop:dev
 Generate the platform icons from the checked-in 1024×1024 SVG source icon, then build for the current operating system:
 
 ```bash
-npm install
+npm ci
 npm run desktop:icons
 npm run desktop:build
 ```
@@ -55,7 +55,7 @@ Unsigned development artifacts may trigger operating-system security warnings.
 ## Local validation
 
 ```bash
-npm install
+npm ci
 npx playwright install chromium
 npm run doctor
 ```
