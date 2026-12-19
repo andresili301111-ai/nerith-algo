@@ -1,0 +1,15 @@
+title = "NERITH Gitleaks configuration"
+
+[extend]
+useDefault = true
+
+# This exact historical commit contains a synthetic PEM header in a safety-test
+# fixture. Suppress only that marker in that one file and commit; all other
+# findings, including later changes to the same test file, remain scanned.
+[[allowlists]]
+description = "Historical synthetic PEM marker in one safety-test fixture"
+condition = "AND"
+commits = ["1eda2639a5231e9f85dbab7b1767ebe18669c6a9"]
+paths = ['''^tests/test_cloud_autopilot_agent\.py$''']
+regexTarget = "match"
+regexes = ['''\x2d{5}BEGIN PRIVATE KEY\x2d{5}''']

@@ -106,17 +106,29 @@ def safe_path(raw: str, *, writing: bool = False) -> pathlib.Path:
         raise ValueError("Only regular files can be written")
     return path
 
+SECRET_ASSIGNMENT_RE = re.compile(
+    r"""^\s*(?:export\s+)?(?:(?:const|let|var)\s+)?["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?\s*(?:=|:)\s*(.+?)\s*[,;]?\s*$""",
+    re.IGNORECASE,
+)
+
+
 def looks_secret(content: str) -> bool:
+    """Reject credential-shaped assignments and well-known token formats.
+
+    Ordinary function definitions and references are not credential assignments.
+    """
     for line in content.splitlines():
-        low = line.lower()
-        if "-----begin" in low and "private key" in low:
+        low = line.strip().lower()
+        if re.match(r"^-----begin\s+[^-]*private key-----", low):
             return True
-        if ("=" in line or ":" in line) and any(word in low for word in SECRET_WORDS):
-            return True
+        assignment = SECRET_ASSIGNMENT_RE.match(line)
+        if assignment:
+            key, value = assignment.groups()
+            if value.strip() and any(word in key.lower() for word in SECRET_WORDS):
+                return True
         if any(marker in line for marker in ("ghp_", "github_pat_", "sk-", "xoxb-", "xoxp-")):
             return True
     return False
-
 def list_files(_args: dict) -> dict:
     global LIST_FILES_CALLED
     if LIST_FILES_CALLED:
