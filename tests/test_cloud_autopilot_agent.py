@@ -655,6 +655,16 @@ class DurableAutopilotStateTests(unittest.TestCase):
                   "status": "in_progress", "depends_on": []}]}
         with self.assertRaisesRegex(ValueError, "unfinished"):
             agent.finish({"summary": "done"}, report)
+    def test_incomplete_plan_tasks_handles_malformed_entries_without_crashing(self) -> None:
+        self.assertEqual(durable_state.incomplete_plan_tasks([None, {"id": "T2", "status": "pending"}]),
+                         ["unknown", "T2"])
+
+    def test_phase_transition_rejects_malformed_history_and_sequence(self) -> None:
+        with self.assertRaisesRegex(ValueError, "history must be a list"):
+            durable_state.transition_phase({"phase": "planning", "history": "bad"}, "discovery", "test")
+        with self.assertRaisesRegex(ValueError, "sequence must be"):
+            durable_state.transition_phase({"phase": "planning", "history": [], "sequence": "bad"}, "discovery", "test")
+
     def test_failure_fingerprint_is_stable_and_sensitive_to_input(self) -> None:
         first = durable_state.failure_fingerprint("write_file", {"path": "src/a.ts"}, "ValueError", "bad content")
         same = durable_state.failure_fingerprint("write_file", {"path": "src/a.ts"}, "ValueError", "bad content")
