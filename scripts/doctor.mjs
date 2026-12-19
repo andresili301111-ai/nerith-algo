@@ -104,6 +104,7 @@ function getOxlintStatus(result) {
 
 const reportStatusHandlers = {
   "fallow-audit": getFallowAuditStatus,
+  "fallow-architecture": (result) => parseFallowAudit(result) && !hasFindingData(parseFallowAudit(result)) ? "passed" : "failed",
   "fallow-full": getFallowFullStatus,
   "fallow-security": getFallowSecurityStatus,
   oxlint: getOxlintStatus,
@@ -201,6 +202,13 @@ function printFallowAuditSummary(result) {
     " · new dead-code findings: " + getReportNumber(attribution, "dead_code_introduced"));
 }
 
+function printFallowArchitectureSummary(result) {
+  const report = parseFallowAudit(result);
+  console.log("Fallow architecture: " + getReportArrayLength(report, "boundary_violations") +
+    " boundary violations · " + getReportArrayLength(report, "policy_violations") +
+    " policy violations · " + getReportArrayLength(report, "circular_dependencies") + " cycles");
+}
+
 function printFallowFullSummary(result) {
   const report = parseFallowAudit(result);
   const summary = report?.summary ?? {};
@@ -217,6 +225,7 @@ function printFallowSecuritySummary(result) {
 
 const reportPrinters = {
   "fallow-audit": printFallowAuditSummary,
+  "fallow-architecture": printFallowArchitectureSummary,
   "fallow-full": printFallowFullSummary,
   "fallow-security": printFallowSecuritySummary,
   oxlint: printOxlintSummary,
@@ -280,8 +289,16 @@ const frontendChecks = [
     name: "Fallow pull request regression gate",
     reportType: "fallow-audit",
     command: "npx",
-    args: ["--yes", "fallow@3.36.0", "audit", "--base", "origin/main", "--format", "json", "--quiet", "--no-cache", "--fail-on-parse-error"],
+    args: ["--yes", "fallow@3.36.0", "audit", "--base", "origin/main", "--format", "json", "--quiet", "--no-cache", "--fail-on-parse-error", "--worsened", "error"],
     hint: "Fix new or worsened dead-code, duplication, complexity, architecture, and related findings introduced by this change.",
+    timeout: 10 * 60 * 1000,
+  },
+  {
+    name: "Fallow architecture and policy gate",
+    reportType: "fallow-architecture",
+    command: "npx",
+    args: ["--yes", "fallow@3.36.0", "architecture", "--format", "json", "--quiet", "--no-cache", "--fail-on-parse-error"],
+    hint: "Fix forbidden cross-layer imports, dependency cycles, forbidden calls, and rule-pack policy violations.",
     timeout: 10 * 60 * 1000,
   },
   {
