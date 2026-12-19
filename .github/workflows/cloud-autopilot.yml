@@ -132,14 +132,14 @@ jobs:
           NERITH_CHECKPOINT_PATH: ${{ runner.temp }}/nerith-autopilot-checkpoint.json
           NERITH_USAGE_LEDGER_PATH: ${{ runner.temp }}/nerith-autopilot-usage.json
           NERITH_DAILY_NEURON_BUDGET: "9500"
-          NERITH_TIME_RESERVE_SECONDS: "900"
+          NERITH_TIME_RESERVE_SECONDS: "1200"
           NERITH_RESUME_BRANCH: ${{ steps.restore.outputs.branch }}
           NERITH_RESUME_HEAD_SHA: ${{ steps.restore.outputs.head_sha }}
           NERITH_TASK_INPUT: ${{ github.event_name == 'issues' && github.event.issue.body || github.event.inputs.task || '' }}
         run: |
           set -euo pipefail
 
-          AUTOPILOT_BUDGET_SECONDS=$((265 * 60))
+          AUTOPILOT_BUDGET_SECONDS=$((235 * 60))
           AUTOPILOT_DEADLINE_EPOCH=$(( $(date +%s) + AUTOPILOT_BUDGET_SECONDS ))
           export NERITH_DEADLINE_EPOCH="$AUTOPILOT_DEADLINE_EPOCH"
           RESUME_BRANCH="${NERITH_RESUME_BRANCH:-}"
@@ -368,8 +368,8 @@ jobs:
               "agent_error": os.environ["AGENT_ERROR"] == "true",
               "iteration_safety_cap": None,
               "workflow_timeout_minutes": 330,
-              "autopilot_budget_minutes": 265,
-              "finalization_reserve_minutes": 65,
+              "autopilot_budget_minutes": 235,
+              "setup_and_finalization_reserve_minutes": 95,
               "token_usage": reports[-1].get("token_usage", {}) if reports else {},
               "neuron_budget": reports[-1].get("neuron_budget", {}) if reports else {},
               "session_file_safety_cap": int(os.environ["MAX_TOTAL_FILES"]),
