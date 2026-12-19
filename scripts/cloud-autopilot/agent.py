@@ -504,7 +504,9 @@ def is_daily_quota_error(status: int, detail: str) -> bool:
     text = detail.lower()
     markers = ("daily quota", "daily limit", "daily_limit_exceeded",
                "quota exceeded", "quota_exceeded", "quota_limit",
-               "neurons", "insufficient credits", "billing limit",
+               "neuron limit", "neurons limit", "daily neuron", "daily neurons",
+               "neuron allowance", "neurons allowance", "insufficient neurons",
+               "not enough neurons", "insufficient credits", "billing limit",
                "exceeded your plan", "resource exhausted", "usage limit for the day")
     return any(marker in text for marker in markers)
 
