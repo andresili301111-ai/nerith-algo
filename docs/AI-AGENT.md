@@ -12,7 +12,7 @@ The first provider is Ollama at http://127.0.0.1:11434. The HTTP client is restr
 - read_file: reads one UTF-8 text file up to 512 KiB and returns its SHA-256.
 - write_file: available only when the user explicitly enables file edits for that run. It is limited to 1 MiB, requires an expected SHA-256 for existing files, and uses a temporary file before replacement. New files require an existing parent directory.
 - run_check: only fixed allowlisted commands are exposed: frontend build, Playwright tests, Rust tests, Rust check, Rust formatting and git diff --check. No arbitrary shell command or model-supplied arguments are accepted.
-- git_diff: read-only view of the current unstaged diff.
+- git_diff: read-only preview of tracked changes plus files created during the current run. Protected paths and files containing potential credentials are omitted; the task report includes the filtered diff for user review.
 
 The agent cannot delete files, run arbitrary shell commands, create commits, push branches, change GitHub settings or modify protected directories. The task is limited to 12 model turns. Check execution has a 180-second timeout and returned output is truncated.
 
