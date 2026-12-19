@@ -30,7 +30,7 @@ const startedAt = Date.now();
 
 function runCheck({ name, command, args = [], hint, tool = command, optional = false, advisoryExitCodes = [], timeout = 15 * 60 * 1000 }) {
   if (!jsonMode) {
-    console.log("\\n" + "=".repeat(76));
+    console.log("\n" + "=".repeat(76));
     console.log("CHECK: " + name);
     console.log("COMMAND: " + command + " " + args.join(" "));
     console.log("=".repeat(76));
@@ -49,7 +49,7 @@ function runCheck({ name, command, args = [], hint, tool = command, optional = f
     stdio: jsonMode ? ["ignore", "pipe", "pipe"] : "inherit",
     encoding: jsonMode ? "utf8" : undefined,
     maxBuffer: 30 * 1024 * 1024,
-    shell: isWindows && /\\.(cmd|bat)$/i.test(command),
+    shell: isWindows && /\.(cmd|bat)$/i.test(command),
     timeout,
     env: { ...process.env, CI: process.env.CI ?? "" },
     windowsHide: true,
@@ -74,7 +74,7 @@ function runCheck({ name, command, args = [], hint, tool = command, optional = f
 
   if (!jsonMode) {
     const label = status === "passed" ? "PASS" : status === "warning" ? "WARN" : "FAIL";
-    console.log("\\n" + label + ": " + name + " (" + (durationMs / 1000).toFixed(1) + "s)");
+    console.log("\n" + label + ": " + name + " (" + (durationMs / 1000).toFixed(1) + "s)");
     if (status !== "passed" && hint) console.log(hint);
     if (timedOut) console.error("The check exceeded its timeout.");
     if (result.error) console.error(result.error.message);
@@ -217,7 +217,7 @@ const nativeChecks = [
 ];
 
 if (!jsonMode) {
-  console.log("\\nNERITH ALGO — DOCTOR");
+  console.log("\nNERITH ALGO — DOCTOR");
   console.log("Profile: " + profile + (strictTools ? " · strict tools" : ""));
   console.log("Read-only diagnostics: Doctor does not auto-edit source files or dependency manifests.");
 }
@@ -250,24 +250,24 @@ const report = {
 };
 
 if (jsonMode) {
-  process.stdout.write(JSON.stringify(report, null, 2) + "\\n");
+  process.stdout.write(JSON.stringify(report, null, 2) + "\n");
 } else {
-  console.log("\\n" + "=".repeat(76));
+  console.log("\n" + "=".repeat(76));
   console.log("NERITH DOCTOR REPORT");
   console.log("=".repeat(76));
   for (const result of results) {
     const prefix = result.status === "passed" ? "PASS" : result.status === "warning" ? "WARN" : result.status === "skipped" ? "SKIP" : "FAIL";
     console.log(prefix + " " + result.name);
   }
-  console.log("\\nPassed: " + passed.length + " · Warnings: " + warnings.length + " · Skipped: " + skipped.length + " · Failed: " + failed.length);
+  console.log("\nPassed: " + passed.length + " · Warnings: " + warnings.length + " · Skipped: " + skipped.length + " · Failed: " + failed.length);
   console.log("Duration: " + (report.durationMs / 1000).toFixed(1) + "s");
 }
 
 if (failed.length > 0) {
-  if (!jsonMode) console.error("\\nDoctor found blocking failures. Fix the first concrete error in each failed section.");
+  if (!jsonMode) console.error("\nDoctor found blocking failures. Fix the first concrete error in each failed section.");
   process.exitCode = 1;
 } else if (!jsonMode && (warnings.length > 0 || skipped.length > 0)) {
-  console.log("\\nDoctor completed with advisory findings or unavailable optional tools. Review the report before release.");
+  console.log("\nDoctor completed with advisory findings or unavailable optional tools. Review the report before release.");
 } else if (!jsonMode) {
-  console.log("\\nAll configured checks passed. Automated checks reduce risk but cannot prove the absence of every defect.");
+  console.log("\nAll configured checks passed. Automated checks reduce risk but cannot prove the absence of every defect.");
 }
