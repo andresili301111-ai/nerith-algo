@@ -23,7 +23,7 @@ test("accepts a valid task", () => {
 test("rejects path traversal, absolute paths, and ambiguous separators", () => {
   assert.equal(validateTask(validTask({ allowedPaths: ["src/../../.github"] })).valid, false);
   assert.equal(validateTask(validTask({ allowedPaths: ["/tmp"] })).valid, false);
-  assert.equal(validateTask(validTask({ allowedPaths: ["src\\\\private"] })).valid, false);
+  assert.equal(validateTask(validTask({ allowedPaths: ["src\\private"] })).valid, false);
 });
 
 test("rejects protected paths regardless of case or parent-child overlap", () => {
