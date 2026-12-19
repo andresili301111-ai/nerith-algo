@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import sys
+import ssl
 import tempfile
 import unittest
 from email.message import Message
