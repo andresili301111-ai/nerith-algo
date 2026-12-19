@@ -153,7 +153,7 @@ const nativeChecks = [
   {
     name: "Rust dependency policy (cargo-deny)",
     command: "cargo",
-    args: ["deny", "check", "advisories", "bans", "sources", "--manifest-path", "src-tauri/Cargo.toml"],
+    args: ["deny", "--manifest-path", "src-tauri/Cargo.toml", "check", "advisories", "bans", "sources"],
     hint: "Review vulnerable, duplicate, unknown-source, or disallowed dependency findings.",
     optional: true,
     timeout: 10 * 60 * 1000,
