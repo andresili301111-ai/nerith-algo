@@ -302,3 +302,93 @@ def missing_required_checks(checks: list[dict[str, Any]], has_changes: bool) -> 
         if isinstance(item, dict) and item.get("success") is True
     }
     return sorted({"doctor", "diff"} - passed)
+
+
+DAILY_QUOTA_MARKERS = (
+    "daily quota", "daily limit", "daily_limit_exceeded", "quota exceeded",
+    "quota_exceeded", "quota_limit", "neuron limit", "neurons limit",
+    "daily neuron", "daily neurons", "neuron allowance", "neurons allowance",
+    "insufficient neurons", "not enough neurons", "insufficient credits",
+    "billing limit", "exceeded your plan", "resource exhausted",
+    "usage limit for the day",
+)
+
+
+def extract_provider_error_detail(body: str, *, limit: int = 1800) -> str:
+    """Extract useful provider error text while excluding credential-shaped values."""
+    raw = str(body or "")
+    try:
+        payload = json.loads(raw)
+    except (TypeError, ValueError):
+        payload = None
+
+    fragments: list[str] = []
+
+    def visit(value: Any, depth: int = 0) -> None:
+        if depth > 5 or len(fragments) >= 20:
+            return
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if str(key).lower() in {"message", "detail", "code", "type", "title"}:
+                    if isinstance(item, (str, int, float)):
+                        fragments.append(f"{key}={item}")
+                elif isinstance(item, (dict, list)):
+                    visit(item, depth + 1)
+        elif isinstance(value, list):
+            for item in value[:20]:
+                visit(item, depth + 1)
+
+    if payload is not None:
+        visit(payload)
+    detail = "; ".join(fragments) if fragments else raw
+    detail = detail.replace("\\n", " ")[:limit]
+    # Provider error payloads should not echo bearer/API credentials, but redact
+    # common token forms defensively before the data reaches a workflow artifact.
+    import re
+    detail = re.sub(r"(?i)(bearer\\s+)[A-Za-z0-9._~+/-]+=*", r"\\1[REDACTED]", detail)
+    detail = re.sub(r"(?i)(api[_-]?key|token|secret|password)(\\s*[=:]\\s*)[^,;\\s]+",
+                    r"\\1\\2[REDACTED]", detail)
+    detail = re.sub(r"(?<![A-Za-z0-9])(?:sk-|ghp_|github_pat_)[A-Za-z0-9_./+-]{16,}",
+                    "[REDACTED]", detail)
+    return detail[:limit]
+
+
+def classify_provider_error(status: int | None, detail: str) -> str:
+    """Classify provider failures without treating every HTTP 429 as daily quota."""
+    lowered = str(detail or "").lower()
+    if any(marker in lowered for marker in DAILY_QUOTA_MARKERS):
+        return "daily_quota"
+    if status == 429 or status in {408, 425} or (status is not None and 500 <= status <= 599):
+        return "transient"
+    transient_markers = (
+        "rate limit", "too many requests", "temporarily unavailable",
+        "temporary overload", "overloaded", "capacity exceeded",
+        "try again later", "upstream timeout", "gateway timeout",
+        "service unavailable", "concurrent request limit",
+    )
+    if any(marker in lowered for marker in transient_markers):
+        return "transient"
+    if status in {401, 403}:
+        return "authentication_or_permission"
+    return "fatal"
+
+
+def selected_provider_headers(headers: Any) -> dict[str, str]:
+    """Keep only non-secret headers useful for diagnosing Cloudflare throttling."""
+    allowed = {
+        "retry-after", "date", "cf-ray", "server", "content-type",
+        "ratelimit-limit", "ratelimit-remaining", "ratelimit-reset",
+        "x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset",
+        "x-request-id", "cf-cache-status",
+    }
+    selected: dict[str, str] = {}
+    if headers is None:
+        return selected
+    for key in allowed:
+        try:
+            value = headers.get(key)
+        except AttributeError:
+            value = None
+        if value is not None:
+            selected[key] = str(value)[:240]
+    return selected
