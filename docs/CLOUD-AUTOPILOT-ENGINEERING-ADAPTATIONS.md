@@ -48,8 +48,9 @@ the new complete document, rather than a partially written file.
 Every checkpoint transition appends a compact JSONL lifecycle record and
 flushes it to disk. The workflow carries this journal in the resumable
 checkpoint artifact, so the event history survives a new GitHub Actions
-runner. The journal contains operational metadata, not prompts, credentials,
-or raw tool output.
+runner. Completed runs also publish a separate short-retention event artifact
+for post-run diagnosis. The journal contains operational metadata, not prompts,
+credentials, or raw tool output.
 
 ### 4. Cross-session failure circuit breaker
 
