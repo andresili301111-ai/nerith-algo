@@ -1034,7 +1034,7 @@ def load_checkpoint() -> tuple[list | None, dict | None]:
     try:
         with CHECKPOINT.open("rb") as handle:
             raw = handle.read(5_000_001)
-        if len(raw) > 5_000_000:
+        if len(raw) > durable_state.MAX_CHECKPOINT_BYTES:
             raise ValueError("Autopilot checkpoint exceeds the 5 MiB size limit")
         payload = _strict_json_loads(raw.decode("utf-8"))
         messages, report = validate_checkpoint(payload, CHECKPOINT_VERSION)
