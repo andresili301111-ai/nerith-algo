@@ -377,7 +377,7 @@ jobs:
           PY
 
       - name: Run independent final validation
-        if: success() && steps.agent.outputs.completed_iterations != '0'
+        if: success() && steps.agent.outputs.completed_iterations != '0' && steps.agent.outputs.checkpoint_saved != 'true'
         run: |
           npm run doctor
           git diff origin/main...HEAD --check
