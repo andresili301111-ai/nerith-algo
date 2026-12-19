@@ -9,6 +9,7 @@ import math
 import os
 import pathlib
 import re
+import ssl
 import subprocess
 import sys
 import time
@@ -1228,15 +1229,33 @@ def call_model(messages: list, report: dict) -> dict:
             ) from error
 
         except urllib.error.URLError as error:
+            reason = getattr(error, "reason", error)
+            detail = str(reason)[:500]
+            permanent_transport_error = (
+                isinstance(reason, ssl.SSLCertVerificationError)
+                or any(marker in detail.lower() for marker in (
+                    "certificate_verify_failed", "unknown url type", "no host given",
+                ))
+            )
+            if permanent_transport_error:
+                diagnostic = {
+                    "category": "transport_configuration",
+                    "http_status": None,
+                    "detail": detail,
+                    "attempt": attempt + 1,
+                }
+                record_provider_failure(report, diagnostic)
+                save_checkpoint(messages, report, event_kind="provider_transport_configuration_error")
+                raise RuntimeError("Cloudflare AI transport configuration failed: " + detail[:500]) from error
             diagnostic = {
                 "category": "network_transient",
                 "http_status": None,
-                "detail": str(getattr(error, "reason", error))[:500],
+                "detail": detail,
                 "attempt": attempt + 1,
             }
             delay = min(PROVIDER_RETRY_BASE_SECONDS * (2 ** attempt), 60.0)
-            if attempt == MAX_PROVIDER_ATTEMPTS - 1:
-                delay = 60.0
+            if attempt == MAX_PROVIDER_ATTEMPTS - 1 or should_defer_provider_retry(delay):
+                delay = max(60.0, delay) if attempt == MAX_PROVIDER_ATTEMPTS - 1 else delay
                 record_provider_failure(report, diagnostic, delay)
                 save_checkpoint(messages, report, event_kind="provider_retry_deferred")
                 raise ProviderBackoffDeferred(delay, diagnostic) from error
@@ -1252,8 +1271,8 @@ def call_model(messages: list, report: dict) -> dict:
                 "attempt": attempt + 1,
             }
             delay = min(PROVIDER_RETRY_BASE_SECONDS * (2 ** attempt), 60.0)
-            if attempt == MAX_PROVIDER_ATTEMPTS - 1:
-                delay = 60.0
+            if attempt == MAX_PROVIDER_ATTEMPTS - 1 or should_defer_provider_retry(delay):
+                delay = max(60.0, delay) if attempt == MAX_PROVIDER_ATTEMPTS - 1 else delay
                 record_provider_failure(report, diagnostic, delay)
                 save_checkpoint(messages, report, event_kind="provider_retry_deferred")
                 raise ProviderBackoffDeferred(delay, diagnostic) from error
