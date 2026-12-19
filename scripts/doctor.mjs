@@ -71,8 +71,12 @@ function hasFindingCount(value) {
   return Array.isArray(value) && value.length > 0;
 }
 
+function isTraversableReport(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 function hasFindingData(value) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  if (!isTraversableReport(value)) return false;
   for (const [key, child] of Object.entries(value)) {
     if (isFindingKey(key) && hasFindingCount(child)) return true;
     if (hasFindingData(child)) return true;
