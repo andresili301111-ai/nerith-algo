@@ -1013,7 +1013,7 @@ def should_defer_provider_retry(delay_seconds: float) -> bool:
 
 
 def reject_provider_payload(messages: list, report: dict, reason: str) -> None:
-    """Persist a bounded diagnostic and resumable state before rejecting bad provider data.""""
+    """Persist a bounded diagnostic and resumable state before rejecting bad provider data."""
     diagnostic = {
         "category": "malformed_provider_response",
         "http_status": 200,
