@@ -129,6 +129,14 @@ const frontendChecks = [
     timeout: 10 * 60 * 1000,
   },
   {
+    name: "Fallow security candidate analysis (advisory)",
+    command: npx,
+    args: ["--yes", "fallow@3.36.0", "security", "--format", "json", "--quiet", "--no-cache"],
+    hint: "Review deterministic security candidates manually; this is triage support, not proof of exploitability or a replacement for vulnerability scanning.",
+    advisoryExitCodes: [1],
+    timeout: 10 * 60 * 1000,
+  },
+  {
     name: "Oxlint JavaScript and TypeScript static analysis (advisory)",
     command: npx,
     args: ["--yes", "oxlint@1.97.0"],
