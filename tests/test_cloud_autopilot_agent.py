@@ -482,6 +482,7 @@ class DurableAutopilotStateTests(unittest.TestCase):
         state = {"phase": "implementation", "sequence": 2, "history": []}
         self.assertIsNone(durable_state.phase_for_tool(state, "read_files", True, {}))
         self.assertEqual(durable_state.phase_for_tool(state, "run_check", False, {"success": False}), "repair")
+        self.assertIsNone(durable_state.phase_for_tool({"phase": "planning"}, "run_check", False, {"success": False}))
 
     def test_completion_gate_requires_current_doctor_and_diff(self) -> None:
         checks = [{"check": "doctor", "success": True}, {"check": "diff", "success": False}]
