@@ -514,6 +514,20 @@ def github_get(path: str) -> dict:
         raise ValueError("GitHub API returned a non-object response")
     return payload
 
+def _github_text(value, limit: int = 500) -> str:
+    return value[:limit] if isinstance(value, str) else ""
+
+
+def _github_topics(value) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [topic[:80] for topic in value if isinstance(topic, str)][:10]
+
+
+def _github_count(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
 def search_open_source(args: dict) -> dict:
     global RESEARCH_CALLS, SEARCH_CALLS
     if SEARCH_CALLS >= MAX_SEARCH_CALLS:
@@ -535,21 +549,24 @@ def search_open_source(args: dict) -> dict:
     for item in repositories[:6]:
         if not isinstance(item, dict):
             continue
+        full_name = item.get("full_name")
+        if not isinstance(full_name, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", full_name):
+            continue
         license_data = item.get("license") or {}
         if not isinstance(license_data, dict):
             license_data = {}
         items.append({
-            "full_name": item.get("full_name"),
-            "description": (item.get("description") or "")[:500],
-            "url": item.get("html_url"),
-            "stars": item.get("stargazers_count"),
-            "language": item.get("language"),
-            "license_spdx": license_data.get("spdx_id"),
-            "license_name": license_data.get("name"),
-            "pushed_at": item.get("pushed_at"),
-            "archived": item.get("archived"),
-            "default_branch": item.get("default_branch"),
-            "topics": (item.get("topics") or [])[:10],
+            "full_name": full_name,
+            "description": _github_text(item.get("description")),
+            "url": _github_text(item.get("html_url"), 1000),
+            "stars": _github_count(item.get("stargazers_count")),
+            "language": _github_text(item.get("language"), 80),
+            "license_spdx": _github_text(license_data.get("spdx_id"), 80),
+            "license_name": _github_text(license_data.get("name"), 120),
+            "pushed_at": _github_text(item.get("pushed_at"), 64),
+            "archived": item.get("archived") if isinstance(item.get("archived"), bool) else None,
+            "default_branch": _github_text(item.get("default_branch"), 200),
+            "topics": _github_topics(item.get("topics")),
         })
     return {"query": query, "total_count": payload.get("total_count", 0), "repositories": items}
 
@@ -568,23 +585,22 @@ def inspect_open_source(args: dict) -> dict:
     license_data = meta.get("license") or {}
     if not isinstance(license_data, dict):
         license_data = {}
-    INSPECTED_REPOS[full_name] = {
-        "license": license_data.get("spdx_id"),
-        "branch": meta.get("default_branch") or "main",
-    }
+    default_branch = _github_text(meta.get("default_branch"), 200) or "main"
+    license_spdx = _github_text(license_data.get("spdx_id"), 80)
+    INSPECTED_REPOS[full_name] = {"license": license_spdx, "branch": default_branch}
     result = {
-        "full_name": meta.get("full_name"),
-        "description": (meta.get("description") or "")[:500],
-        "url": meta.get("html_url"),
-        "stars": meta.get("stargazers_count"),
-        "forks": meta.get("forks_count"),
-        "language": meta.get("language"),
-        "license_spdx": license_data.get("spdx_id"),
-        "license_name": license_data.get("name"),
-        "pushed_at": meta.get("pushed_at"),
-        "archived": meta.get("archived"),
-        "default_branch": meta.get("default_branch"),
-        "topics": (meta.get("topics") or [])[:10],
+        "full_name": _github_text(meta.get("full_name"), 200) or full_name,
+        "description": _github_text(meta.get("description")),
+        "url": _github_text(meta.get("html_url"), 1000),
+        "stars": _github_count(meta.get("stargazers_count")),
+        "forks": _github_count(meta.get("forks_count")),
+        "language": _github_text(meta.get("language"), 80),
+        "license_spdx": license_spdx,
+        "license_name": _github_text(license_data.get("name"), 120),
+        "pushed_at": _github_text(meta.get("pushed_at"), 64),
+        "archived": meta.get("archived") if isinstance(meta.get("archived"), bool) else None,
+        "default_branch": default_branch,
+        "topics": _github_topics(meta.get("topics")),
     }
     for filename, key, limit in (("README.md", "readme_excerpt", 6000),
                                  ("package.json", "package_excerpt", 3500)):
@@ -613,7 +629,8 @@ def read_open_source_file(args: dict) -> dict:
     license_id = inspected.get("license")
     if license_id not in PERMISSIVE_LICENSES:
         raise ValueError("Source reuse is blocked because the repository does not have a GitHub-reported allowlisted permissive SPDX license")
-    if not isinstance(raw_path, str) or not raw_path or len(raw_path) > 180 or "\\" in raw_path:
+    if (not isinstance(raw_path, str) or not raw_path or len(raw_path) > 180
+            or "\\" in raw_path or "\x00" in raw_path):
         raise ValueError("Invalid source file path")
     path = pathlib.PurePosixPath(raw_path)
     if path.is_absolute() or any(part in ("", ".", "..") for part in path.parts):
