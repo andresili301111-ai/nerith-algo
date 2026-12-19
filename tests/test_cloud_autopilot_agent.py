@@ -729,14 +729,15 @@ class DurableAutopilotStateTests(unittest.TestCase):
         finally:
             agent.USAGE_LEDGER = original
 
-    def test_run_check_handles_invalid_deadline_environment(self) -> None:
-        completed = subprocess.CompletedProcess(["npm", "run", "build"], 0, "ok")
+    def test_run_check_fails_closed_on_invalid_deadline_environment(self) -> None:
         with mock.patch.dict(os.environ, {
             "NERITH_DEADLINE_EPOCH": "not-an-epoch",
             "NERITH_TIME_RESERVE_SECONDS": "invalid",
-        }), mock.patch.object(agent.subprocess, "run", return_value=completed):
+        }), mock.patch.object(agent.subprocess, "run") as run:
             result = agent.run_check({"name": "build"}, {})
-        self.assertTrue(result["success"])
+        self.assertFalse(result["success"])
+        self.assertIn("valid Unix timestamp", result["output"])
+        run.assert_not_called()
 
     def test_run_check_refuses_to_start_when_deadline_reserve_is_exhausted(self) -> None:
         with mock.patch.dict(os.environ, {
