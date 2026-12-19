@@ -34,7 +34,7 @@ No third-party source code was copied into NERITH by this change. The implementa
 - Preserve a small, bounded provider diagnostic history: status, sanitized error detail, attempt number, and an allowlist of non-secret headers such as `Retry-After`, `CF-Ray`, and rate-limit reset/remaining values. Authorization and other credential headers are never persisted.
 - Honor `Retry-After` as seconds or HTTP-date and parse common rate-limit reset values as seconds, epoch seconds, or epoch milliseconds.
 - Increase the bounded transient attempt window to five attempts with exponential waits when the provider supplies no hint. If the provider continues refusing requests, or asks for a wait longer than the runner should occupy, save a checkpoint and defer rather than mark the agent as broken.
-- Persist `provider_not_before_epoch` and refuse to issue another inference request before that time, including on a manual resume.
+- Persist `provider_not_before_epoch` before every retry sleep and refuse to issue another inference request before that time, including after a crash or manual resume.
 - Defer transient 5xx and transport failures after bounded retries instead of treating them as a completed engineering failure.
 - Let a manual workflow dispatch restore a checkpoint from the immediately preceding Cloud Autopilot run when no new task is supplied. This avoids reviving stale artifacts from older runs. An explicit `resume_run_id` remains supported; a non-empty new task starts a fresh run unless a run ID is explicitly supplied.
 - Run all `test_cloud_autopilot_*.py` regression suites in the workflow, including the new provider-classification, redaction, reset-header, and deferral tests.
