@@ -122,11 +122,16 @@ jobs:
                   continue
               patch = open(filename, encoding="utf-8", errors="replace").read()
               paths = re.findall(r"^(?:\+\+\+ b/|--- a/)(.+)$", patch, flags=re.MULTILINE)
+              if "GIT binary patch" in patch or "Binary files " in patch:
+                  raise SystemExit("Binary checkpoint patches are not permitted.")
+              if re.search(r"^(?:new|old) (?:file )?mode (?:120000|160000)$", patch, flags=re.MULTILINE):
+                  raise SystemExit("Symlink and submodule changes are not permitted in checkpoint patches.")
               for raw in paths:
                   if raw == "/dev/null":
                       continue
                   path = PurePosixPath(raw)
-                  if path.is_absolute() or ".." in path.parts or not raw.startswith(("src/", "tests/", "docs/")):
+                  if (path.is_absolute() or ".." in path.parts or "\\" in raw or "\x00" in raw
+                          or not raw.startswith(("src/", "tests/", "docs/"))):
                       raise SystemExit("Checkpoint patch contains a path outside the permitted source roots.")
               if patch.strip() and not paths:
                   raise SystemExit("Checkpoint patch has no verifiable permitted file paths.")
