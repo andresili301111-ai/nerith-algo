@@ -80,11 +80,11 @@ NERITH also has a bounded AI coding cycle that runs on GitHub's `ubuntu-latest` 
 - Runs once daily; manual dispatch from **Actions → NERITH Cloud Autopilot → Run workflow** accepts an optional engineering task. The repository owner can also open an issue titled exactly `[NERITH AUTOPILOT RUN]` and put the requested task in its body.
 - The agent inspects the codebase, searches and compares relevant public GitHub projects, checks declared licences and activity, and can inspect small source files only from repositories with a GitHub-reported allowlisted permissive license before adapting a pattern.
 - It can edit only `src/`, `tests/` and `docs/`. It cannot change workflows, dependencies, lockfiles, Rust/Tauri code, scripts, secrets, or run arbitrary shell commands.
-- Each run is bounded to 18 model turns, 36 tool calls, eight project-file reads, three open-source source-file reads, six research calls, five file writes and 300 KiB of total writes.
+- Each run is bounded to 18 model turns, 36 tool calls, eight project-file reads, one open-source search, two repository inspections, three open-source source-file reads, five file writes and 300 KiB of total writes.
 - Changed code must pass the agent's `npm run doctor` and diff checks, followed by an independent full doctor run in the workflow.
 - Successful changes are published as a reviewable pull request. The agent never merges its own PR; repository checks and the established review/merge process remain in force.
 
-The workflow is designed to stay within the free GitHub Actions and Cloudflare Workers AI allowances. Free usage is quota-limited, not guaranteed unlimited: if an allowance or rate limit is reached, the run stops rather than switching to a paid provider. The daily schedule is not a 24/7 coding session.
+The workflow is designed to stay within the free GitHub Actions and Cloudflare Workers AI allowances. Free usage is quota-limited, not guaranteed unlimited: if an allowance or rate limit is reached, the run stops rather than switching to a paid provider. The daily schedule is not a 24/7 coding session. To let the workflow publish its reviewable PRs, repository Settings → Actions → General → Workflow permissions must have **Allow GitHub Actions to create and approve pull requests** enabled. Without that setting, the workflow can push its branch but GitHub blocks PR creation.
 
 ## Product principles
 
