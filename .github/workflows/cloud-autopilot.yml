@@ -58,33 +58,35 @@ jobs:
       - name: Validate the agent before execution
         run: python3 -B -c "import ast, pathlib; ast.parse(pathlib.Path('scripts/cloud-autopilot/agent.py').read_text(encoding='utf-8'))"
 
-      - name: Run cloud agent safety tests
-        run: python3 -B -m unittest discover -s tests -p 'test_cloud_autopilot_agent.py' -v
+      - name: Run Cloud Autopilot regression tests
+        run: python3 -B -m unittest discover -s tests -p 'test_cloud_autopilot_*.py' -v
 
       - name: Restore a previous quota checkpoint
         id: restore
-        if: (github.event_name == 'workflow_dispatch' && github.event.inputs.resume_run_id != '') || github.event_name == 'schedule'
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
           RESUME_RUN_ID: ${{ github.event.inputs.resume_run_id || '' }}
+          TASK_INPUT: ${{ github.event.inputs.task || '' }}
         run: |
           set -euo pipefail
-          if [ -z "$RESUME_RUN_ID" ] && [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+          EXPLICIT_RESUME_RUN_ID="$RESUME_RUN_ID"
+          if [ -z "$RESUME_RUN_ID" ] && { [ "$GITHUB_EVENT_NAME" = "schedule" ] || [ -z "$TASK_INPUT" ]; }; then
             RESUME_RUN_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=nerith-autopilot-checkpoint&per_page=100" --jq '.artifacts | map(select(.expired == false)) | sort_by(.created_at) | last | .workflow_run.id // empty')"
           fi
           if [ -z "$RESUME_RUN_ID" ]; then
-            echo "No pending Cloud Autopilot checkpoint; starting a fresh scheduled cycle."
+            echo "No pending Cloud Autopilot checkpoint; starting a fresh engineering cycle."
             exit 0
           fi
           [[ "$RESUME_RUN_ID" =~ ^[0-9]+$ ]] || { echo "Invalid workflow run ID"; exit 1; }
           mkdir -p "$RUNNER_TEMP/nerith-resume"
           gh run download "$RESUME_RUN_ID" --repo "$GITHUB_REPOSITORY" --name nerith-autopilot-checkpoint --dir "$RUNNER_TEMP/nerith-resume"
           if [ ! -s "$RUNNER_TEMP/nerith-resume/checkpoint.json" ]; then
-            if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
-              echo "Latest checkpoint marker says the previous task was completed; starting a fresh scheduled cycle."
+            if [ -z "$EXPLICIT_RESUME_RUN_ID" ]; then
+              echo "No unconsumed checkpoint exists; starting a fresh engineering cycle."
               exit 0
             fi
-            echo "The selected run has no resumable checkpoint."
+            echo "The explicitly selected run has no resumable checkpoint."
             exit 1
           fi
           test -f "$RUNNER_TEMP/nerith-resume/changes.patch"
