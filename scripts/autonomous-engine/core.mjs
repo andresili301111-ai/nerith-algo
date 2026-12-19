@@ -23,7 +23,14 @@ function overlapsPath(left, right) {
   return a === b || a.startsWith(b + "/") || b.startsWith(a + "/");
 }
 
-function includesProtectedSegment(value) {\n  return value.split("/").some((part) => {\n    const segment = normalizePath(part);\n    return PROTECTED_SEGMENTS.has(segment) || segment === ".env" || segment.startsWith(".env.");\n  });\n}\n\nfunction isSafeRelativePath(value) {
+function includesProtectedSegment(value) {
+  return value.split("/").some((part) => {
+    const segment = normalizePath(part);
+    return PROTECTED_SEGMENTS.has(segment) || segment === ".env" || segment.startsWith(".env.");
+  });
+}
+
+function isSafeRelativePath(value) {
   if (typeof value !== "string" || value.length === 0 || value.length > 240) return false;
   if (value.includes("\\") || value.startsWith("/") || /^[a-zA-Z]:/.test(value)) return false;
   return value.split("/").every((part) => part !== "" && part !== "." && part !== "..");
