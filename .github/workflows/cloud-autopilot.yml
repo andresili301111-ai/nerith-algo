@@ -345,6 +345,14 @@ jobs:
           except Exception: print("unknown")
           PY
               )"
+              if [ "$AGENT_STATUS" = "invalid_checkpoint" ]; then
+                AGENT_ERROR=true
+                STOP_REASON="invalid_checkpoint"
+                echo "Checkpoint validation failed. Refusing to re-upload or repeatedly resume corrupt state; discarding only the unfinished iteration."
+                git reset --hard HEAD
+                git clean -fd -- src tests docs
+                break
+              fi
               if [ -s "$NERITH_CHECKPOINT_PATH" ] && [ "$RECOVERY_SESSIONS" -lt "$MAX_RECOVERY_SESSIONS" ] && [ "$AGENT_STATUS" = "tool_error_loop" ]; then
                 RECOVERY_SESSIONS=$((RECOVERY_SESSIONS + 1))
                 CHECKPOINT_SAVED=true
