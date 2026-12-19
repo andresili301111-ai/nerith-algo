@@ -17,6 +17,11 @@ import urllib.request
 
 ROOT = pathlib.Path.cwd().resolve()
 REPORT = pathlib.Path(os.environ.get("NERITH_REPORT_PATH", "/tmp/nerith-autopilot-report.json"))
+CHECKPOINT = pathlib.Path(os.environ.get("NERITH_CHECKPOINT_PATH", "/tmp/nerith-autopilot-checkpoint.json"))
+CHECKPOINT_VERSION = 1
+TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0, "estimated_prompt_tokens": 0}
+MAX_PROMPT_TOOL_CYCLES = 3
+MAX_COMPLETION_TOKENS = 1200
 ACCOUNT = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
 TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
 MODEL = "@cf/zai-org/glm-4.7-flash"
@@ -409,36 +414,110 @@ TOOLS = [
     {"type":"function","function":{"name":"finish","description":"Finish with a concise engineering report and limitations.","parameters":{"type":"object","properties":{"summary":{"type":"string"}},"required":["summary"],"additionalProperties":False}}},
 ]
 
-def call_model(messages: list) -> dict:
+class QuotaExhausted(RuntimeError):
+    """The account's daily Workers AI allowance is unavailable."""
+
+
+def is_daily_quota_error(status: int, detail: str) -> bool:
+    text = detail.lower()
+    markers = ("daily quota", "daily limit", "quota exceeded", "quota_exceeded",
+               "neurons", "insufficient credits", "billing limit",
+               "exceeded your plan", "resource exhausted", "usage limit for the day")
+    return any(marker in text for marker in markers)
+
+
+def compact_messages(messages: list, report: dict) -> list:
+    """Keep the system/task and latest complete tool cycles to reduce repeated prompt tokens."""
+    if len(messages) <= 12:
+        return messages
+    starts = [i for i, item in enumerate(messages)
+              if item.get("role") == "assistant" and item.get("tool_calls")]
+    start = starts[-MAX_PROMPT_TOOL_CYCLES] if starts else max(2, len(messages) - 8)
+    progress = {"completed_tools": TOOL_HISTORY[-12:],
+                "changed_files": report.get("changed", []),
+                "successful_checks": [x.get("check") for x in CHECK_RESULTS if x.get("success")]}
+    return [messages[0], messages[1],
+            {"role": "user", "content": "Compact progress state; reread files when exact content is needed: "
+             + json.dumps(progress, ensure_ascii=False, separators=(",", ":"))},
+            *messages[start:]]
+
+
+def save_checkpoint(messages: list, report: dict) -> None:
+    CHECKPOINT.parent.mkdir(parents=True, exist_ok=True)
+    temporary = CHECKPOINT.with_suffix(".tmp")
+    temporary.write_text(json.dumps({"version": CHECKPOINT_VERSION,
+                                     "messages": messages, "report": report},
+                                    ensure_ascii=False), encoding="utf-8")
+    os.replace(temporary, CHECKPOINT)
+
+
+def load_checkpoint() -> tuple[list | None, dict | None]:
+    if not CHECKPOINT.is_file():
+        return None, None
+    payload = json.loads(CHECKPOINT.read_text(encoding="utf-8"))
+    if payload.get("version") != CHECKPOINT_VERSION:
+        raise RuntimeError("Unsupported Autopilot checkpoint version; start a fresh run")
+    messages, report = payload.get("messages"), payload.get("report")
+    if not isinstance(messages, list) or not isinstance(report, dict):
+        raise RuntimeError("Autopilot checkpoint is malformed; refusing unsafe resume")
+    if not messages or messages[0].get("role") != "system":
+        raise RuntimeError("Autopilot checkpoint conversation is invalid")
+    return messages, report
+
+
+def call_model(messages: list, report: dict) -> dict:
     url = f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}/ai/v1/chat/completions"
-    body = json.dumps({"model": MODEL, "messages": messages, "tools": TOOLS,
-                       "tool_choice": "auto", "parallel_tool_calls": False,
-                       "max_tokens": 2048, "temperature": 0.12}).encode()
-    request = urllib.request.Request(url, data=body, headers={
-        "Authorization": f"Bearer {TOKEN}",
-        "Content-Type": "application/json",
+    request_messages = compact_messages(messages, report)
+    payload_body = {"model": MODEL, "messages": request_messages, "tools": TOOLS,
+                    "tool_choice": "auto", "parallel_tool_calls": False,
+                    "max_tokens": MAX_COMPLETION_TOKENS, "temperature": 0.12}
+    encoded = json.dumps(payload_body, separators=(",", ":"), ensure_ascii=False).encode()
+    TOKEN_USAGE["estimated_prompt_tokens"] += max(1, len(encoded) // 4)
+    request = urllib.request.Request(url, data=encoded, headers={
+        "Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json",
     }, method="POST")
-    for attempt in range(3):
+    for attempt in range(4):
         try:
             with urllib.request.urlopen(request, timeout=180) as response:
                 payload = json.loads(response.read(2_000_000))
             if payload.get("success") is False:
-                raise RuntimeError("Cloudflare AI request failed: " + json.dumps(payload.get("errors", []))[:1500])
+                detail = json.dumps(payload.get("errors", []), ensure_ascii=False)
+                if is_daily_quota_error(200, detail):
+                    raise QuotaExhausted("Cloudflare Workers AI daily quota exhausted: " + detail[:1000])
+                raise RuntimeError("Cloudflare AI request failed: " + detail[:1200])
             result = payload.get("result", payload)
             if "choices" not in result and "choices" in payload:
                 result = payload
             if not result.get("choices"):
                 raise RuntimeError("Cloudflare AI returned no chat completion choices")
+            usage = result.get("usage") or payload.get("usage") or {}
+            TOKEN_USAGE["prompt_tokens"] += int(usage.get("prompt_tokens") or 0)
+            TOKEN_USAGE["completion_tokens"] += int(usage.get("completion_tokens") or 0)
             return result["choices"][0]["message"]
+        except QuotaExhausted:
+            raise
         except urllib.error.HTTPError as error:
-            detail = error.read(2000).decode("utf-8", errors="replace")
-            if error.code not in (429, 500, 502, 503, 504) or attempt == 2:
-                raise RuntimeError(f"Cloudflare AI HTTP {error.code}: {detail}") from error
-            time.sleep(min(2 ** attempt, 4))
+            detail = error.read(3000).decode("utf-8", errors="replace")
+            if is_daily_quota_error(error.code, detail):
+                raise QuotaExhausted(
+                    f"Cloudflare Workers AI quota exhausted (HTTP {error.code}); paused without paid fallback."
+                ) from error
+            if error.code == 429:
+                if attempt == 3:
+                    raise RuntimeError("Temporary Cloudflare AI rate limit persisted after bounded retries.") from error
+                try:
+                    delay = min(30, max(2, int(error.headers.get("Retry-After", ""))))
+                except (TypeError, ValueError):
+                    delay = min(30, 5 * (attempt + 1))
+                time.sleep(delay)
+                continue
+            if error.code not in (500, 502, 503, 504) or attempt == 3:
+                raise RuntimeError(f"Cloudflare AI HTTP {error.code}: {detail[:1200]}") from error
+            time.sleep(min(2 ** (attempt + 1), 8))
         except urllib.error.URLError:
-            if attempt == 2:
+            if attempt == 3:
                 raise
-            time.sleep(min(2 ** attempt, 4))
+            time.sleep(min(2 ** (attempt + 1), 8))
     raise RuntimeError("Cloudflare AI retry budget exhausted")
 
 def main() -> int:
@@ -462,13 +541,21 @@ def main() -> int:
         {"role":"system","content":SYSTEM},
         {"role":"user","content":user_request},
     ]
+    resumed_messages, resumed_report = load_checkpoint()
+    if resumed_messages is not None:
+        messages = resumed_messages
     report = {"model": MODEL, "status": "started", "summary": "", "changed": [],
               "checks": CHECK_RESULTS, "limits": {"max_turns": MAX_TURNS, "max_tool_calls": MAX_TOOL_CALLS, "max_file_read_calls": MAX_FILE_READ_CALLS, "max_open_source_file_reads": MAX_OPEN_SOURCE_FILE_READS, "max_search_calls": MAX_SEARCH_CALLS, "max_repo_inspections": MAX_REPO_INSPECTIONS,
-              "max_writes": MAX_WRITES, "max_total_write_bytes": MAX_TOTAL_WRITTEN, "max_context_bytes": MAX_TOTAL_CONTEXT}}
+              "max_writes": MAX_WRITES, "max_total_write_bytes": MAX_TOTAL_WRITTEN, "max_context_bytes": MAX_TOTAL_CONTEXT,
+              "max_completion_tokens_per_call": MAX_COMPLETION_TOKENS, "prompt_tool_cycles_kept": MAX_PROMPT_TOOL_CYCLES}}
+    if resumed_report is not None:
+        report.update(resumed_report)
+        report["status"] = "resumed"
+        report["summary"] = "Resumed from a saved quota checkpoint."
     tool_call_count = 0
     try:
         for _ in range(MAX_TURNS):
-            message = call_model(messages)
+            message = call_model(messages, report)
             messages.append(message)
             calls = message.get("tool_calls") or []
             if not calls:
@@ -524,6 +611,11 @@ def main() -> int:
         if report["status"] == "started":
             report["status"] = "turn_limit"
             report["summary"] = "Agent reached the bounded model-turn limit."
+    except QuotaExhausted as error:
+        report["status"] = "quota_exhausted"
+        report["summary"] = str(error)[:2000]
+        report["checkpoint_saved"] = True
+        save_checkpoint(messages, report)
     except Exception as error:
         report["status"] = "error"
         report["summary"] = str(error)[:3000]
@@ -541,11 +633,16 @@ def main() -> int:
         report["list_files_calls"] = int(LIST_FILES_CALLED)
         report["tool_history"] = TOOL_HISTORY[-36:]
         report["tool_calls"] = tool_call_count
+        report["token_usage"] = TOKEN_USAGE
         REPORT.parent.mkdir(parents=True, exist_ok=True)
         REPORT.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False, indent=2))
+    if report["status"] == "quota_exhausted":
+        return 75
     if report["status"] != "finished":
         return 1
+    if report["status"] == "finished" and CHECKPOINT.exists():
+        CHECKPOINT.unlink()
     if report["changed"]:
         required = {item["check"] for item in CHECK_RESULTS if item["success"]}
         if not {"doctor", "diff"}.issubset(required):
