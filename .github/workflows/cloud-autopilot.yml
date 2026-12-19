@@ -63,16 +63,30 @@ jobs:
 
       - name: Restore a previous quota checkpoint
         id: restore
-        if: github.event_name == 'workflow_dispatch' && github.event.inputs.resume_run_id != ''
+        if: (github.event_name == 'workflow_dispatch' && github.event.inputs.resume_run_id != '') || github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
-          RESUME_RUN_ID: ${{ github.event.inputs.resume_run_id }}
+          RESUME_RUN_ID: ${{ github.event.inputs.resume_run_id || '' }}
         run: |
           set -euo pipefail
+          if [ -z "$RESUME_RUN_ID" ] && [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+            RESUME_RUN_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=nerith-autopilot-checkpoint&per_page=100" --jq '.artifacts | map(select(.expired == false)) | sort_by(.created_at) | last | .workflow_run.id // empty')"
+          fi
+          if [ -z "$RESUME_RUN_ID" ]; then
+            echo "No pending Cloud Autopilot checkpoint; starting a fresh scheduled cycle."
+            exit 0
+          fi
           [[ "$RESUME_RUN_ID" =~ ^[0-9]+$ ]] || { echo "Invalid workflow run ID"; exit 1; }
           mkdir -p "$RUNNER_TEMP/nerith-resume"
           gh run download "$RESUME_RUN_ID" --repo "$GITHUB_REPOSITORY" --name nerith-autopilot-checkpoint --dir "$RUNNER_TEMP/nerith-resume"
-          test -s "$RUNNER_TEMP/nerith-resume/checkpoint.json"
+          if [ ! -s "$RUNNER_TEMP/nerith-resume/checkpoint.json" ]; then
+            if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+              echo "Latest checkpoint marker says the previous task was completed; starting a fresh scheduled cycle."
+              exit 0
+            fi
+            echo "The selected run has no resumable checkpoint."
+            exit 1
+          fi
           test -f "$RUNNER_TEMP/nerith-resume/changes.patch"
           test -f "$RUNNER_TEMP/nerith-resume/full-branch.patch"
           python - "$RUNNER_TEMP/nerith-resume/changes.patch" "$RUNNER_TEMP/nerith-resume/full-branch.patch" <<'PY'
@@ -106,6 +120,7 @@ jobs:
           if [ -s "$RUNNER_TEMP/nerith-resume/usage-ledger.json" ]; then
             cp "$RUNNER_TEMP/nerith-resume/usage-ledger.json" "$RUNNER_TEMP/nerith-autopilot-usage.json"
           fi
+          echo "restored=true" >> "$GITHUB_OUTPUT"
 
       - name: Run Cloud Autopilot until daily quota is exhausted
         id: agent
@@ -468,6 +483,21 @@ jobs:
         with:
           name: nerith-autopilot-checkpoint
           path: ${{ runner.temp }}/nerith-checkpoint-artifact/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Prepare consumed checkpoint marker
+        if: success() && steps.restore.outputs.restored == 'true' && steps.agent.outputs.checkpoint_saved != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/nerith-consumed-checkpoint"
+          printf '{"status":"consumed","completed_at":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$RUNNER_TEMP/nerith-consumed-checkpoint/consumed.json"
+
+      - name: Upload consumed checkpoint marker
+        if: success() && steps.restore.outputs.restored == 'true' && steps.agent.outputs.checkpoint_saved != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: nerith-autopilot-checkpoint
+          path: ${{ runner.temp }}/nerith-consumed-checkpoint/
           if-no-files-found: error
           retention-days: 7
 
