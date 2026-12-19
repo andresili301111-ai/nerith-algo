@@ -13,7 +13,8 @@
     "desktop:dev": "tauri dev",
     "desktop:icons": "tauri icon src-tauri/icons/icon.svg",
     "desktop:build": "tauri build",
-    "doctor": "node scripts/doctor.mjs"
+    "doctor": "node scripts/doctor.mjs",
+    "autonomous:dry-run": "node scripts/autonomous-engine/run.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.8.0",
