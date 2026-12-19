@@ -15,7 +15,9 @@ use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use oi_kit_agent::{
     events::AgentEvent,
-    inference::{InferenceEffect, InferenceRequestPreparer, InferenceRunner, PreparedInferenceRequest},
+    inference::{
+        InferenceEffect, InferenceRequestPreparer, InferenceRunner, PreparedInferenceRequest,
+    },
     machine::{EffectHandler, MachineSession, SessionLoader, StateMachine, Step},
     max_turns::MaxTurnsOperation,
     operation::{Emitter, InferenceInput, MachineEffect},
@@ -107,7 +109,9 @@ impl AgentRuntime {
         };
         let runtime = Self(Mutex::new(session));
         if let Ok(mut state) = runtime.0.lock() {
-            state.conversation.push(Message::user().with_text(prompt.to_owned()));
+            state
+                .conversation
+                .push(Message::user().with_text(prompt.to_owned()));
         }
         runtime
     }
@@ -238,27 +242,51 @@ fn safe_relative(input: &str) -> Result<PathBuf, ErrorData> {
     }
     let path = Path::new(input);
     if path.is_absolute()
-        || path.components().any(|part| !matches!(part, Component::Normal(_)))
+        || path
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_)))
     {
         return Err(invalid("Path traversal and absolute paths are blocked."));
     }
     for part in path.components() {
         if let Component::Normal(name) = part {
             let name = name.to_string_lossy().to_ascii_lowercase();
-            if name.starts_with(".env") || name.contains("token") || matches!(
-                name.as_str(),
-                ".git" | ".github" | ".env" | "secrets" | "credentials"
-                    | "node_modules" | "target" | "dist" | ".next" | ".venv"
-                    | "venv" | ".nerith"
-            ) || name.contains("secret") || name.contains("credential")
+            if name.starts_with(".env")
+                || name.contains("token")
+                || matches!(
+                    name.as_str(),
+                    ".git"
+                        | ".github"
+                        | ".env"
+                        | "secrets"
+                        | "credentials"
+                        | "node_modules"
+                        | "target"
+                        | "dist"
+                        | ".next"
+                        | ".venv"
+                        | "venv"
+                        | ".nerith"
+                )
+                || name.contains("secret")
+                || name.contains("credential")
             {
                 return Err(invalid("This workspace path is protected."));
             }
         }
     }
-    let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
-    if matches!(extension.as_str(), "pem" | "key" | "p12" | "pfx" | "kdb" | "keystore") {
-        return Err(invalid("Credential and private-key files are not accessible."));
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if matches!(
+        extension.as_str(),
+        "pem" | "key" | "p12" | "pfx" | "kdb" | "keystore"
+    ) {
+        return Err(invalid(
+            "Credential and private-key files are not accessible.",
+        ));
     }
     Ok(path.to_path_buf())
 }
@@ -289,17 +317,33 @@ fn contains_potential_secret(source: &str) -> bool {
         }
         let lower = line.to_ascii_lowercase();
         let assignment = line.contains('=') || line.contains(':');
-        if assignment && [
-            "api_key", "api-key", "secret", "token", "password",
-            "credential", "private_key", "private-key", "access_key",
-        ].iter().any(|needle| lower.contains(needle)) {
+        if assignment
+            && [
+                "api_key",
+                "api-key",
+                "secret",
+                "token",
+                "password",
+                "credential",
+                "private_key",
+                "private-key",
+                "access_key",
+            ]
+            .iter()
+            .any(|needle| lower.contains(needle))
+        {
             return true;
         }
-        if line.split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_' && ch != '-').any(|part| {
-            part.starts_with("ghp_") || part.starts_with("github_pat_")
-                || part.starts_with("sk-") || part.starts_with("xoxb-")
-                || part.starts_with("xoxp-")
-        }) {
+        if line
+            .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_' && ch != '-')
+            .any(|part| {
+                part.starts_with("ghp_")
+                    || part.starts_with("github_pat_")
+                    || part.starts_with("sk-")
+                    || part.starts_with("xoxb-")
+                    || part.starts_with("xoxp-")
+            })
+        {
             return true;
         }
     }
@@ -315,10 +359,13 @@ fn resolve_existing(root: &Path, relative: &str) -> Result<PathBuf, ErrorData> {
     if metadata.file_type().is_symlink() || !metadata.is_file() {
         return Err(invalid("Only regular, non-symlink files are accessible."));
     }
-    let canonical = candidate.canonicalize()
+    let canonical = candidate
+        .canonicalize()
         .map_err(|_| invalid("The requested file could not be resolved."))?;
     if !canonical.starts_with(root) {
-        return Err(invalid("The requested file resolves outside the workspace."));
+        return Err(invalid(
+            "The requested file resolves outside the workspace.",
+        ));
     }
     Ok(canonical)
 }
@@ -357,20 +404,27 @@ impl ToolBase for ListFiles {
     type Output = ListFilesOutput;
     type Error = ErrorData;
 
-    fn name() -> Cow<'static, str> { "list_files".into() }
+    fn name() -> Cow<'static, str> {
+        "list_files".into()
+    }
     fn description() -> Option<Cow<'static, str>> {
         Some("List project source files. Protected directories, credentials, dependencies, build output and symlinks are excluded. Results are bounded.".into())
     }
 }
 
 impl AsyncTool<AgentSession> for ListFiles {
-    async fn invoke(session: &AgentSession, input: ListFilesInput) -> Result<ListFilesOutput, ErrorData> {
+    async fn invoke(
+        session: &AgentSession,
+        input: ListFilesInput,
+    ) -> Result<ListFilesOutput, ErrorData> {
         let base = match input.directory {
             Some(path) => {
                 let relative = safe_relative(&path)?;
                 reject_symlink_components(&session.workspace, &relative)?;
                 let candidate = session.workspace.join(relative);
-                let canonical = candidate.canonicalize().map_err(|_| invalid("Directory does not exist."))?;
+                let canonical = candidate
+                    .canonicalize()
+                    .map_err(|_| invalid("Directory does not exist."))?;
                 if !canonical.starts_with(&session.workspace) || !canonical.is_dir() {
                     return Err(invalid("Directory must stay inside the workspace."));
                 }
@@ -385,20 +439,43 @@ impl AsyncTool<AgentSession> for ListFiles {
             .follow_links(false)
             .into_iter()
             .filter_entry(|entry| {
-                if entry.file_type().is_symlink() { return false; }
+                if entry.file_type().is_symlink() {
+                    return false;
+                }
                 if entry.file_type().is_dir() {
                     let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-                    !matches!(name.as_str(), ".git" | ".github" | ".env" | "secrets" | "credentials" | "node_modules" | "target" | "dist" | ".next" | ".venv" | "venv" | ".nerith")
-                } else { true }
+                    !matches!(
+                        name.as_str(),
+                        ".git"
+                            | ".github"
+                            | ".env"
+                            | "secrets"
+                            | "credentials"
+                            | "node_modules"
+                            | "target"
+                            | "dist"
+                            | ".next"
+                            | ".venv"
+                            | "venv"
+                            | ".nerith"
+                    )
+                } else {
+                    true
+                }
             })
             .filter_map(|entry| entry.ok())
         {
             if entry.file_type().is_file() {
-                let relative = entry.path().strip_prefix(&session.workspace)
+                let relative = entry
+                    .path()
+                    .strip_prefix(&session.workspace)
                     .map_err(|_| invalid("Workspace traversal was rejected."))?;
                 let text = relative.to_string_lossy().replace('\\', "/");
                 if safe_relative(&text).is_ok() {
-                    if files.len() == MAX_LISTED_FILES { truncated = true; break; }
+                    if files.len() == MAX_LISTED_FILES {
+                        truncated = true;
+                        break;
+                    }
                     files.push(text);
                 }
             }
@@ -428,20 +505,26 @@ impl ToolBase for ReadFile {
     type Output = ReadFileOutput;
     type Error = ErrorData;
 
-    fn name() -> Cow<'static, str> { "read_file".into() }
+    fn name() -> Cow<'static, str> {
+        "read_file".into()
+    }
     fn description() -> Option<Cow<'static, str>> {
         Some("Read one regular UTF-8 project file up to 512 KiB. Returns SHA-256 for safe compare-before-write. Secret paths and binary files are refused.".into())
     }
 }
 
 impl AsyncTool<AgentSession> for ReadFile {
-    async fn invoke(session: &AgentSession, input: ReadFileInput) -> Result<ReadFileOutput, ErrorData> {
+    async fn invoke(
+        session: &AgentSession,
+        input: ReadFileInput,
+    ) -> Result<ReadFileOutput, ErrorData> {
         let path = resolve_existing(&session.workspace, &input.path)?;
         let bytes = fs::read(&path).map_err(|_| invalid("Could not read the file."))?;
         if bytes.len() as u64 > MAX_FILE_BYTES || bytes.contains(&0) {
             return Err(invalid("File exceeds the size limit or is binary."));
         }
-        let content = String::from_utf8(bytes.clone()).map_err(|_| invalid("Only valid UTF-8 text files are readable."))?;
+        let content = String::from_utf8(bytes.clone())
+            .map_err(|_| invalid("Only valid UTF-8 text files are readable."))?;
         if contains_potential_secret(&content) {
             return Err(invalid("This file contains a potential credential or secret and is not exposed to the model."));
         }
@@ -477,14 +560,19 @@ impl ToolBase for WriteFile {
     type Output = WriteFileOutput;
     type Error = ErrorData;
 
-    fn name() -> Cow<'static, str> { "write_file".into() }
+    fn name() -> Cow<'static, str> {
+        "write_file".into()
+    }
     fn description() -> Option<Cow<'static, str>> {
         Some("Create or replace a workspace file only when the user has enabled file edits. For existing files, first call read_file and pass its exact SHA-256 as expected_sha256. For new files, pass expected_sha256='new'. Never use for protected paths.".into())
     }
 }
 
 impl AsyncTool<AgentSession> for WriteFile {
-    async fn invoke(session: &AgentSession, input: WriteFileInput) -> Result<WriteFileOutput, ErrorData> {
+    async fn invoke(
+        session: &AgentSession,
+        input: WriteFileInput,
+    ) -> Result<WriteFileOutput, ErrorData> {
         if !session.allow_edits {
             return Err(invalid("File edits are disabled by the user for this run."));
         }
@@ -494,8 +582,12 @@ impl AsyncTool<AgentSession> for WriteFile {
         let relative = safe_relative(&input.path)?;
         reject_symlink_components(&session.workspace, &relative)?;
         let candidate = session.workspace.join(&relative);
-        let parent = candidate.parent().ok_or_else(|| invalid("A parent directory is required."))?;
-        let canonical_parent = parent.canonicalize().map_err(|_| invalid("Parent directory must already exist."))?;
+        let parent = candidate
+            .parent()
+            .ok_or_else(|| invalid("A parent directory is required."))?;
+        let canonical_parent = parent
+            .canonicalize()
+            .map_err(|_| invalid("Parent directory must already exist."))?;
         if !canonical_parent.starts_with(&session.workspace) {
             return Err(invalid("Parent directory resolves outside the workspace."));
         }
@@ -504,35 +596,62 @@ impl AsyncTool<AgentSession> for WriteFile {
                 if metadata.file_type().is_symlink() || !metadata.is_file() {
                     return Err(invalid("Only regular files can be replaced."));
                 }
-                let canonical = candidate.canonicalize().map_err(|_| invalid("File path cannot be resolved."))?;
+                let canonical = candidate
+                    .canonicalize()
+                    .map_err(|_| invalid("File path cannot be resolved."))?;
                 if !canonical.starts_with(&session.workspace) {
                     return Err(invalid("File resolves outside the workspace."));
                 }
-                let old = fs::read(&canonical).map_err(|_| invalid("Existing file cannot be read."))?;
+                let old =
+                    fs::read(&canonical).map_err(|_| invalid("Existing file cannot be read."))?;
                 if sha256(&old) != input.expected_sha256 {
-                    return Err(invalid("File changed since it was read. Read it again before writing."));
+                    return Err(invalid(
+                        "File changed since it was read. Read it again before writing.",
+                    ));
                 }
                 (false, canonical)
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound && input.expected_sha256 == "new" => {
-                (true, canonical_parent.join(candidate.file_name().ok_or_else(|| invalid("File name is required."))?))
+            Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound
+                    && input.expected_sha256 == "new" =>
+            {
+                (
+                    true,
+                    canonical_parent.join(
+                        candidate
+                            .file_name()
+                            .ok_or_else(|| invalid("File name is required."))?,
+                    ),
+                )
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Err(invalid("New files require expected_sha256='new'."));
             }
             Err(_) => return Err(invalid("File cannot be inspected.")),
         };
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
-        let temp = target.with_file_name(format!(".nerith-agent-{}-{nonce}.tmp", std::process::id()));
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let temp =
+            target.with_file_name(format!(".nerith-agent-{}-{nonce}.tmp", std::process::id()));
         let result = (|| -> Result<(), ErrorData> {
-            let mut file = OpenOptions::new().write(true).create_new(true).open(&temp)
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temp)
                 .map_err(|_| invalid("Could not create a temporary file."))?;
-            file.write_all(input.content.as_bytes()).map_err(|_| invalid("Could not write temporary file."))?;
-            file.sync_all().map_err(|_| invalid("Could not flush temporary file."))?;
-            fs::rename(&temp, &target).map_err(|_| invalid("Could not atomically replace the target file."))?;
+            file.write_all(input.content.as_bytes())
+                .map_err(|_| invalid("Could not write temporary file."))?;
+            file.sync_all()
+                .map_err(|_| invalid("Could not flush temporary file."))?;
+            fs::rename(&temp, &target)
+                .map_err(|_| invalid("Could not atomically replace the target file."))?;
             Ok(())
         })();
-        if result.is_err() { let _ = fs::remove_file(&temp); }
+        if result.is_err() {
+            let _ = fs::remove_file(&temp);
+        }
         result?;
         if let Ok(mut summary) = session.summary.lock() {
             if !summary.changed_files.contains(&input.path) {
@@ -542,7 +661,11 @@ impl AsyncTool<AgentSession> for WriteFile {
                 summary.new_files.push(input.path.clone());
             }
         }
-        Ok(WriteFileOutput { path: input.path, sha256: sha256(input.content.as_bytes()), created })
+        Ok(WriteFileOutput {
+            path: input.path,
+            sha256: sha256(input.content.as_bytes()),
+            created,
+        })
     }
 }
 
@@ -579,7 +702,9 @@ impl ToolBase for RunCheck {
     type Output = RunCheckOutput;
     type Error = ErrorData;
 
-    fn name() -> Cow<'static, str> { "run_check".into() }
+    fn name() -> Cow<'static, str> {
+        "run_check".into()
+    }
     fn description() -> Option<Cow<'static, str>> {
         Some("Run one fixed project validation command: frontend_build, browser_tests, rust_tests, rust_check, rust_format, or git_diff_check. No arbitrary shell or command arguments are accepted. Each check has a 180-second timeout.".into())
     }
@@ -587,16 +712,62 @@ impl ToolBase for RunCheck {
 
 fn command_for_check(check: &CheckKind) -> (String, Vec<String>, String) {
     match check {
-        CheckKind::FrontendBuild => ("npm".into(), vec!["run".into(), "build".into()], "frontend_build".into()),
-        CheckKind::BrowserTests => ("npm".into(), vec!["run".into(), "test:e2e".into()], "browser_tests".into()),
-        CheckKind::RustTests => ("cargo".into(), vec!["test".into(), "--locked".into(), "--manifest-path".into(), "src-tauri/Cargo.toml".into(), "--all-targets".into()], "rust_tests".into()),
-        CheckKind::RustCheck => ("cargo".into(), vec!["check".into(), "--locked".into(), "--manifest-path".into(), "src-tauri/Cargo.toml".into(), "--all-targets".into()], "rust_check".into()),
-        CheckKind::RustFormat => ("cargo".into(), vec!["fmt".into(), "--manifest-path".into(), "src-tauri/Cargo.toml".into(), "--all".into(), "--".into(), "--check".into()], "rust_format".into()),
-        CheckKind::GitDiffCheck => ("git".into(), vec!["diff".into(), "--check".into()], "git_diff_check".into()),
+        CheckKind::FrontendBuild => (
+            "npm".into(),
+            vec!["run".into(), "build".into()],
+            "frontend_build".into(),
+        ),
+        CheckKind::BrowserTests => (
+            "npm".into(),
+            vec!["run".into(), "test:e2e".into()],
+            "browser_tests".into(),
+        ),
+        CheckKind::RustTests => (
+            "cargo".into(),
+            vec![
+                "test".into(),
+                "--locked".into(),
+                "--manifest-path".into(),
+                "src-tauri/Cargo.toml".into(),
+                "--all-targets".into(),
+            ],
+            "rust_tests".into(),
+        ),
+        CheckKind::RustCheck => (
+            "cargo".into(),
+            vec![
+                "check".into(),
+                "--locked".into(),
+                "--manifest-path".into(),
+                "src-tauri/Cargo.toml".into(),
+                "--all-targets".into(),
+            ],
+            "rust_check".into(),
+        ),
+        CheckKind::RustFormat => (
+            "cargo".into(),
+            vec![
+                "fmt".into(),
+                "--manifest-path".into(),
+                "src-tauri/Cargo.toml".into(),
+                "--all".into(),
+                "--".into(),
+                "--check".into(),
+            ],
+            "rust_format".into(),
+        ),
+        CheckKind::GitDiffCheck => (
+            "git".into(),
+            vec!["diff".into(), "--check".into()],
+            "git_diff_check".into(),
+        ),
     }
 }
 
-async fn run_allowlisted_check(root: &Path, check: &CheckKind) -> Result<RunCheckOutput, ErrorData> {
+async fn run_allowlisted_check(
+    root: &Path,
+    check: &CheckKind,
+) -> Result<RunCheckOutput, ErrorData> {
     let (program, args, label) = command_for_check(check);
     let mut command = if cfg!(windows) && program == "npm" {
         let mut cmd = Command::new("cmd");
@@ -606,8 +777,26 @@ async fn run_allowlisted_check(root: &Path, check: &CheckKind) -> Result<RunChec
         Command::new(&program)
     };
     command.args(&args);
-    command.current_dir(root).stdin(Stdio::null()).kill_on_drop(true).env_clear();
-    for key in ["PATH", "HOME", "USERPROFILE", "CARGO_HOME", "RUSTUP_HOME", "TMP", "TEMP", "SYSTEMROOT", "WINDIR", "APPDATA", "LOCALAPPDATA", "PATHEXT", "NPM_CONFIG_CACHE"] {
+    command
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .env_clear();
+    for key in [
+        "PATH",
+        "HOME",
+        "USERPROFILE",
+        "CARGO_HOME",
+        "RUSTUP_HOME",
+        "TMP",
+        "TEMP",
+        "SYSTEMROOT",
+        "WINDIR",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "PATHEXT",
+        "NPM_CONFIG_CACHE",
+    ] {
         if let Some(value) = std::env::var_os(key) {
             command.env(key, value);
         }
@@ -631,7 +820,10 @@ async fn run_allowlisted_check(root: &Path, check: &CheckKind) -> Result<RunChec
 }
 
 impl AsyncTool<AgentSession> for RunCheck {
-    async fn invoke(session: &AgentSession, input: RunCheckInput) -> Result<RunCheckOutput, ErrorData> {
+    async fn invoke(
+        session: &AgentSession,
+        input: RunCheckInput,
+    ) -> Result<RunCheckOutput, ErrorData> {
         let result = run_allowlisted_check(&session.workspace, &input.check).await?;
         if let Ok(mut summary) = session.summary.lock() {
             summary.checks.push(AgentCheckResult {
@@ -660,62 +852,108 @@ impl ToolBase for GitDiff {
     type Output = GitDiffOutput;
     type Error = ErrorData;
 
-    fn name() -> Cow<'static, str> { "git_diff".into() }
+    fn name() -> Cow<'static, str> {
+        "git_diff".into()
+    }
     fn description() -> Option<Cow<'static, str>> {
         Some("Read the current unstaged Git diff. This is read-only and does not commit or push changes.".into())
     }
 }
 
 impl AsyncTool<AgentSession> for GitDiff {
-    async fn invoke(session: &AgentSession, _input: GitDiffInput) -> Result<GitDiffOutput, ErrorData> {
+    async fn invoke(
+        session: &AgentSession,
+        _input: GitDiffInput,
+    ) -> Result<GitDiffOutput, ErrorData> {
         let mut names = Command::new("git");
-        names.args(["diff", "--name-only", "-z"])
+        names
+            .args(["diff", "--name-only", "-z"])
             .current_dir(&session.workspace)
             .stdin(Stdio::null())
             .kill_on_drop(true)
             .env_clear();
-        if let Some(path) = std::env::var_os("PATH") { names.env("PATH", path); }
+        if let Some(path) = std::env::var_os("PATH") {
+            names.env("PATH", path);
+        }
         let listed = match tokio::time::timeout(Duration::from_secs(20), names.output()).await {
             Ok(Ok(output)) if output.status.success() => output,
-            _ => return Ok(GitDiffOutput { diff: String::new() }),
+            _ => {
+                return Ok(GitDiffOutput {
+                    diff: String::new(),
+                })
+            }
         };
 
         let mut diff = String::new();
-        for raw_path in listed.stdout.split(|byte| *byte == 0).filter(|path| !path.is_empty()) {
+        for raw_path in listed
+            .stdout
+            .split(|byte| *byte == 0)
+            .filter(|path| !path.is_empty())
+        {
             let path = String::from_utf8_lossy(raw_path).into_owned();
-            let Ok(file_path) = resolve_existing(&session.workspace, &path) else { continue; };
-            let Ok(metadata) = fs::metadata(&file_path) else { continue; };
-            if metadata.len() > MAX_FILE_BYTES { continue; }
-            let Ok(contents) = fs::read_to_string(&file_path) else { continue; };
-            if contains_potential_secret(&contents) { continue; }
+            let Ok(file_path) = resolve_existing(&session.workspace, &path) else {
+                continue;
+            };
+            let Ok(metadata) = fs::metadata(&file_path) else {
+                continue;
+            };
+            if metadata.len() > MAX_FILE_BYTES {
+                continue;
+            }
+            let Ok(contents) = fs::read_to_string(&file_path) else {
+                continue;
+            };
+            if contains_potential_secret(&contents) {
+                continue;
+            }
 
             let mut command = Command::new("git");
-            command.args(["diff", "--no-ext-diff", "--unified=3", "--"])
+            command
+                .args(["diff", "--no-ext-diff", "--unified=3", "--"])
                 .arg(&path)
                 .current_dir(&session.workspace)
                 .stdin(Stdio::null())
                 .kill_on_drop(true)
                 .env_clear();
-            if let Some(path) = std::env::var_os("PATH") { command.env("PATH", path); }
-            let output = match tokio::time::timeout(Duration::from_secs(20), command.output()).await {
+            if let Some(path) = std::env::var_os("PATH") {
+                command.env("PATH", path);
+            }
+            let output = match tokio::time::timeout(Duration::from_secs(20), command.output()).await
+            {
                 Ok(Ok(output)) if output.status.success() => output,
                 _ => continue,
             };
             let file_diff = String::from_utf8_lossy(&output.stdout).into_owned();
-            if contains_potential_secret(&file_diff) { continue; }
+            if contains_potential_secret(&file_diff) {
+                continue;
+            }
             diff.push_str(&file_diff);
-            if diff.len() >= 48 * 1024 { break; }
+            if diff.len() >= 48 * 1024 {
+                break;
+            }
         }
 
-        let new_files = session.summary.lock()
+        let new_files = session
+            .summary
+            .lock()
             .map(|summary| summary.new_files.clone())
             .unwrap_or_default();
         for path in new_files {
-            let Ok(file_path) = resolve_existing(&session.workspace, &path) else { continue; };
-            let Ok(metadata) = fs::metadata(&file_path) else { continue; };
-            if metadata.len() > MAX_FILE_BYTES { continue; }
-            let Ok(contents) = fs::read_to_string(file_path) else { continue; };
-            if contains_potential_secret(&contents) { continue; }
+            let Ok(file_path) = resolve_existing(&session.workspace, &path) else {
+                continue;
+            };
+            let Ok(metadata) = fs::metadata(&file_path) else {
+                continue;
+            };
+            if metadata.len() > MAX_FILE_BYTES {
+                continue;
+            }
+            let Ok(contents) = fs::read_to_string(file_path) else {
+                continue;
+            };
+            if contains_potential_secret(&contents) {
+                continue;
+            }
             diff.push_str("\n--- /dev/null\n+++ b/");
             diff.push_str(&path);
             diff.push_str("\n");
@@ -724,7 +962,9 @@ impl AsyncTool<AgentSession> for GitDiff {
                 diff.push_str(line);
                 diff.push('\n');
             }
-            if diff.len() >= 48 * 1024 { break; }
+            if diff.len() >= 48 * 1024 {
+                break;
+            }
         }
         truncate_utf8(&mut diff, 48 * 1024);
         Ok(GitDiffOutput { diff })
@@ -758,10 +998,21 @@ struct AgentStreamEvent {
 fn final_assistant_text(conversation: &Conversation) -> String {
     for message in conversation.messages().iter().rev() {
         if message.role == rmcp::model::Role::Assistant {
-            let text = message.content.iter().filter_map(|content| {
-                if let MessageContent::Text(value) = content { Some(value.text.as_str()) } else { None }
-            }).collect::<Vec<_>>().join("");
-            if !text.trim().is_empty() { return text; }
+            let text = message
+                .content
+                .iter()
+                .filter_map(|content| {
+                    if let MessageContent::Text(value) = content {
+                        Some(value.text.as_str())
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("");
+            if !text.trim().is_empty() {
+                return text;
+            }
         }
     }
     "The agent finished without a final text response.".into()
@@ -770,7 +1021,10 @@ fn final_assistant_text(conversation: &Conversation) -> String {
 #[tauri::command]
 pub async fn agent_list_models() -> Result<Vec<String>, String> {
     let provider = provider().map_err(|error| error.to_string())?;
-    provider.fetch_supported_models().await.map_err(|error| error.to_string())
+    provider
+        .fetch_supported_models()
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -781,13 +1035,17 @@ pub async fn agent_run_task(
 ) -> Result<AgentTaskResult, String> {
     let prompt = request.prompt.trim();
     if prompt.is_empty() || prompt.chars().count() > MAX_TASK_CHARS {
-        return Err(format!("Task must contain between 1 and {MAX_TASK_CHARS} characters."));
+        return Err(format!(
+            "Task must contain between 1 and {MAX_TASK_CHARS} characters."
+        ));
     }
     let model = request.model.trim();
     if model.is_empty() || model.len() > 128 {
         return Err("Select an installed local Ollama model.".into());
     }
-    let root = workspace.0.lock()
+    let root = workspace
+        .0
+        .lock()
         .map_err(|_| "Workspace state is unavailable.".to_string())?
         .clone()
         .ok_or_else(|| "Open a project workspace first.".to_string())?
@@ -809,9 +1067,18 @@ pub async fn agent_run_task(
     let event_task = tauri::async_runtime::spawn(async move {
         while let Some(event) = rx.recv().await {
             if let AgentEvent::Message(message) = event {
-                let text = message.content.iter().filter_map(|content| {
-                    if let MessageContent::Text(value) = content { Some(value.text.clone()) } else { None }
-                }).collect::<Vec<_>>().join("");
+                let text = message
+                    .content
+                    .iter()
+                    .filter_map(|content| {
+                        if let MessageContent::Text(value) = content {
+                            Some(value.text.clone())
+                        } else {
+                            None
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("");
                 if !text.is_empty() {
                     let _ = event_app.emit("nerith-agent-message", AgentStreamEvent { text });
                 }
@@ -845,7 +1112,9 @@ pub async fn agent_run_task(
     let _ = event_task.await;
     let completed = run_result.map_err(|error| format!("Agent runtime failed: {error:#}"))?;
     let (changed_files, checks) = {
-        let summary = completed.summary.lock()
+        let summary = completed
+            .summary
+            .lock()
             .map_err(|_| "Agent summary is unavailable.".to_string())?;
         (summary.changed_files.clone(), summary.checks.clone())
     };
@@ -870,8 +1139,19 @@ mod tests {
 
     #[test]
     fn rejects_traversal_and_protected_paths() {
-        for path in ["../outside", "/etc/passwd", ".env", ".git/config", ".github/workflows/ci.yml", "src/secret.txt", "keys/private.pem"] {
-            assert!(safe_relative(path).is_err(), "path should be rejected: {path}");
+        for path in [
+            "../outside",
+            "/etc/passwd",
+            ".env",
+            ".git/config",
+            ".github/workflows/ci.yml",
+            "src/secret.txt",
+            "keys/private.pem",
+        ] {
+            assert!(
+                safe_relative(path).is_err(),
+                "path should be rejected: {path}"
+            );
         }
         assert!(safe_relative("src/main.rs").is_ok());
     }
@@ -891,7 +1171,9 @@ mod tests {
         assert!(contains_potential_secret("API_KEY = \"example\""));
         assert!(contains_potential_secret("-----BEGIN PRIVATE KEY-----"));
         assert!(contains_potential_secret("const token = ghp_example"));
-        assert!(!contains_potential_secret("const total = price * quantity;"));
+        assert!(!contains_potential_secret(
+            "const total = price * quantity;"
+        ));
     }
 
     #[test]
