@@ -62,8 +62,42 @@ function getFallowAuditStatus(result) {
   return report ? (statuses[report.verdict] ?? "failed") : "failed";
 }
 
+function getFallowFullStatus(result) {
+  const report = parseFallowAudit(result);
+  if (!report) return "failed";
+  const summary = report.summary ?? {};
+  const issueCount = (summary.total_issues ?? 0) +
+    (summary.complexity_findings ?? 0) +
+    (summary.duplication_clone_groups ?? 0);
+  return issueCount > 0 ? "warning" : "passed";
+}
+
+function getFallowSecurityStatus(result) {
+  const report = parseFallowAudit(result);
+  if (!report) return "failed";
+  const findings = report.security_findings?.length ?? 0;
+  const unresolved = report.unresolved_callee_sites ?? 0;
+  const diagnostics = report.workspace_diagnostics?.length ?? 0;
+  return findings + unresolved + diagnostics > 0 ? "warning" : "passed";
+}
+
+function getOxlintStatus(result) {
+  const output = result.stdout ?? "";
+  if (/Found\\s+[1-9]\\d*\\s+warnings?/i.test(output)) return "warning";
+  if (result.status === 0) return "passed";
+  return result.status === 1 ? "warning" : "failed";
+}
+
+const reportStatusHandlers = {
+  "fallow-audit": getFallowAuditStatus,
+  "fallow-full": getFallowFullStatus,
+  "fallow-security": getFallowSecurityStatus,
+  oxlint: getOxlintStatus,
+};
+
 function getCheckStatus(check, result) {
-  if (check.reportType === "fallow-audit") return getFallowAuditStatus(result);
+  const reportHandler = reportStatusHandlers[check.reportType];
+  if (reportHandler) return reportHandler(result);
   if (isMissingTool(result)) return getMissingToolStatus(check);
   if (result.status === 0) return "passed";
   return isAdvisoryExitCode(check, result) ? "warning" : "failed";
@@ -123,7 +157,7 @@ function createSpawnOptions(check) {
     env: { ...process.env, CI: process.env.CI ?? "" },
     windowsHide: true,
   };
-  if (jsonMode || check.reportType === "fallow-audit") {
+  if (jsonMode || check.reportType) {
     options.stdio = ["ignore", "pipe", "pipe"];
     options.encoding = "utf8";
     options.maxBuffer = 30 * 1024 * 1024;
@@ -143,6 +177,25 @@ function printFallowAuditSummary(result) {
     " · new dead-code findings: " + (attribution.dead_code_introduced ?? 0));
 }
 
+function printReportOutput(check, result) {
+  if (check.reportType === "fallow-audit") return printFallowAuditSummary(result);
+  if (check.reportType === "fallow-full") {
+    const report = parseFallowAudit(result);
+    const summary = report?.summary ?? {};
+    console.log("Fallow codebase: " + (summary.total_issues ?? 0) + " issues · " +
+      (summary.complexity_findings ?? 0) + " complexity findings · " +
+      (summary.duplication_clone_groups ?? 0) + " duplication groups");
+    return;
+  }
+  if (check.reportType === "fallow-security") {
+    const report = parseFallowAudit(result);
+    console.log("Fallow security: " + (report?.security_findings?.length ?? 0) +
+      " candidates · " + (report?.unresolved_callee_sites ?? 0) + " unresolved call sites");
+    return;
+  }
+  if (check.reportType === "oxlint") process.stdout.write(result.stdout ?? "");
+}
+
 function runCheck(check) {
   if (!jsonMode) printCheckHeader(check);
   const checkStarted = Date.now();
@@ -150,7 +203,7 @@ function runCheck(check) {
   const durationMs = Date.now() - checkStarted;
   const status = getCheckStatus(check, result);
   results.push(createCheckRecord(check, result, durationMs, status));
-  if (check.reportType === "fallow-audit" && !jsonMode) printFallowAuditSummary(result);
+  if (check.reportType && !jsonMode) printReportOutput(check, result);
   if (!jsonMode) printCheckResult(check, result, durationMs, status);
 }
 
@@ -202,6 +255,7 @@ const frontendChecks = [
   },
   {
     name: "Fallow codebase intelligence (advisory)",
+    reportType: "fallow-full",
     command: "npx",
     args: ["--yes", "fallow@3.36.0", "--format", "json", "--quiet", "--no-cache", "--fail-on-parse-error"],
     hint: "Review unused code, dependency hygiene, circular imports, duplication, complexity, and architecture findings. Findings are advisory until a reviewed baseline is established.",
@@ -210,6 +264,7 @@ const frontendChecks = [
   },
   {
     name: "Fallow security candidate analysis (advisory)",
+    reportType: "fallow-security",
     command: "npx",
     args: ["--yes", "fallow@3.36.0", "security", "--format", "json", "--quiet", "--no-cache"],
     hint: "Review deterministic security candidates manually; this is triage support, not proof of exploitability or a replacement for vulnerability scanning.",
@@ -218,6 +273,7 @@ const frontendChecks = [
   },
   {
     name: "Oxlint JavaScript and TypeScript static analysis (advisory)",
+    reportType: "oxlint",
     command: "npx",
     args: ["--yes", "oxlint@1.97.0"],
     hint: "Review source-level correctness, React, TypeScript, import, and accessibility diagnostics. Existing findings are advisory until triaged.",
