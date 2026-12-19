@@ -387,7 +387,7 @@ impl AsyncTool<AgentSession> for ListFiles {
                     !matches!(name.as_str(), ".git" | ".github" | ".env" | "secrets" | "credentials" | "node_modules" | "target" | "dist" | ".next" | ".venv" | "venv" | ".nerith")
                 } else { true }
             })
-            .filter_map(Result::ok)
+            .filter_map(|entry| entry.ok())
         {
             if entry.file_type().is_file() {
                 let relative = entry.path().strip_prefix(&session.workspace)
