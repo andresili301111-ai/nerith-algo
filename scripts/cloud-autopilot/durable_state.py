@@ -185,6 +185,8 @@ def phase_for_tool(current_state: dict[str, Any] | None, tool: str,
             return "implementation"
         return "repair" if current in {"implementation", "verification"} else None
     if tool == "run_check":
+        if current not in {"implementation", "verification", "repair"}:
+            return None
         if output.get("success") is True:
             return "verification"
         return "repair"
