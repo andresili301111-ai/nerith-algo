@@ -236,7 +236,6 @@ def read_file(args: dict) -> dict:
             "Project file-read call budget exhausted. Do not retry read_file; "
             "use the source already returned and proceed with implementation or finish."
         )
-    FILE_READ_CALLS += 1
     try:
         with path.open("rb") as handle:
             data = handle.read(MAX_FILE_BYTES + 1)
@@ -251,6 +250,7 @@ def read_file(args: dict) -> dict:
         raise ValueError("Potential secret detected; file withheld")
     result = {"path": cache_key, "content": content, "sha256": hashlib.sha256(data).hexdigest()}
     READ_BYTES += len(data)
+    FILE_READ_CALLS += 1
     READ_FILE_CACHE[cache_key] = result
     return dict(result)
 
