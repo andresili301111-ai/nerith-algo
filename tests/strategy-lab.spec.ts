@@ -8,11 +8,42 @@ test.beforeEach(async ({ page }) => {
 
 test("visual strategy builder adds and persists nodes", async ({ page }) => {
   await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Builder", exact: true }).click();
-  await expect(page.getByRole("heading", { name: /Strategy Builder/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Strategy Builder" })).toBeVisible();
+  await expect(page.locator(".react-flow__node-condition .react-flow__handle")).toHaveCount(3);
+  await expect(page.locator(".builder-condition-inputs").getByText("Fast SMA")).toBeVisible();
+  await expect(page.locator(".builder-condition-inputs").getByText("Slow SMA")).toBeVisible();
   await page.getByRole("button", { name: "RSI indicator" }).click();
   await expect(page.locator(".builder-canvas").getByText("RSI indicator")).toBeVisible();
   await page.getByRole("button", { name: "Save flow" }).click();
   await expect(page.getByRole("button", { name: "Saved locally" })).toBeVisible();
+});
+
+test("builder upgrades a previously saved single-input crossover flow", async ({ page }) => {
+  await page.evaluate(() => localStorage.setItem("nerith.strategy-flow.v1", JSON.stringify({
+    nodes: [
+      { id: "market", type: "input", position: { x: 40, y: 180 }, data: { label: "Market data · OHLCV" } },
+      { id: "indicator", position: { x: 320, y: 180 }, data: { label: "Indicator · SMA 20" } },
+      { id: "condition", position: { x: 640, y: 180 }, data: { label: "Condition · Cross above" } },
+      { id: "output", type: "output", position: { x: 960, y: 180 }, data: { label: "Signal · Enter long" } }
+    ],
+    edges: [
+      { id: "e1", source: "market", target: "indicator" },
+      { id: "e2", source: "indicator", target: "condition" },
+      { id: "e3", source: "condition", target: "output" }
+    ]
+  })));
+  await page.reload();
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Builder", exact: true }).click();
+  await expect(page.locator(".react-flow__node-condition .react-flow__handle")).toHaveCount(3);
+  await expect(page.locator(".builder-condition-inputs").getByText("Fast SMA")).toBeVisible();
+  await expect(page.locator(".builder-condition-inputs").getByText("Slow SMA")).toBeVisible();
+});
+
+test("builder will not save a crossover condition with missing inputs", async ({ page }) => {
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Builder", exact: true }).click();
+  await page.getByRole("button", { name: "Condition", exact: true }).click();
+  await page.getByRole("button", { name: "Save flow" }).click();
+  await expect(page.getByRole("alert")).toContainText("Connect both inputs");
 });
 
 test("CSV candles can be imported and simulated locally", async ({ page }) => {
@@ -58,6 +89,7 @@ test("strategy templates expose type-specific valid parameters", async ({ page }
   await expect(page.getByRole("button", { name: "Save strategy" })).toBeEnabled();
   await page.getByRole("button", { name: "Save strategy" }).click();
   await expect(page.getByText("Strategy saved locally on this device.")).toBeVisible();
+  await expect(page.locator(".strategy-status.ready").getByText("Configured")).toBeVisible();
 });
 
 test("moving-average strategy cannot be marked Ready with reversed periods", async ({ page }) => {

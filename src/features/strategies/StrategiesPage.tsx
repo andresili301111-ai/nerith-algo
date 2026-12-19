@@ -132,13 +132,13 @@ export default function StrategiesPage() {
 
   return <div className="strategies-page">
     <div className="page-heading">
-      <div><div className="eyebrow">NERITH WORKSPACE / STRATEGIES</div><h1>Strategies<span className="heading-period">.</span></h1><p className="page-description">Create, organize and configure reusable trading logic.</p></div>
+      <div><div className="eyebrow">NERITH WORKSPACE / STRATEGIES</div><h1>Strategies</h1><p className="page-description">Create, organize and configure reusable trading logic.</p></div>
       <button className="primary-button" onClick={() => setShowTemplates(true)}><Plus size={16} /> New strategy</button>
     </div>
 
     <div className="strategy-stats">
       <div className="panel strategy-stat"><span>YOUR STRATEGIES</span><strong>{items.length.toString().padStart(2, "0")}</strong><small>Saved on this device</small></div>
-      <div className="panel strategy-stat"><span>READY TO TEST</span><strong>{items.filter((item) => item.status === "Ready").length.toString().padStart(2, "0")}</strong><small>Configuration complete</small></div>
+      <div className="panel strategy-stat"><span>CONFIGURED</span><strong>{items.filter((item) => item.status === "Ready").length.toString().padStart(2, "0")}</strong><small>Valid parameters saved</small></div>
       <div className="panel strategy-stat"><span>DRAFTS</span><strong>{items.filter((item) => item.status === "Draft").length.toString().padStart(2, "0")}</strong><small>Still being configured</small></div>
     </div>
 
@@ -148,7 +148,7 @@ export default function StrategiesPage() {
         <div className="strategy-controls">
           <label className="table-search"><Search size={14} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search strategies" /></label>
           <select value={filter} onChange={(event) => setFilter(event.target.value as "All" | StrategyStatus)} aria-label="Filter by status">
-            <option>All</option><option>Draft</option><option>Ready</option>
+            <option value="All">All</option><option value="Draft">Draft</option><option value="Ready">Configured</option>
           </select>
         </div>
       </div>
@@ -156,7 +156,7 @@ export default function StrategiesPage() {
         {filtered.map((item) => <article className="strategy-card" key={item.id}>
           <div className="strategy-card-icon"><Zap size={17} /></div>
           <div className="strategy-card-main">
-            <div className="strategy-card-title"><h3>{item.name}</h3><span className={`strategy-status ${item.status.toLowerCase()}`}>{item.status}</span></div>
+            <div className="strategy-card-title"><h3>{item.name}</h3><span className={`strategy-status ${item.status.toLowerCase()}`}>{item.status === "Ready" ? "Configured" : "Draft"}</span></div>
             <p>{item.description || "No description added."}</p>
             <div className="strategy-meta"><span>{item.market}</span><i /> <span>{item.timeframe}</span><i /> <span>{item.kind}</span></div>
           </div>
@@ -193,7 +193,7 @@ function StrategyEditor({ strategy, onSave, onCancel }: { strategy: Strategy; on
   const update = <K extends keyof Strategy>(key: K, value: Strategy[K]) => setDraft((current) => ({ ...current, [key]: value }));
   const valid = isStrategyConfigValid(draft);
   return <div className="strategy-editor">
-    <div className="page-heading"><div><button className="back-link" onClick={onCancel}><ArrowLeft size={14} /> Back to strategies</button><div className="eyebrow">STRATEGY CONFIGURATION</div><h1>{strategy.name === "Untitled strategy" ? "New strategy" : strategy.name}<span className="heading-period">.</span></h1><p className="page-description">Define the market, timeframe and indicator parameters.</p></div><div className="editor-actions"><button className="secondary-button" onClick={onCancel}>Cancel</button><button className="primary-button" disabled={!valid} onClick={() => onSave({ ...draft, status: "Ready" })}>Save strategy</button></div></div>
+    <div className="page-heading"><div><button className="back-link" onClick={onCancel}><ArrowLeft size={14} /> Back to strategies</button><div className="eyebrow">STRATEGY CONFIGURATION</div><h1>{strategy.name === "Untitled strategy" ? "New strategy" : strategy.name}</h1><p className="page-description">Define the market, timeframe and indicator parameters.</p></div><div className="editor-actions"><button className="secondary-button" onClick={onCancel}>Cancel</button><button className="primary-button" disabled={!valid} onClick={() => onSave({ ...draft, status: "Ready" })}>Save strategy</button></div></div>
     <div className="strategy-editor-grid">
       <section className="panel editor-panel"><div className="panel-kicker">GENERAL</div><h2>Strategy details</h2>
         <label className="editor-field"><span>Strategy name</span><input value={draft.name} onChange={(event) => update("name", event.target.value)} placeholder="e.g. BTC trend following" /></label>
@@ -208,7 +208,7 @@ function StrategyEditor({ strategy, onSave, onCancel }: { strategy: Strategy; on
         {draft.kind === "Bollinger Bands" && <div className="editor-field-grid"><label className="editor-field"><span>Band period</span><input type="number" min="1" max="500" value={draft.fastPeriod} onChange={(event) => update("fastPeriod", Math.max(1, Number(event.target.value)))} /></label><label className="editor-field"><span>Standard deviations</span><input type="number" min="0.1" max="10" step="0.1" value={draft.bollingerStdDev} onChange={(event) => update("bollingerStdDev", Number(event.target.value))} /></label></div>}
         {draft.kind === "MA Crossover" && draft.fastPeriod >= draft.slowPeriod && <div className="editor-warning">Slow SMA must be greater than Fast SMA.</div>}
         {!valid && <div className="editor-warning">Enter valid values for the selected strategy type before saving.</div>}
-        <div className="editor-state"><span className="status-dot" /> Saved configuration will be marked Ready. Backtesting is not enabled yet.</div>
+        <div className="editor-state"><span className="status-dot" /> Saving confirms valid parameters only. It does not enable execution or connect this strategy to the backtesting form.</div>
       </section>
     </div>
   </div>;

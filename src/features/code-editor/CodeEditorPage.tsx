@@ -145,7 +145,7 @@ export default function CodeEditorPage() {
     if (!host.current) return;
     const instance = monaco.editor.create(host.current, {
       theme: "vs-dark", automaticLayout: true, fontSize: 13,
-      fontFamily: "'DM Mono', Consolas, monospace", lineHeight: 21,
+      fontFamily: "'SFMono-Regular', Consolas, monospace", lineHeight: 21,
       minimap: { enabled: true }, lineNumbers: "on", tabSize: 4,
       insertSpaces: true, wordWrap: "off", scrollBeyondLastLine: false,
       bracketPairColorization: { enabled: true }, folding: true,
@@ -194,6 +194,7 @@ export default function CodeEditorPage() {
 
   const openFolder = useCallback(async () => {
     if (!native) { setStatus("Open a folder in the native desktop application for filesystem access."); return; }
+    if (dirty > 0 && !window.confirm(`Discard ${dirty} unsaved file(s) and open another workspace?`)) return;
     try {
       const path = await invoke<string | null>("open_workspace");
       if (!path) return;
@@ -203,7 +204,7 @@ export default function CodeEditorPage() {
       setStatus("Workspace opened"); setError("");
       setLogs((items) => [...items, "Opened workspace: " + path].slice(-100));
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-  }, [native]);
+  }, [native, dirty]);
 
   const openFile = useCallback(async (path: string) => {
     if (opened.some((file) => file.path === path)) { setActive(path); setQuickOpen(false); return; }
@@ -267,7 +268,11 @@ export default function CodeEditorPage() {
   }, [native, current, refresh]);
 
   const deleteFile = useCallback(async () => {
-    if (!native || !current || !window.confirm("Permanently delete " + current.path + "?")) return;
+    if (!native || !current) return;
+    const warning = current.dirty
+      ? "Permanently delete " + current.path + "? Unsaved changes will be lost."
+      : "Permanently delete " + current.path + "?";
+    if (!window.confirm(warning)) return;
     try {
       await invoke("delete_workspace_entry", { path: current.path });
       models.current.get(current.path)?.dispose(); models.current.delete(current.path);
@@ -300,11 +305,21 @@ export default function CodeEditorPage() {
 
   const importFile = useCallback(async (file?: File) => {
     if (!file) return;
-    const doc = { path: file.name, name: file.name, content: await file.text(), dirty: true };
-    if (native) setDocs((items) => [...items.filter((x) => x.path !== doc.path), doc]);
-    else setLocal((items) => [...items.filter((x) => x.path !== doc.path), doc]);
-    setActive(doc.path); setStatus("Imported as unsaved draft"); setError("");
-  }, [native]);
+    try {
+      const exists = native
+        ? tree.some((entry) => entry.path === file.name)
+        : local.some((entry) => entry.path === file.name);
+      if (exists && !window.confirm(`Replace the existing ${file.name} in this workspace?`)) return;
+      const doc = { path: file.name, name: file.name, content: await file.text(), dirty: true };
+      if (native) setDocs((items) => [...items.filter((item) => item.path !== doc.path), doc]);
+      else setLocal((items) => [...items.filter((item) => item.path !== doc.path), doc]);
+      setActive(doc.path);
+      setStatus("Imported as unsaved draft");
+      setError("");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not import this file.");
+    }
+  }, [native, tree, local]);
 
   const commands = [
     { label: "Open Folder", run: openFolder },
@@ -347,9 +362,9 @@ export default function CodeEditorPage() {
 
   const visible = tree.filter((entry) => entry.path.split("/").slice(0, -1).every((_, index, parents) => expanded.has(parents.slice(0, index + 1).join("/"))));
 
-  return <section className="code-editor-page nerith-ide" aria-label="NERITH development environment">
+  return <section className="code-editor-page nerith-ide" aria-label="Code editor workspace">
     <div className="code-editor-heading">
-      <div><div className="eyebrow"><Code2 size={13} /> DEVELOPMENT ENVIRONMENT</div><h1>Code Editor<span className="heading-period">.</span></h1><p className="page-description">A project workspace for building and validating NERITH strategies.</p></div>
+      <div><div className="eyebrow"><Code2 size={13} /> CODE WORKSPACE</div><h1>Code Editor</h1><p className="page-description">A project workspace for building and validating NERITH strategies.</p></div>
       <div className="code-editor-actions">
         <button className="secondary-button" onClick={openFolder}><FolderOpen size={14} /> Open Folder</button>
         <button className="secondary-button" onClick={() => fileInput.current?.click()}><Upload size={14} /> Import</button>

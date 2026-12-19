@@ -8,9 +8,6 @@ on:
       - ".github/workflows/pages.yml"
   pull_request:
     branches: [main]
-    paths:
-      - "docs/**"
-      - ".github/workflows/pages.yml"
   workflow_dispatch:
 
 permissions:
