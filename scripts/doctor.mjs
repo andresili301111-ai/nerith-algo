@@ -83,6 +83,12 @@ function runCheck({ name, command, args = [], hint, tool = command, optional = f
 
 const frontendChecks = [
   {
+    name: "Doctor and diagnostic script syntax",
+    command: process.execPath,
+    args: ["--check", "scripts/doctor.mjs"],
+    hint: "Fix syntax errors in the Doctor orchestrator before running other checks.",
+  },
+  {
     name: "TypeScript and production build",
     command: npm,
     args: ["run", "build"],
