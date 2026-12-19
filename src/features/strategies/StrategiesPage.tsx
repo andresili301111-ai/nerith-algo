@@ -132,7 +132,7 @@ export default function StrategiesPage() {
 
   return <div className="strategies-page">
     <div className="page-heading">
-      <div><div className="eyebrow">NERITH WORKSPACE / STRATEGIES</div><h1>Strategies<span className="heading-period">.</span></h1><p className="page-description">Create, organize and configure reusable trading logic.</p></div>
+      <div><div className="eyebrow">NERITH WORKSPACE / STRATEGIES</div><h1>Strategies</h1><p className="page-description">Create, organize and configure reusable trading logic.</p></div>
       <button className="primary-button" onClick={() => setShowTemplates(true)}><Plus size={16} /> New strategy</button>
     </div>
 
