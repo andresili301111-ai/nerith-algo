@@ -917,5 +917,36 @@ class DurableAutopilotStateTests(unittest.TestCase):
         finally:
             agent.USAGE_LEDGER = original
 
+    def test_read_files_defers_oversized_combined_responses(self) -> None:
+        paths = []
+        for index in range(3):
+            path = agent.ROOT / "src" / f"large-{index}.ts"
+            path.write_text("x" * 40_000, encoding="utf-8")
+            paths.append(f"src/large-{index}.ts")
+        result = agent.read_files({"paths": paths})
+        self.assertTrue(result["deferred"])
+        self.assertEqual(len(result["files"]), 3)
+        self.assertEqual(agent.FILE_READ_CALLS, 0)
+        self.assertEqual(agent.FILE_READ_ATTEMPTS, 0)
+
+    def test_prompt_compaction_uses_size_limit_before_message_limit(self) -> None:
+        messages = [
+            {"role": "system", "content": "system"},
+            {"role": "user", "content": "task"},
+        ]
+        for index in range(5):
+            call_id = f"call-{index}"
+            messages.append({"role": "assistant", "tool_calls": [
+                {"id": call_id, "function": {"name": "read_file", "arguments": "{}"}}
+            ]})
+            messages.append({"role": "tool", "tool_call_id": call_id, "content": "x" * 60_000})
+        self.assertEqual(len(messages), 12)
+        compacted = agent.compact_messages(messages, {})
+        self.assertLess(len(compacted), len(messages))
+        self.assertLess(
+            len(json.dumps(compacted, ensure_ascii=False, separators=(",", ":"))),
+            agent.MAX_PROMPT_CHARS,
+        )
+
 if __name__ == "__main__":
     unittest.main()
