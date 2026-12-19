@@ -183,11 +183,19 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         for index in range(6):
             messages.append({"role": "assistant", "tool_calls": [{"id": str(index)}]})
             messages.append({"role": "tool", "tool_call_id": str(index), "content": "result"})
-        compacted = agent.compact_messages(messages, {"changed": ["src/a.ts"]})
+        report = {"changed": ["src/a.ts"],
+                  "phase_state": {"phase": "implementation", "sequence": 2},
+                  "plan": [{"id": "A", "description": "Finish the implementation",
+                            "status": "in_progress", "depends_on": []}]}
+        compacted = agent.compact_messages(messages, report)
         self.assertEqual(compacted[0]["content"], "system")
         self.assertEqual(compacted[1]["content"], "task")
         self.assertLess(len(compacted), len(messages))
         self.assertEqual(compacted[-1]["role"], "tool")
+        progress = __import__("json").loads(compacted[2]["content"].split(": ", 1)[1])
+        self.assertEqual(progress["engineering_plan"][0]["id"], "A")
+        self.assertEqual(progress["phase_state"]["phase"], "implementation")
+        self.assertEqual(progress["unfinished_plan_tasks"], ["A"])
 
     def test_checkpoint_round_trip_preserves_conversation_and_changes(self) -> None:
         original = agent.CHECKPOINT
