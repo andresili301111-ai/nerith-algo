@@ -24,6 +24,7 @@ permissions:
 concurrency:
   group: nerith-cloud-autopilot
   cancel-in-progress: false
+  queue: max
 
 jobs:
   autonomous-engineering:
