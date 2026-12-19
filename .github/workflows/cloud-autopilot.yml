@@ -70,7 +70,7 @@ jobs:
           set -euo pipefail
           BRANCH="nerith-autopilot/\${GITHUB_RUN_ID}"
           git switch -c "$BRANCH"
-          git add src tests scripts docs
+          git add src tests docs
           if git diff --cached --quiet; then
             echo "No permitted source changes to publish."
             exit 0
