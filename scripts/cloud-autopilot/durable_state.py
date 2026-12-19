@@ -78,7 +78,7 @@ def atomic_write_json(path: str | Path, payload: dict[str, Any]) -> None:
     """Durably replace a JSON state file using same-directory temp + fsync + rename."""
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    encoded = (json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    encoded = (json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n").encode("utf-8")
     temp_name: str | None = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -116,7 +116,7 @@ def append_jsonl(path: str | Path, event: dict[str, Any]) -> None:
     record = dict(event)
     record.setdefault("event_id", uuid.uuid4().hex)
     record.setdefault("timestamp", datetime.now(timezone.utc).isoformat())
-    encoded = (json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    encoded = (json.dumps(record, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n").encode("utf-8")
     descriptor = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     try:
         with os.fdopen(descriptor, "ab", closefd=False) as handle:
@@ -383,6 +383,8 @@ PLAN_STATUSES = {"pending", "in_progress", "done", "blocked"}
 
 def validate_plan_update(existing: Any, proposed: Any) -> list[dict[str, Any]]:
     """Validate a durable, dependency-aware plan without allowing task erasure or rewriting."""
+    if existing is not None and not isinstance(existing, list):
+        raise ValueError("Stored engineering plan must be a list")
     if not isinstance(proposed, list) or not 1 <= len(proposed) <= 20:
         raise ValueError("Engineering plan must contain between 1 and 20 tasks")
     normalized: list[dict[str, Any]] = []
@@ -506,7 +508,9 @@ ACCOUNT_QUOTA_MARKERS = (
 
 def extract_provider_error_detail(body: str, *, limit: int = 1800) -> str:
     """Extract useful provider error text while excluding credential-shaped values."""
-    raw = str(body or "")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10_000:
+        raise ValueError("Provider diagnostic limit must be between 1 and 10000")
+    raw = str(body or "")[:100_000]
     try:
         payload = json.loads(raw)
     except (TypeError, ValueError):
