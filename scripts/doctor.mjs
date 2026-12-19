@@ -229,6 +229,10 @@ function printFallowSecuritySummary(result) {
     " candidates · " + getReportNumber(report, "unresolved_callee_sites") + " unresolved call sites");
 }
 
+function printOxlintSummary(result) {
+  process.stdout.write(result.stdout ?? "");
+}
+
 const reportPrinters = {
   "fallow-audit": printFallowAuditSummary,
   "fallow-architecture": printFallowArchitectureSummary,
