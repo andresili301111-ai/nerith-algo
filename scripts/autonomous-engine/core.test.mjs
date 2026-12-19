@@ -25,6 +25,10 @@ test("rejects path traversal and absolute paths", () => {
   assert.equal(validateTask(validTask({ allowedPaths: ["/tmp"] })).valid, false);
 });
 
+test("rejects allowed paths that overlap forbidden paths", () => {
+  assert.equal(validateTask(validTask({ allowedPaths: ["src"], forbiddenPaths: ["src/core/trading"] })).valid, false);
+});
+
 test("rejects excessive attempts and invalid status", () => {
   assert.equal(validateTask(validTask({ attemptCount: 3 })).valid, false);
   assert.equal(validateTask(validTask({ status: "running" })).valid, false);
