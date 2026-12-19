@@ -37,6 +37,6 @@ No live exchange integration, real account balance, order execution, or trading 
 
 ## Embedded AI engineering agent
 
-- Goose Open Intelligence Kit (oi-kit): https://github.com/aaif-goose/goose — Apache-2.0. NERITH links the published Rust crates `oi-kit-agent`, `oi-kit-provider-types`, and `oi-kit-providers` (pinned to `0.1.0-alpha.17`) for the agent state machine, tool dispatch, provider abstraction, streaming inference and Ollama integration. NERITH supplies its own workspace tools, task policy, Tauri commands, session lifecycle and interface; Goose's desktop UI and unrestricted shell tool are not embedded.
+- Goose Open Intelligence Kit (oi-kit): https://github.com/aaif-goose/goose — Apache-2.0. NERITH links the published Rust crates `oi-kit-agent`, `oi-kit-provider-types`, and `oi-kit-providers` (pinned to `0.1.0-alpha.16`) for the agent state machine, tool dispatch, provider abstraction, streaming inference and Ollama integration. NERITH supplies its own workspace tools, task policy, Tauri commands, session lifecycle and interface; Goose's desktop UI and unrestricted shell tool are not embedded.
 - Aider: https://github.com/Aider-AI/aider — Apache-2.0. Reviewed for the read-map-edit-lint-test-repair workflow. No Aider source code is copied into NERITH.
 - mini-SWE-agent: https://github.com/SWE-agent/mini-swe-agent — MIT. Reviewed for a compact, bounded tool-loop design. No mini-SWE-agent source code is copied into NERITH.
