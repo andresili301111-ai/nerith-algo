@@ -434,5 +434,24 @@ class ProviderClassificationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "symlinks"):
                 durable_state.append_jsonl(link, {"kind": "test"})
 
+    def test_checkpoint_rejects_non_finite_tool_arguments(self) -> None:
+        messages = [
+            {"role": "system", "content": "s"},
+            {"role": "user", "content": "task"},
+            {"role": "assistant", "tool_calls": [
+                {"id": "call", "function": {"name": "read_file", "arguments": '{"path":NaN}'}}
+            ]},
+            {"role": "tool", "tool_call_id": "call", "content": "{}"},
+        ]
+        with self.assertRaisesRegex(ValueError, "invalid tool-call JSON"):
+            durable_state.validate_checkpoint(
+                {"version": 1, "messages": messages, "report": {}}, 1
+            )
+
+    def test_error_detail_parser_handles_deeply_nested_json(self) -> None:
+        body = "[" * 1500 + "0" + "]" * 1500
+        detail = durable_state.extract_provider_error_detail(body)
+        self.assertEqual(detail, "Provider returned an unstructured error response")
+
 if __name__ == "__main__":
     unittest.main()
