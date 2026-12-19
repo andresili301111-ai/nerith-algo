@@ -57,6 +57,7 @@ SECRET_WORDS = (
     "private_key", "private-key", "access_key",
 )
 CHECK_RESULTS: list[dict] = []
+CURRENT_CHANGE_CHECKS: list[dict] = []
 WRITE_COUNT = 0
 WRITTEN_BYTES = 0
 READ_BYTES = 0
@@ -253,6 +254,7 @@ def write_file(args: dict) -> dict:
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     WRITE_COUNT += 1
     WRITTEN_BYTES += len(encoded)
+    CURRENT_CHANGE_CHECKS.clear()
     return {"path": raw, "sha256": digest, "created": old is None, "bytes_written": len(encoded)}
 
 def run_check(args: dict) -> dict:
@@ -288,6 +290,7 @@ def run_check(args: dict) -> dict:
         outcome = {"check": name, "success": False, "exit_code": None,
                    "output": (output + "\nCheck timed out after 900 seconds.")[-14000:]}
     CHECK_RESULTS.append(outcome)
+    CURRENT_CHANGE_CHECKS.append(outcome)
     return outcome
 
 def github_get(path: str) -> dict:
@@ -645,13 +648,15 @@ def main() -> int:
     if resumed_messages is not None:
         messages = resumed_messages
     report = {"model": MODEL, "status": "started", "summary": "", "changed": [],
-              "checks": CHECK_RESULTS, "limits": {"max_turns": MAX_TURNS, "max_tool_calls": MAX_TOOL_CALLS, "max_file_read_calls": MAX_FILE_READ_CALLS, "max_open_source_file_reads": MAX_OPEN_SOURCE_FILE_READS, "max_search_calls": MAX_SEARCH_CALLS, "max_repo_inspections": MAX_REPO_INSPECTIONS,
+              "checks": CHECK_RESULTS, "current_change_checks": CURRENT_CHANGE_CHECKS, "limits": {"max_turns": MAX_TURNS, "max_tool_calls": MAX_TOOL_CALLS, "max_file_read_calls": MAX_FILE_READ_CALLS, "max_open_source_file_reads": MAX_OPEN_SOURCE_FILE_READS, "max_search_calls": MAX_SEARCH_CALLS, "max_repo_inspections": MAX_REPO_INSPECTIONS,
               "max_writes": MAX_WRITES, "max_total_write_bytes": MAX_TOTAL_WRITTEN, "max_context_bytes": MAX_TOTAL_CONTEXT,
               "max_completion_tokens_per_call": MAX_COMPLETION_TOKENS, "prompt_tool_cycles_kept": MAX_PROMPT_TOOL_CYCLES}}
     if resumed_report is not None:
         report.update(resumed_report)
         CHECK_RESULTS.extend(resumed_report.get("checks", []))
+        CURRENT_CHANGE_CHECKS.extend(resumed_report.get("current_change_checks", []))
         report["checks"] = CHECK_RESULTS
+        report["current_change_checks"] = CURRENT_CHANGE_CHECKS
         report["status"] = "resumed"
         report["summary"] = "Resumed from a saved quota checkpoint."
     tool_call_count = 0
@@ -738,6 +743,7 @@ def main() -> int:
     finally:
         report["changed"] = sorted(set(report["changed"]))
         report["checks"] = CHECK_RESULTS
+        report["current_change_checks"] = CURRENT_CHANGE_CHECKS
         report["writes"] = {"files": WRITE_COUNT, "bytes": WRITTEN_BYTES}
         report["read_bytes"] = READ_BYTES
         report["research_calls"] = RESEARCH_CALLS
@@ -769,7 +775,7 @@ def main() -> int:
     if report["status"] == "finished" and CHECKPOINT.exists():
         CHECKPOINT.unlink()
     if report["changed"]:
-        required = {item["check"] for item in CHECK_RESULTS if item["success"]}
+        required = {item["check"] for item in CURRENT_CHANGE_CHECKS if item["success"]}
         if not {"doctor", "diff"}.issubset(required):
             print("Changed files were not verified by both doctor and diff; refusing to publish a PR.")
             return 1
