@@ -19,25 +19,21 @@ if (!validProfiles.has(profile)) {
 const results = [];
 const startedAt = Date.now();
 
+const commandRunners = {
+  npm: (args, options) => spawnSync("npm", args, { ...options, shell: isWindows }),
+  npx: (args, options) => spawnSync("npx", args, { ...options, shell: isWindows }),
+  node: (args, options) => spawnSync("node", args, options),
+  cargo: (args, options) => spawnSync("cargo", args, options),
+  "cargo-audit": (args, options) => spawnSync("cargo-audit", args, options),
+  "cargo-deny": (args, options) => spawnSync("cargo-deny", args, options),
+  arbitre: (args, options) => spawnSync("arbitre", args, options),
+};
+
 function spawnAllowedCommand(command, args, options) {
-  switch (command) {
-    case "npm":
-      return spawnSync("npm", args, { ...options, shell: isWindows });
-    case "npx":
-      return spawnSync("npx", args, { ...options, shell: isWindows });
-    case "node":
-      return spawnSync("node", args, options);
-    case "cargo":
-      return spawnSync("cargo", args, options);
-    case "cargo-audit":
-      return spawnSync("cargo-audit", args, options);
-    case "cargo-deny":
-      return spawnSync("cargo-deny", args, options);
-    case "arbitre":
-      return spawnSync("arbitre", args, options);
-    default:
-      return { status: 127, error: new Error("Unsupported Doctor command: " + command) };
-  }
+  const runner = commandRunners[command];
+  return runner
+    ? runner(args, options)
+    : { status: 127, error: new Error("Unsupported Doctor command: " + command) };
 }
 
 function getCheckStatus(check, result) {
