@@ -1,0 +1,3 @@
+# Route every proposed change through the repository owner.
+# This takes effect when the main branch requires CODEOWNERS review.
+* @andresili301111-ai
