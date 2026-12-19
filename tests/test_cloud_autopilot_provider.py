@@ -80,6 +80,14 @@ class ProviderClassificationTests(unittest.TestCase):
         self.assertGreater(report["provider_not_before_epoch"], 0)
         self.assertGreaterEqual(report["provider_retry"]["delay_seconds"], 60)
 
+    def test_rate_limit_reset_epoch_is_parsed_as_a_delay(self) -> None:
+        headers = Message()
+        headers["X-RateLimit-Reset"] = "1700000060"
+        self.assertEqual(
+            durable_state.provider_retry_after(headers, now=1700000000),
+            60.0,
+        )
+
     def test_explicit_long_retry_after_is_not_clamped_or_retried_early(self) -> None:
         delay = durable_state.retry_delay(0, "3600", base_seconds=5, max_seconds=300)
         self.assertEqual(delay, 3600)
