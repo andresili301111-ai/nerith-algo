@@ -118,3 +118,22 @@ test("rejects invalid limits and non-directory roots", async (t) => {
   await writeFile(file, "file");
   await assert.rejects(() => createRepositoryInventory(file), /directory/);
 });
+
+test("classifies NUL and invalid UTF-8 files as binary without exposing content", async (t) => {
+  const root = await fixture(t);
+  await writeFile(join(root, "nul.txt"), Buffer.from([0x61, 0x00, 0x62]));
+  await writeFile(join(root, "invalid.txt"), Buffer.from([0xff, 0xfe, 0xfd]));
+  const report = await createRepositoryInventory(root);
+  assert.deepEqual(report.files.map((file) => file.contentStatus), ["binary", "binary"]);
+  assert.ok(report.files.every((file) => file.content === null));
+});
+
+test("rejects redacted content that expands beyond the per-file budget", async (t) => {
+  const root = await fixture(t);
+  const source = Array.from({ length: 30 }, () => "API_KEY=x").join("\\n");
+  await writeFile(join(root, "config.txt"), source);
+  const report = await createRepositoryInventory(root, { maxFileBytes: 1024, maxTotalBytes: 2048 });
+  assert.equal(report.files[0].contentStatus, "too_large");
+  assert.equal(report.files[0].content, null);
+  assert.equal(report.summary.contentBytes, 0);
+});
