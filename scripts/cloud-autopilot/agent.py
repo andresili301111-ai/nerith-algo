@@ -698,6 +698,8 @@ def main() -> int:
                     break
                 name = call.get("function", {}).get("name")
                 args = {}
+                error_type = None
+                error_message = None
                 try:
                     args = json.loads(call.get("function", {}).get("arguments") or "{}")
                     if name == "list_files":
@@ -732,6 +734,8 @@ def main() -> int:
                               if key in {"path", "name", "query", "full_name"}}
                 history_item = {"tool": name, "input": safe_input, "success": not failed}
                 if failed:
+                    error_type = error_type or "ToolError"
+                    error_message = error_message or str(output.get("error", "Unknown tool error"))[:500]
                     history_item["error_type"] = error_type
                     history_item["error_message"] = error_message
                     signature = json.dumps(
