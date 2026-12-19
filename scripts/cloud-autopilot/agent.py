@@ -259,7 +259,7 @@ def list_files(_args: dict) -> dict:
     }
 
 def read_file(args: dict) -> dict:
-    global READ_BYTES, FILE_READ_CALLS, READ_ATTEMPTS_BYTES, FILE_READ_ATTEMPTS
+    global READ_BYTES, FILE_READ_CALLS, READ_ATTEMPT_BYTES, FILE_READ_ATTEMPTS
     path = safe_path(args.get("path"))
     cache_key = path.relative_to(ROOT).as_posix()
     cached = READ_FILE_CACHE.get(cache_key)
