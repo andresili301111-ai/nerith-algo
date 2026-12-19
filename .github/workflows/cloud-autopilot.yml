@@ -151,7 +151,7 @@ jobs:
           # Do not resume conversation state unless its matching working tree
           # can be restored. Automatic stale checkpoints safely fall back to a
           # clean cycle; explicitly requested resumes remain strict.
-          if [ -n "$RESUME_BRANCH" ] && ! git ls-remote --exit-code --heads origin "refs/heads/$RESUME_BRANCH" >/dev/null 2>&1 \
+          if { [ -z "$RESUME_BRANCH" ] || ! git ls-remote --exit-code --heads origin "refs/heads/$RESUME_BRANCH" >/dev/null 2>&1; } \
               && [ ! -s "$RUNNER_TEMP/nerith-resume/full-branch.patch" ]; then
             if [ -n "$EXPLICIT_RESUME_RUN_ID" ]; then
               echo "The explicitly selected checkpoint branch is missing and has no full-branch patch."
