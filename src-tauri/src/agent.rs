@@ -805,8 +805,8 @@ pub async fn agent_run_task(
     };
     let mut diff = GitDiff::invoke(&completed, GitDiffInput::default())
         .await
-        .map_err(|error| error.to_string())?
-        .diff;
+        .map(|result| result.diff)
+        .unwrap_or_default();
     for path in new_files {
         if let Ok(file_path) = resolve_existing(&completed.workspace, &path) {
             if let Ok(contents) = fs::read_to_string(file_path) {
