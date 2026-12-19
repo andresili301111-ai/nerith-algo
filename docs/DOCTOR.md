@@ -24,10 +24,12 @@ npm run doctor -- --json
 | Project | License | Purpose in Doctor |
 |---|---|---|
 | [Fallow](https://github.com/fallow-rs/fallow) | MIT | Static codebase intelligence: unused code/dependencies, circular imports, duplication, complexity and architecture signals. |
+| [Oxlint](https://github.com/oxc-project/oxc) | MIT | JavaScript/TypeScript linting for correctness, React, imports and accessibility. |
 | [Arbitre](https://github.com/jdx/arbitre) | MIT | GitHub Actions workflow correctness and security-policy analysis. |
 | [cargo-audit / RustSec](https://github.com/RustSec/rustsec) | Apache-2.0 OR MIT | Rust dependency vulnerability checks against RustSec advisories. |
 | [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) | MIT OR Apache-2.0 | Rust dependency advisory, duplicate-crate and source-policy checks. |
 | [Playwright](https://github.com/microsoft/playwright) | Apache-2.0 | Browser-level end-to-end regression tests. |
+| Node.js built-in test runner | Node.js | Tests the autonomous task validator and Doctor security rules without another test framework. |
 
 Tools are invoked at pinned versions in CI. Fallow's initial repository-wide findings are advisory rather than release-blocking: we must review them and establish a justified baseline before turning every pre-existing finding into a hard gate. A scanner reporting findings is not the same as a scanner failing to run; Doctor distinguishes warnings from execution failures.
 
