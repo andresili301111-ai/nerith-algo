@@ -91,7 +91,7 @@ function createCheckRecord(check, result, durationMs, status) {
 }
 
 function printCheckHeader(check) {
-  console.log("\\n" + "=".repeat(76));
+  console.log("\n" + "=".repeat(76));
   console.log("CHECK: " + check.name);
   console.log("COMMAND: " + check.command + " " + check.args.join(" "));
   console.log("=".repeat(76));
@@ -110,7 +110,7 @@ function printSpawnError(result) {
 }
 
 function printCheckResult(check, result, durationMs, status) {
-  console.log("\\n" + getStatusLabel(status) + ": " + check.name + " (" + (durationMs / 1000).toFixed(1) + "s)");
+  console.log("\n" + getStatusLabel(status) + ": " + check.name + " (" + (durationMs / 1000).toFixed(1) + "s)");
   printCheckHint(check, status);
   printSpawnError(result);
 }
