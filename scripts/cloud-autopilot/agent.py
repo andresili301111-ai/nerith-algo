@@ -641,12 +641,12 @@ def compact_messages(messages: list, report: dict) -> list:
             *messages[start:]]
 
 
-def save_checkpoint(messages: list, report: dict) -> None:
+def save_checkpoint(messages: list, report: dict, *, event_kind: str = "checkpoint_saved") -> None:
     """Persist the complete resumable conversation and append a durable audit event."""
     payload = {"version": CHECKPOINT_VERSION, "messages": messages, "report": report}
     atomic_write_json(CHECKPOINT, payload)
     append_jsonl(EVENT_LOG, {
-        "kind": "checkpoint_saved",
+        "kind": event_kind,
         "model": MODEL,
         "status": report.get("status"),
         "message_count": len(messages),
@@ -868,7 +868,7 @@ def main() -> int:
                 # for another action. A killed runner resumes after this action.
                 report["tool_calls"] = tool_call_count
                 report["tool_history"] = TOOL_HISTORY[-36:]
-                save_checkpoint(messages, report)
+                save_checkpoint(messages, report, event_kind=("tool_failed" if failed else "tool_succeeded"))
                 if consecutive_tool_errors >= 2:
                     report["status"] = "tool_error_loop"
                     report["summary"] = (
