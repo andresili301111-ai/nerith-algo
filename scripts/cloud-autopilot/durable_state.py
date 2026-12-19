@@ -35,7 +35,7 @@ def parse_retry_after(value: str | None, *, now: float | None = None) -> float |
         return None
     try:
         seconds = float(raw)
-        return max(0.0, seconds) if math.isfinite(seconds) else None
+        return seconds if math.isfinite(seconds) and seconds >= 0 else None
     except (TypeError, ValueError, OverflowError):
         pass
     try:
