@@ -20,13 +20,26 @@ test("accepts a valid task", () => {
   assert.deepEqual(validateTask(validTask()), { valid: true, errors: [] });
 });
 
-test("rejects path traversal and absolute paths", () => {
+test("rejects path traversal, absolute paths, and ambiguous separators", () => {
   assert.equal(validateTask(validTask({ allowedPaths: ["src/../../.github"] })).valid, false);
   assert.equal(validateTask(validTask({ allowedPaths: ["/tmp"] })).valid, false);
+  assert.equal(validateTask(validTask({ allowedPaths: ["src\\\\private"] })).valid, false);
 });
 
-test("rejects allowed paths that overlap forbidden paths", () => {
-  assert.equal(validateTask(validTask({ allowedPaths: ["src"], forbiddenPaths: ["src/core/trading"] })).valid, false);
+test("rejects protected paths regardless of case or parent-child overlap", () => {
+  assert.equal(validateTask(validTask({ allowedPaths: [".github/workflows"] })).valid, false);
+  assert.equal(validateTask(validTask({ allowedPaths: ["SRC/.GIT/config"] })).valid, false);
+  assert.equal(validateTask(validTask({ allowedPaths: ["node_modules/pkg"] })).valid, false);
+});
+
+test("rejects allowed paths that overlap forbidden paths across case variants", () => {
+  assert.equal(validateTask(validTask({ allowedPaths: ["src"], forbiddenPaths: ["SRC/core/trading"] })).valid, false);
+  assert.equal(validateTask(validTask({ allowedPaths: ["src/core/trading"], forbiddenPaths: ["src"] })).valid, false);
+});
+
+test("rejects unknown task and queue properties", () => {
+  assert.equal(validateTask(validTask({ command: "echo unsafe" })).valid, false);
+  assert.equal(validateQueue({ schemaVersion: 1, tasks: [], execute: true }).valid, false);
 });
 
 test("rejects excessive attempts and invalid status", () => {
@@ -64,4 +77,5 @@ test("dry-run report declares no side effects", () => {
   assert.equal(report.mode, "dry-run");
   assert.equal(report.selectedTaskId, "trading-core-audit");
   assert.equal(report.sideEffects, false);
+  assert.equal(report.engineVersion, "0.1.1");
 });
