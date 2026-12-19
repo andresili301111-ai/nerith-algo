@@ -194,6 +194,7 @@ export default function CodeEditorPage() {
 
   const openFolder = useCallback(async () => {
     if (!native) { setStatus("Open a folder in the native desktop application for filesystem access."); return; }
+    if (dirty > 0 && !window.confirm(`Discard ${dirty} unsaved file(s) and open another workspace?`)) return;
     try {
       const path = await invoke<string | null>("open_workspace");
       if (!path) return;
@@ -267,7 +268,11 @@ export default function CodeEditorPage() {
   }, [native, current, refresh]);
 
   const deleteFile = useCallback(async () => {
-    if (!native || !current || !window.confirm("Permanently delete " + current.path + "?")) return;
+    if (!native || !current) return;
+    const warning = current.dirty
+      ? "Permanently delete " + current.path + "? Unsaved changes will be lost."
+      : "Permanently delete " + current.path + "?";
+    if (!window.confirm(warning)) return;
     try {
       await invoke("delete_workspace_entry", { path: current.path });
       models.current.get(current.path)?.dispose(); models.current.delete(current.path);
@@ -300,11 +305,21 @@ export default function CodeEditorPage() {
 
   const importFile = useCallback(async (file?: File) => {
     if (!file) return;
-    const doc = { path: file.name, name: file.name, content: await file.text(), dirty: true };
-    if (native) setDocs((items) => [...items.filter((x) => x.path !== doc.path), doc]);
-    else setLocal((items) => [...items.filter((x) => x.path !== doc.path), doc]);
-    setActive(doc.path); setStatus("Imported as unsaved draft"); setError("");
-  }, [native]);
+    try {
+      const exists = native
+        ? tree.some((entry) => entry.path === file.name)
+        : local.some((entry) => entry.path === file.name);
+      if (exists && !window.confirm(`Replace the existing ${file.name} in this workspace?`)) return;
+      const doc = { path: file.name, name: file.name, content: await file.text(), dirty: true };
+      if (native) setDocs((items) => [...items.filter((item) => item.path !== doc.path), doc]);
+      else setLocal((items) => [...items.filter((item) => item.path !== doc.path), doc]);
+      setActive(doc.path);
+      setStatus("Imported as unsaved draft");
+      setError("");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not import this file.");
+    }
+  }, [native, tree, local]);
 
   const commands = [
     { label: "Open Folder", run: openFolder },
