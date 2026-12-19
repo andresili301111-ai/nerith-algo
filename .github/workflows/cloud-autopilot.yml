@@ -87,8 +87,21 @@ jobs:
             exit 0
           fi
           [[ "$RESUME_RUN_ID" =~ ^[0-9]+$ ]] || { echo "Invalid workflow run ID"; exit 1; }
+          CURRENT_WORKFLOW_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/cloud-autopilot.yml" --jq '.id')"
+          SELECTED_WORKFLOW_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RESUME_RUN_ID" --jq '.workflow_id')"
+          if [ "$SELECTED_WORKFLOW_ID" != "$CURRENT_WORKFLOW_ID" ]; then
+            echo "The selected run does not belong to the Cloud Autopilot workflow."
+            exit 1
+          fi
           mkdir -p "$RUNNER_TEMP/nerith-resume"
-          gh run download "$RESUME_RUN_ID" --repo "$GITHUB_REPOSITORY" --name nerith-autopilot-checkpoint --dir "$RUNNER_TEMP/nerith-resume"
+          if ! gh run download "$RESUME_RUN_ID" --repo "$GITHUB_REPOSITORY" --name nerith-autopilot-checkpoint --dir "$RUNNER_TEMP/nerith-resume"; then
+            if [ -z "$EXPLICIT_RESUME_RUN_ID" ]; then
+              echo "The automatically selected checkpoint artifact is unavailable; starting a fresh run."
+              exit 0
+            fi
+            echo "The explicitly selected run has no downloadable checkpoint artifact."
+            exit 1
+          fi
           if [ ! -s "$RUNNER_TEMP/nerith-resume/checkpoint.json" ]; then
             if [ -z "$EXPLICIT_RESUME_RUN_ID" ]; then
               echo "No unconsumed checkpoint exists; starting a fresh engineering cycle."
@@ -158,6 +171,8 @@ jobs:
           RESUME_BRANCH="${NERITH_RESUME_BRANCH:-}"
           RESUME_HEAD_SHA="${NERITH_RESUME_HEAD_SHA:-}"
           RESUME_PATCH="$RUNNER_TEMP/nerith-resume/full-branch.patch"
+          HAS_FULL_BRANCH_PATCH=false
+          if [ -s "$RESUME_PATCH" ]; then HAS_FULL_BRANCH_PATCH=true; fi
           if [ -n "$RESUME_BRANCH" ] && git ls-remote --exit-code --heads origin "refs/heads/$RESUME_BRANCH" >/dev/null 2>&1; then
             git fetch origin "refs/heads/$RESUME_BRANCH:refs/remotes/origin/$RESUME_BRANCH"
             REMOTE_HEAD="$(git rev-parse "origin/$RESUME_BRANCH")"
@@ -165,12 +180,26 @@ jobs:
               BRANCH="$RESUME_BRANCH"
               git switch -c "$BRANCH" "origin/$RESUME_BRANCH"
               RESUME_PATCH="$RUNNER_TEMP/nerith-resume/changes.patch"
+            elif [ -n "$RESUME_HEAD_SHA" ] && git merge-base --is-ancestor "$RESUME_HEAD_SHA" "origin/$RESUME_BRANCH"; then
+              BRANCH="$RESUME_BRANCH"
+              git switch -c "$BRANCH" "origin/$RESUME_BRANCH"
+              RESUME_PATCH="$RUNNER_TEMP/nerith-resume/changes.patch"
             else
+              if [ "$HAS_FULL_BRANCH_PATCH" != "true" ]; then
+                echo "Checkpoint branch diverged but its full-branch patch is missing; refusing a lossy resume."
+                exit 1
+              fi
               BRANCH="nerith-autopilot/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
               git switch -c "$BRANCH"
             fi
           else
             BRANCH="nerith-autopilot/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            if [ -n "$RESUME_HEAD_SHA" ] && git merge-base --is-ancestor "$RESUME_HEAD_SHA" origin/main; then
+              RESUME_PATCH="$RUNNER_TEMP/nerith-resume/changes.patch"
+            elif [ "$HAS_FULL_BRANCH_PATCH" != "true" ] && [ -n "$RESUME_HEAD_SHA" ]; then
+              echo "Checkpoint branch is missing and its full-branch patch is unavailable; refusing a lossy resume."
+              exit 1
+            fi
             git switch -c "$BRANCH"
           fi
           if [ -s "$RESUME_PATCH" ]; then
