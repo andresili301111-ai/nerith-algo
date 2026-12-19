@@ -145,7 +145,8 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
     allowed_roles = {"system", "user", "assistant", "tool"}
     pending_calls: dict[str, str] = {}
     for index, message in enumerate(messages):
-        if not isinstance(message, dict) or message.get("role") not in allowed_roles:
+        if (not isinstance(message, dict) or not isinstance(message.get("role"), str)
+                or message.get("role") not in allowed_roles):
             raise ValueError("Autopilot checkpoint contains an invalid message role")
         role = message["role"]
         content = message.get("content")
@@ -206,6 +207,7 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
     for field in ("checks", "current_change_checks"):
         for item in report.get(field) or []:
             if (not isinstance(item.get("check"), str)
+                    or item.get("check") not in {"doctor", "build", "e2e", "bundle", "diff"}
                     or not isinstance(item.get("success"), bool)):
                 raise ValueError(f"Autopilot checkpoint {field} entry is malformed")
     changed = report.get("changed") or []
@@ -244,15 +246,24 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
             raise ValueError("Autopilot checkpoint phase sequence is invalid")
         if not isinstance(history, list) or len(history) > 32:
             raise ValueError("Autopilot checkpoint phase history is invalid")
+        previous_entry = None
+        previous_sequence = 0
         for entry in history:
             if (not isinstance(entry, dict)
                     or not isinstance(entry.get("from"), str) or entry.get("from") not in phases
                     or not isinstance(entry.get("to"), str) or entry.get("to") not in phases
                     or not isinstance(entry.get("sequence"), int)
                     or isinstance(entry.get("sequence"), bool)
-                    or not isinstance(entry.get("reason"), str)
-                    or not isinstance(entry.get("timestamp"), str)):
+                    or not 1 <= entry.get("sequence") <= sequence
+                    or not isinstance(entry.get("reason"), str) or len(entry.get("reason")) > 240
+                    or not isinstance(entry.get("timestamp"), str) or len(entry.get("timestamp")) > 64):
                 raise ValueError("Autopilot checkpoint phase history entry is malformed")
+            if (entry["sequence"] <= previous_sequence
+                    or entry["to"] not in PHASE_TRANSITIONS[entry["from"]]
+                    or (previous_entry is not None and previous_entry["to"] != entry["from"])):
+                raise ValueError("Autopilot checkpoint phase history transitions are inconsistent")
+            previous_sequence = entry["sequence"]
+            previous_entry = entry
         if history and (
             history[-1].get("sequence") != sequence
             or history[-1].get("to") != phase_state["phase"]
@@ -264,6 +275,31 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
         raise ValueError("Autopilot checkpoint engineering plan is invalid")
     if plan:
         validate_plan_update(plan, plan)
+
+    signature = report.get("last_tool_error_signature")
+    if signature is not None and (not isinstance(signature, str) or len(signature) != 64):
+        raise ValueError("Autopilot checkpoint tool-error fingerprint is invalid")
+    tool_calls = report.get("tool_calls", 0)
+    if isinstance(tool_calls, bool) or not isinstance(tool_calls, int) or not 0 <= tool_calls <= 1_000_000:
+        raise ValueError("Autopilot checkpoint tool-call counter is invalid")
+    status = report.get("status")
+    if status is not None and (not isinstance(status, str) or len(status) > 64):
+        raise ValueError("Autopilot checkpoint status is invalid")
+    summary = report.get("summary")
+    if summary is not None and (not isinstance(summary, str) or len(summary) > 4000):
+        raise ValueError("Autopilot checkpoint summary is invalid")
+
+    for diagnostic in report.get("provider_diagnostics") or []:
+        if (not isinstance(diagnostic.get("category"), str)
+                or not isinstance(diagnostic.get("detail"), str)
+                or len(diagnostic.get("detail", "")) > 1800):
+            raise ValueError("Autopilot checkpoint provider diagnostic is malformed")
+        headers = diagnostic.get("headers", {})
+        if not isinstance(headers, dict) or any(
+            not isinstance(key, str) or not isinstance(value, str)
+            or len(key) > 80 or len(value) > 240 for key, value in headers.items()
+        ):
+            raise ValueError("Autopilot checkpoint provider headers are malformed")
 
     token_usage = report.get("token_usage")
     if token_usage is not None:
@@ -283,6 +319,9 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
             valid_neurons = False
         if not valid_neurons:
             raise ValueError("Autopilot checkpoint Neuron estimate is invalid")
+        source = token_usage.get("usage_source", "pending")
+        if not isinstance(source, str) or len(source) > 64:
+            raise ValueError("Autopilot checkpoint usage source is invalid")
 
     try:
         encoded_report = json.dumps(report, ensure_ascii=False, allow_nan=False)
