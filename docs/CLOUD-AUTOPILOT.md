@@ -26,7 +26,8 @@ An account owner with authority to manage the Cloudflare and GitHub accounts mus
 3. Copy the Cloudflare Account ID.
 4. In the GitHub repository, open Settings → Secrets and variables → Actions → New repository secret.
 5. Add these two repository secrets: CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN.
-6. Open Actions → NERITH Cloud Autopilot → Run workflow for the first run.
+6. In Settings → Actions → General, allow GitHub Actions to create pull requests if the repository blocks GITHUB_TOKEN pull-request creation.
+7. Open Actions → NERITH Cloud Autopilot → Run workflow for the first run.
 
 Do not put either value in source code, workflow YAML, issue comments, or chat. Do not enable billing or a paid fallback. If an account's age or terms require an adult account holder, a parent or guardian must handle account setup; do not bypass provider age rules.
 
