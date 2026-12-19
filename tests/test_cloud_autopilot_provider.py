@@ -225,7 +225,6 @@ class ProviderClassificationTests(unittest.TestCase):
             agent.TOKEN_USAGE.clear()
             agent.TOKEN_USAGE.update(original_usage)
 
-)
     def test_malformed_success_response_is_rejected_and_checkpointed(self) -> None:
         class FakeResponse:
             headers = Message()
