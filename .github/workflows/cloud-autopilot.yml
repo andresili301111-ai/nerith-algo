@@ -1,0 +1,112 @@
+name: NERITH Cloud Autopilot
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: nerith-cloud-autopilot
+  cancel-in-progress: false
+
+jobs:
+  autonomous-engineering:
+    name: Cloud AI engineering cycle
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout default branch
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install project dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run bounded cloud AI agent
+        env:
+          CLOUDFLARE_ACCOUNT_ID: \${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}
+          NERITH_REPORT_PATH: \${{ runner.temp }}/nerith-autopilot-report.json
+        run: python scripts/cloud-autopilot/agent.py
+
+      - name: Validate generated changes
+        run: |
+          npm run build
+          git diff --check
+
+      - name: Detect source changes
+        id: changes
+        run: |
+          if [ -n "$(git status --porcelain --untracked-files=all)" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Commit and open a reviewable pull request
+        if: steps.changes.outputs.changed == 'true'
+        env:
+          GH_TOKEN: \${{ github.token }}
+          REPORT_PATH: \${{ runner.temp }}/nerith-autopilot-report.json
+          REPOSITORY: \${{ github.repository }}
+        run: |
+          set -euo pipefail
+          BRANCH="nerith-autopilot/\${GITHUB_RUN_ID}"
+          git switch -c "$BRANCH"
+          git add src tests scripts docs
+          if git diff --cached --quiet; then
+            echo "No permitted source changes to publish."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore(autopilot): AI-proposed engineering improvement"
+          git -c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" push origin "HEAD:$BRANCH"
+          SUMMARY="$(python -c 'import json,os; print(json.load(open(os.environ["REPORT_PATH"], encoding="utf-8")).get("summary", "Automated engineering improvement; see workflow report."))')"
+          gh pr create \
+            --repo "$REPOSITORY" \
+            --base main \
+            --head "$BRANCH" \
+            --title "NERITH Autopilot: automated engineering improvement" \
+            --body "$(printf '## NERITH Cloud Autopilot\n\n%s\n\n### Validation\n- Cloud AI agent completed.\n- npm run build passed.\n- git diff --check passed.\n\nThis PR is intentionally not auto-merged. All repository-required checks and human review remain in force.' "$SUMMARY")"
+
+      - name: Upload agent report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nerith-cloud-autopilot-report
+          path: \${{ runner.temp }}/nerith-autopilot-report.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Write run summary
+        if: always()
+        env:
+          REPORT_PATH: \${{ runner.temp }}/nerith-autopilot-report.json
+        run: |
+          {
+            echo "## NERITH Cloud Autopilot"
+            echo ""
+            if [ -f "$REPORT_PATH" ]; then
+              python -m json.tool "$REPORT_PATH"
+            else
+              echo "No agent report was produced. Check the failed step and configured repository secrets."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
