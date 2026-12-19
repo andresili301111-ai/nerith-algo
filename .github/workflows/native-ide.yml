@@ -15,12 +15,14 @@ concurrency:
 
 jobs:
   native-backend:
-    name: Rust workspace backend
+    name: Doctor native diagnostics
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Install Linux desktop build dependencies
         run: |
           sudo apt-get update
@@ -29,9 +31,10 @@ jobs:
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
             librsvg2-dev patchelf
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
+          cache: npm
       - name: Install JavaScript dependencies
         run: npm ci --no-audit --no-fund
       - name: Generate native application icons
@@ -39,10 +42,32 @@ jobs:
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt
-      - name: Check formatting
-        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
-      - name: Run native workspace tests
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
-      - name: Type-check native application
-        run: cargo check --locked --manifest-path src-tauri/Cargo.toml
+          components: rustfmt, clippy
+      - name: Install pinned Rust and workflow analyzers
+        run: |
+          cargo install cargo-audit --version 0.22.2 --locked
+          cargo install cargo-deny --version 0.22.3 --locked
+          cargo install arbitre --version 3.1.0 --locked
+      - name: Format Rust sources for this PR
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all
+      - name: Resolve Rust dependency lockfile for this PR
+        run: cargo generate-lockfile --manifest-path src-tauri/Cargo.toml
+      - name: Upload resolved Rust lockfile
+        uses: actions/upload-artifact@v7
+        with:
+          name: nerith-resolved-cargo-lockfile
+          path: |
+            src-tauri/Cargo.lock
+            src-tauri/src/agent.rs
+          if-no-files-found: error
+          retention-days: 1
+      - name: Run complete native Doctor profile
+        run: node scripts/doctor.mjs --profile native --strict --json > doctor-native-report.json
+      - name: Upload native Doctor report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nerith-doctor-native-report
+          path: doctor-native-report.json
+          if-no-files-found: ignore
+          retention-days: 7

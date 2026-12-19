@@ -23,8 +23,30 @@ jobs:
           fetch-depth: 0
       - name: Gitleaks scan
         run: |
-          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:latest detect \
-            --source=/repo --redact --exit-code 1
+          set +e
+          docker run --rm -v "$PWD:/repo" -v "$RUNNER_TEMP:/reports" ghcr.io/gitleaks/gitleaks:latest detect \
+            --source=/repo --redact --report-format json --report-path /reports/gitleaks.json --exit-code 1
+          scan_status=$?
+          set -e
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          report = Path(os.environ["RUNNER_TEMP"]) / "gitleaks.json"
+          if report.exists():
+              findings = json.loads(report.read_text(encoding="utf-8"))
+              for item in findings:
+                  print(
+                      "Gitleaks finding: rule={rule} file={file} line={line} commit={commit}".format(
+                          rule=item.get("RuleID", "unknown"),
+                          file=item.get("File", "unknown"),
+                          line=item.get("StartLine", "unknown"),
+                          commit=item.get("Commit", "unknown"),
+                      )
+                  )
+          PY
+          exit "$scan_status"
 
   dependency-audit:
     name: Audit npm dependencies
@@ -36,4 +58,4 @@ jobs:
           node-version: 22
       - run: npm ci
       - name: Fail on high or critical npm advisories
-        run: npm audit --audit-level=high
+        run: npm audit --audit-level=moderate

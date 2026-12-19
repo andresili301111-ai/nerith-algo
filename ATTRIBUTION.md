@@ -24,3 +24,19 @@ No live exchange integration, real account balance, order execution, or trading 
 - FreqUI: https://github.com/freqtrade/frequi — GPL-3.0. Reviewed backtest result breakdowns and KPI coverage only. No source code or components are incorporated because NERITH is intended to remain proprietary.
 - OctoBot: https://github.com/Drakkar-Software/OctoBot — GPL-3.0. Reviewed its strategy, exchange-adapter and backtesting architecture only. No source code is incorporated because of the copyleft obligations and NERITH's proprietary-product direction.
 - Freqtrade Desktop: repository URL previously reviewed could not be resolved as a public repository during the current audit; excluded from code reuse until its identity, source and license can be verified.
+
+## Engineering diagnostics and quality tooling
+
+- Fallow: https://github.com/fallow-rs/fallow — MIT. Integrated as a pinned external static-analysis tool for unused code, dependency hygiene, circular imports, duplication, complexity and architecture diagnostics. No Fallow source code is copied into NERITH.
+- Arbitre: https://github.com/jdx/arbitre — MIT. Integrated as a pinned external GitHub Actions workflow linter and security-policy checker. No Arbitre source code is copied into NERITH.
+- RustSec cargo-audit: https://github.com/RustSec/rustsec — Apache-2.0 OR MIT. Integrated as a pinned external Rust dependency advisory scanner. No source code is copied into NERITH.
+- cargo-deny: https://github.com/EmbarkStudios/cargo-deny — MIT OR Apache-2.0. Integrated as a pinned external Rust dependency policy checker. No source code is copied into NERITH.
+- Playwright: https://github.com/microsoft/playwright — Apache-2.0. Used for browser regression testing through its published package; no Playwright source code is copied into NERITH.
+- Oxlint: https://github.com/oxc-project/oxc — MIT. Integrated as a pinned external JavaScript/TypeScript linter. No Oxlint source code is copied into NERITH.
+
+
+## Embedded AI engineering agent
+
+- Goose Open Intelligence Kit (oi-kit): https://github.com/aaif-goose/goose — Apache-2.0. NERITH links the published Rust crates `oi-kit-agent`, `oi-kit-provider-types`, and `oi-kit-providers` (pinned to `0.1.0-alpha.16`) for the agent state machine, tool dispatch, provider abstraction, streaming inference and Ollama integration. NERITH supplies its own workspace tools, task policy, Tauri commands, session lifecycle and interface; Goose's desktop UI and unrestricted shell tool are not embedded.
+- Aider: https://github.com/Aider-AI/aider — Apache-2.0. Reviewed for the read-map-edit-lint-test-repair workflow. No Aider source code is copied into NERITH.
+- mini-SWE-agent: https://github.com/SWE-agent/mini-swe-agent — MIT. Reviewed for a compact, bounded tool-loop design. No mini-SWE-agent source code is copied into NERITH.
