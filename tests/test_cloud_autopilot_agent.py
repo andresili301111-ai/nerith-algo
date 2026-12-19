@@ -801,6 +801,7 @@ class DurableAutopilotStateTests(unittest.TestCase):
         self.assertIn("CURRENT_WORKFLOW_ID", workflow)
         self.assertIn("SELECTED_WORKFLOW_ID", workflow)
         self.assertIn('AGENT_STATUS" = "invalid_checkpoint"', workflow)
+        self.assertIn("CHECKPOINT_SAVED=false", workflow)
         self.assertIn("git merge-base --is-ancestor", workflow)
         self.assertIn("GIT binary patch", workflow)
         self.assertIn("120000|160000", workflow)
