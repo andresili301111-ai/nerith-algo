@@ -36,7 +36,7 @@ No third-party source code was copied into NERITH by this change. The implementa
 - Increase the bounded transient attempt window to five attempts with exponential waits when the provider supplies no hint. If the provider continues refusing requests, or asks for a wait longer than the runner should occupy, save a checkpoint and defer rather than mark the agent as broken.
 - Persist `provider_not_before_epoch` and refuse to issue another inference request before that time, including on a manual resume.
 - Defer transient 5xx and transport failures after bounded retries instead of treating them as a completed engineering failure.
-- Let a manual workflow dispatch automatically restore the latest unconsumed checkpoint when no new task is supplied. An explicit `resume_run_id` remains supported; a non-empty new task starts a fresh run unless a run ID is explicitly supplied.
+- Let a manual workflow dispatch restore a checkpoint from the immediately preceding Cloud Autopilot run when no new task is supplied. This avoids reviving stale artifacts from older runs. An explicit `resume_run_id` remains supported; a non-empty new task starts a fresh run unless a run ID is explicitly supplied.
 - Run all `test_cloud_autopilot_*.py` regression suites in the workflow, including the new provider-classification, redaction, reset-header, and deferral tests.
 
 ## Preserved constraints and limitations
