@@ -145,7 +145,7 @@ export default function CodeEditorPage() {
     if (!host.current) return;
     const instance = monaco.editor.create(host.current, {
       theme: "vs-dark", automaticLayout: true, fontSize: 13,
-      fontFamily: "'DM Mono', Consolas, monospace", lineHeight: 21,
+      fontFamily: "'SFMono-Regular', Consolas, monospace", lineHeight: 21,
       minimap: { enabled: true }, lineNumbers: "on", tabSize: 4,
       insertSpaces: true, wordWrap: "off", scrollBeyondLastLine: false,
       bracketPairColorization: { enabled: true }, folding: true,
