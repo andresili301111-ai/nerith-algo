@@ -873,7 +873,7 @@ def main() -> int:
                 if phase_target:
                     report["phase_state"] = transition_phase(
                         report.get("phase_state"), phase_target,
-                        f"{name}: {error_message or output.get(chr(115)+chr(117)+chr(99)+chr(99)+chr(101)+chr(115)+chr(115))}"
+                        f"{name}: {error_message or ('completed' if not failed else 'failed')}"
                     )
                 report["last_tool_error_signature"] = last_tool_error_signature
                 report["consecutive_tool_errors"] = consecutive_tool_errors
