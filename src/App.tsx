@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
 import { Activity, Bot, Code2, Info, Database, LayoutDashboard, LineChart, Settings2, SlidersHorizontal, X } from "lucide-react";
 import StrategiesPage from "./features/strategies/StrategiesPage";
 import StrategyBuilder from "./features/strategies/StrategyBuilder";
@@ -9,8 +9,9 @@ const CodeEditorPage = lazy(() => import("./features/code-editor/CodeEditorPage"
 
 type Page = "Overview" | "Strategies" | "Builder" | "AI Agent" | "Bots" | "Markets" | "Backtesting" | "Integrations" | "Settings";
 type StrategyTab = "library" | "code";
+type NavigationSection = "WORKSPACE" | "SYSTEM";
 
-const navigation: { label: Page; icon: typeof LayoutDashboard; section: "WORKSPACE" | "SYSTEM" }[] = [
+const navigation: { label: Page; icon: typeof LayoutDashboard; section: NavigationSection }[] = [
   { label: "Overview", icon: LayoutDashboard, section: "WORKSPACE" },
   { label: "Strategies", icon: LineChart, section: "WORKSPACE" },
   { label: "Builder", icon: SlidersHorizontal, section: "WORKSPACE" },
@@ -46,16 +47,8 @@ function App() {
           <div className="workspace-copy"><strong>Personal workspace</strong><span>Local environment</span></div>
         </div>
         <nav className="side-nav" aria-label="Main navigation">
-          <div className="nav-section">WORKSPACE</div>
-          {navigation.filter(item => item.section === "WORKSPACE").map(item => {
-            const Icon = item.icon;
-            return <button key={item.label} className={`nav-item ${page === item.label ? "active" : ""}`} onClick={() => choosePage(item.label)}><Icon size={19} /><span>{item.label}</span></button>;
-          })}
-          <div className="nav-section system-label">SYSTEM</div>
-          {navigation.filter(item => item.section === "SYSTEM").map(item => {
-            const Icon = item.icon;
-            return <button key={item.label} className={`nav-item ${page === item.label ? "active" : ""}`} onClick={() => choosePage(item.label)}><Icon size={19} /><span>{item.label}</span></button>;
-          })}
+          <NavigationGroup section="WORKSPACE" page={page} onSelect={choosePage} />
+          <NavigationGroup section="SYSTEM" page={page} onSelect={choosePage} />
         </nav>
         <div className="sidebar-bottom">
           <div className="engine-status-card"><span className="status-dot" /><div><strong>Execution unavailable</strong><span>No trading runtime is connected</span></div></div>
@@ -70,17 +63,38 @@ function App() {
         </header>
 
         <div className="page-content">
-          {page === "Overview" ? <Overview /> :
-            page === "Strategies" ? <StrategyWorkspace activeTab={strategyTab} onTabChange={setStrategyTab} /> :
-            page === "Builder" ? <StrategyBuilder /> :
-            page === "AI Agent" ? <AgentPage /> :
-            page === "Backtesting" ? <BacktestingPage /> :
-            <ModulePage page={page} />}
+          {renderPage(page, strategyTab, setStrategyTab)}
           <footer className="page-footer"><span>NERITH ALGO <span className="footer-separator">/</span> VERSION 0.2.0</span><span>Local workspace</span></footer>
         </div>
       </main>
     </div>
   );
+}
+
+function NavigationGroup({ section, page, onSelect }: { section: NavigationSection; page: Page; onSelect: (next: Page) => void }) {
+  const items = navigation.filter(item => item.section === section);
+  return <>
+    <div className={section === "SYSTEM" ? "nav-section system-label" : "nav-section"}>{section}</div>
+    {items.map(item => {
+      const Icon = item.icon;
+      return <button key={item.label} className={`nav-item ${page === item.label ? "active" : ""}`} onClick={() => onSelect(item.label)}><Icon size={19} /><span>{item.label}</span></button>;
+    })}
+  </>;
+}
+
+function renderPage(page: Page, strategyTab: StrategyTab, setStrategyTab: (tab: StrategyTab) => void): ReactNode {
+  const pages: Record<Page, ReactNode> = {
+    Overview: <Overview />,
+    Strategies: <StrategyWorkspace activeTab={strategyTab} onTabChange={setStrategyTab} />,
+    Builder: <StrategyBuilder />,
+    "AI Agent": <AgentPage />,
+    Bots: <ModulePage page="Bots" />,
+    Markets: <ModulePage page="Markets" />,
+    Backtesting: <BacktestingPage />,
+    Integrations: <ModulePage page="Integrations" />,
+    Settings: <ModulePage page="Settings" />,
+  };
+  return pages[page];
 }
 
 function Overview() {
