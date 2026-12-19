@@ -13,7 +13,7 @@ npm run doctor -- --profile native --strict
 ```
 
 - `frontend`: TypeScript/production build, bundle budget, Playwright regression tests, autonomous-engine tests, Fallow codebase analysis, and npm advisory audit.
-- `native`: Rust formatting, tests, all-target/all-feature compilation, Clippy, RustSec audit, cargo-deny policy checks, and GitHub Actions workflow linting with Arbitre.
+- `native`: Rust formatting, tests, all-target/all-feature compilation, Clippy, RustSec audit, cargo-deny advisory, duplicate-dependency, source and license-policy checks, and GitHub Actions workflow linting with Arbitre.
 - `all`: both profiles.
 - `--strict`: missing optional native tools become failures. CI uses strict mode so a missing scanner cannot silently turn into a green check.
 
