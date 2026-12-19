@@ -472,5 +472,20 @@ class ProviderClassificationTests(unittest.TestCase):
             with self.subTest(secret=secret):
                 self.assertNotIn(secret, detail)
 
+    def test_checkpoint_rejects_malformed_tool_and_retry_diagnostics(self) -> None:
+        messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "task"}]
+        bad_history = {
+            "version": 1, "messages": messages,
+            "report": {"tool_history": [{"tool": "read_file", "success": True, "input": {"path": ["bad"]}}]},
+        }
+        with self.assertRaisesRegex(ValueError, "tool history entry"):
+            durable_state.validate_checkpoint(bad_history, 1)
+        bad_retry = {
+            "version": 1, "messages": messages,
+            "report": {"provider_retry": {"delay_seconds": float("nan"), "not_before_utc": "bad"}},
+        }
+        with self.assertRaisesRegex(ValueError, "provider retry state is invalid"):
+            durable_state.validate_checkpoint(bad_retry, 1)
+
 if __name__ == "__main__":
     unittest.main()
