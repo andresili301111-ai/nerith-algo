@@ -694,7 +694,10 @@ def save_checkpoint(messages: list, report: dict, *, event_kind: str = "checkpoi
         "message_count": len(messages),
         "tool_calls": report.get("tool_calls", 0),
         "changed": sorted(set(report.get("changed", []))),
-        "last_tool": (report.get("tool_history") or [])[-1] if report.get("tool_history") else None,
+        "last_tool": ({key: (report.get("tool_history") or [])[-1][key]
+                       for key in ("tool", "success", "error_type")
+                       if key in (report.get("tool_history") or [])[-1]}
+                      if report.get("tool_history") else None),
         "consecutive_tool_errors": report.get("consecutive_tool_errors", 0),
         "phase_state": report.get("phase_state", {"phase": "planning", "sequence": 0}),
     })
