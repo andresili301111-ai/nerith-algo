@@ -43,4 +43,4 @@ Tools are invoked at pinned versions in CI. Fallow's initial repository-wide fin
 
 ## CI behavior
 
-The frontend profile runs in the main CI validation workflow. The native profile runs in the Rust/native workflow after installing pinned analyzers. Both workflows use read-only repository permissions. The Doctor report is evidence for engineering decisions, not a substitute for human review.
+The frontend profile runs in the main CI validation workflow. The native profile runs in the Rust/native workflow after installing pinned analyzers. Both workflows use read-only repository permissions and publish the machine-readable Doctor JSON report as a short-lived workflow artifact. The report is evidence for engineering decisions, not a substitute for human review.
