@@ -66,6 +66,43 @@ const defaultEdges: Edge[] = [
   { id: "e-condition-output", source: "condition", sourceHandle: "output", target: "output" },
 ];
 
+function upgradeLegacyFlow(snapshot: { nodes: Node[]; edges: Edge[] }) {
+  const nodes = snapshot.nodes.map((node) => ({ ...node, position: { ...node.position }, data: { ...node.data } }));
+  const edges = snapshot.edges.map((edge) => ({ ...edge }));
+  const condition = nodes.find((node) =>
+    node.id === "condition" &&
+    node.type !== "condition" &&
+    typeof node.data.label === "string" &&
+    node.data.label.includes("Cross above")
+  );
+  if (!condition) return { nodes, edges, changed: false };
+
+  const market = nodes.find((node) => node.id === "market");
+  let slow = nodes.find((node) => node.id === "indicator-slow");
+  if (!slow && market) {
+    slow = {
+      id: "indicator-slow",
+      type: "default",
+      position: { x: Math.max(40, condition.position.x - 310), y: condition.position.y + 180 },
+      data: { label: "Indicator · SMA 50" },
+    };
+    nodes.push(slow);
+  }
+
+  condition.type = "condition";
+  condition.data = { ...condition.data, label: "Cross above", fastLabel: "Fast SMA", slowLabel: "Slow SMA" };
+  const incoming = edges.find((edge) => edge.target === condition.id);
+  if (incoming) incoming.targetHandle = "fast";
+  const outgoing = edges.find((edge) => edge.source === condition.id);
+  if (outgoing) outgoing.sourceHandle = "output";
+
+  if (market && slow) {
+    edges.push({ id: "e-market-slow-legacy-v1", source: market.id, target: slow.id });
+    edges.push({ id: "e-slow-condition-legacy-v1", source: slow.id, target: condition.id, targetHandle: "slow" });
+  }
+  return { nodes, edges, changed: true };
+}
+
 function isFlowSnapshot(value: unknown): value is { nodes: Node[]; edges: Edge[] } {
   if (!value || typeof value !== "object") return false;
   const snapshot = value as { nodes?: unknown; edges?: unknown };
@@ -121,8 +158,10 @@ export default function StrategyBuilder() {
       if (!raw) return;
       const parsed: unknown = JSON.parse(raw);
       if (isFlowSnapshot(parsed)) {
-        setNodes(parsed.nodes);
-        setEdges(parsed.edges);
+        const upgraded = upgradeLegacyFlow(parsed);
+        setNodes(upgraded.nodes);
+        setEdges(upgraded.edges);
+        if (upgraded.changed) localStorage.setItem(KEY, JSON.stringify({ nodes: upgraded.nodes, edges: upgraded.edges }));
       }
     } catch {
       setSaveError("Could not read the saved flow. Reset it or clear the damaged local data.");
