@@ -27,6 +27,14 @@ from pathlib import Path
 from typing import Any
 
 
+def _reject_nonfinite_json_constant(value: str):
+    raise ValueError(f"Non-finite JSON number is not permitted: {value}")
+
+
+def _strict_json_loads(value):
+    return json.loads(value, parse_constant=_reject_nonfinite_json_constant)
+
+
 def parse_retry_after(value: str | None, *, now: float | None = None) -> float | None:
     """Parse Retry-After as finite delta-seconds or HTTP-date."""
     if value is None:
@@ -198,8 +206,8 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
                         or not isinstance(call["function"].get("arguments"), str)):
                     raise ValueError("Autopilot checkpoint contains malformed assistant tool calls")
                 try:
-                    arguments = json.loads(call["function"]["arguments"])
-                except (TypeError, ValueError) as error:
+                    arguments = _strict_json_loads(call["function"]["arguments"])
+                except (TypeError, ValueError, RecursionError) as error:
                     raise ValueError("Autopilot checkpoint contains invalid tool-call JSON") from error
                 if not isinstance(arguments, dict):
                     raise ValueError("Autopilot checkpoint tool-call arguments must be objects")
@@ -341,7 +349,7 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
 
     try:
         encoded_report = json.dumps(report, ensure_ascii=False, allow_nan=False)
-    except (TypeError, ValueError, OverflowError) as error:
+    except (TypeError, ValueError, OverflowError, RecursionError) as error:
         raise ValueError("Autopilot checkpoint report contains non-JSON values") from error
     if len(encoded_report.encode("utf-8")) > 1_000_000:
         raise ValueError("Autopilot checkpoint report exceeds the safe size limit")
@@ -568,8 +576,8 @@ def extract_provider_error_detail(body: str, *, limit: int = 1800) -> str:
         raise ValueError("Provider diagnostic limit must be between 1 and 10000")
     raw = str(body or "")[:100_000]
     try:
-        payload = json.loads(raw)
-    except (TypeError, ValueError):
+        payload = _strict_json_loads(raw)
+    except (TypeError, ValueError, RecursionError):
         payload = None
 
     fragments: list[str] = []
