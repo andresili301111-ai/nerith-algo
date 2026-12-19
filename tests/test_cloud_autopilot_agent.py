@@ -345,5 +345,37 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         self.assertNotIn("CLOUDFLARE_ACCOUNT_ID", child_env)
 
 
-if __name__ == "__main__":
+
+    def test_read_file_caches_unchanged_files_without_spending_budget(self) -> None:
+        path = agent.ROOT / "src" / "cached.ts"
+        path.write_text("export const cached = true;\\n", encoding="utf-8")
+        first = agent.read_file({"path": "src/cached.ts"})
+        self.assertEqual(agent.FILE_READ_CALLS, 1)
+        agent.FILE_READ_CALLS = agent.MAX_FILE_READ_CALLS
+        second = agent.read_file({"path": "src/cached.ts"})
+        self.assertEqual(second, first)
+        self.assertEqual(agent.FILE_READ_CALLS, agent.MAX_FILE_READ_CALLS)
+
+    def test_write_invalidates_cached_file_content(self) -> None:
+        path = agent.ROOT / "src" / "cached.ts"
+        path.write_text("export const value = 1;\\n", encoding="utf-8")
+        first = agent.read_file({"path": "src/cached.ts"})
+        agent.write_file({
+            "path": "src/cached.ts",
+            "content": "export const value = 2;\\n",
+            "expected_sha256": first["sha256"],
+        })
+        second = agent.read_file({"path": "src/cached.ts"})
+        self.assertNotEqual(second["sha256"], first["sha256"])
+        self.assertIn("value = 2", second["content"])
+
+    def test_secret_scanner_does_not_flag_risk_based_prose(self) -> None:
+        self.assertFalse(agent.looks_secret(
+            "The paper exchange uses risk-based position sizing."
+        ))
+
+    def test_secret_scanner_detects_token_shaped_secret_not_generic_sk_hyphen(self) -> None:
+        self.assertTrue(agent.looks_secret("credential = sk-" + "A" * 24))
+        self.assertFalse(agent.looks_secret("risk-based position sizing"))
+\n\nif __name__ == "__main__":
     unittest.main()
