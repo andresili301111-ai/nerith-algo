@@ -495,5 +495,29 @@ class ProviderClassificationTests(unittest.TestCase):
                 {"version": 1, "messages": messages, "report": {}}, 1
             )
 
+    def test_provider_rejects_non_function_tool_call_type(self) -> None:
+        payload = json.dumps({"success": True, "result": {"choices": [{
+            "message": {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "call", "type": "custom", "function": {
+                    "name": "read_file", "arguments": "{}"
+                }}
+            ]}
+        }]}}).encode()
+        class FakeResponse:
+            headers = Message()
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+            def read(self, _limit): return payload
+        with mock.patch.object(agent, "load_usage_ledger"), \
+             mock.patch.object(agent, "compact_messages", return_value=[]), \
+             mock.patch.object(agent, "completion_budget", return_value=64), \
+             mock.patch.object(agent, "save_checkpoint") as checkpoint, \
+             mock.patch.object(agent.urllib.request, "urlopen", return_value=FakeResponse()):
+            with self.assertRaisesRegex(RuntimeError, "tool call structure or ID is invalid"):
+                agent.call_model(
+                    [{"role": "system", "content": "s"}, {"role": "user", "content": "task"}], {}
+                )
+            checkpoint.assert_called_once()
+
 if __name__ == "__main__":
     unittest.main()
