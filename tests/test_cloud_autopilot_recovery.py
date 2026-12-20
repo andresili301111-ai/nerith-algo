@@ -69,5 +69,23 @@ class CloudAutopilotRecoveryTests(unittest.TestCase):
         self.assertIn("different safe text file", hint)
 
 
+    def test_edit_file_internal_read_does_not_consume_model_read_budget(self) -> None:
+        path = agent.ROOT / "src" / "sample.ts"
+        path.write_text("const value = 1;\\n", encoding="utf-8")
+        digest = __import__("hashlib").sha256(path.read_bytes()).hexdigest()
+        visible_reads = agent.FILE_READ_CALLS
+        internal_reads = agent.INTERNAL_EDIT_READS
+        result = agent.edit_file({
+            "path": "src/sample.ts",
+            "old_text": "value = 1",
+            "new_text": "value = 2",
+            "expected_sha256": digest,
+        })
+        self.assertEqual(path.read_text(encoding="utf-8"), "const value = 2;\\n")
+        self.assertEqual(agent.FILE_READ_CALLS, visible_reads)
+        self.assertEqual(agent.INTERNAL_EDIT_READS, internal_reads + 1)
+        self.assertEqual(result["replacements"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
