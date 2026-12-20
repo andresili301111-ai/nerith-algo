@@ -281,6 +281,10 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
             agent.normalize_write_content(None)
         with self.assertRaisesRegex(ValueError, "Missing write_file content"):
             agent.normalize_write_content("  \n\t  ")
+        with self.assertRaisesRegex(ValueError, "Missing write_file content"):
+            agent.normalize_write_content([])
+        with self.assertRaisesRegex(ValueError, "Missing write_file content"):
+            agent.normalize_write_content({"type": "text", "text": "  "})
         hint = agent.tool_recovery_hint("write_file", "ValueError", "Missing write_file content")
         self.assertIn("Do not call write_file again", hint)
         self.assertIn("edit_file", hint)
