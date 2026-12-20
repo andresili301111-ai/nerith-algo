@@ -117,7 +117,8 @@ const tests = [
         return new Response(JSON.stringify({ retCode: 0, result: { list: firstPage } }), { status: 200 });
       }
       assert.equal(parsed.searchParams.get("limit"), "1");
-      assert.equal(Number(parsed.searchParams.get("end")), base);
+      // Bybit end is inclusive: the candle opening at `base` is covered through the end of that interval.
+      assert.equal(Number(parsed.searchParams.get("end")), base + interval - 1);
       calls += 1;
       return new Response(JSON.stringify({ retCode: 0, result: { list: [[String(base), "100", "102", "99", "101", "12", "1212"]] } }), { status: 200 });
     };
