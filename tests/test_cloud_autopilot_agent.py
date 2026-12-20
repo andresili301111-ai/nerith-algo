@@ -1051,5 +1051,25 @@ class DurableAutopilotStateTests(unittest.TestCase):
         self.assertEqual(caught.exception.diagnostic["category"], "network_outcome_unknown")
         self.assertEqual(report["provider_diagnostics"][-1]["category"], "network_outcome_unknown")
 
+
+    def test_prior_iteration_context_is_compact_and_excludes_file_contents(self) -> None:
+        reports_path = Path(self.temp_dir.name) / "prior-reports.json"
+        reports_path.write_text(json.dumps([{
+            "iteration": 1,
+            "status": "finished",
+            "summary": "Implemented a completed milestone",
+            "changed": ["src/feature.ts"],
+            "plan": [{"id": "T1", "status": "done"}],
+            "checks": [{"check": "doctor", "success": True}],
+            "private_file_content": "must not be copied",
+        }]), encoding="utf-8")
+        with mock.patch.dict(os.environ, {"NERITH_PRIOR_REPORTS_PATH": str(reports_path)}):
+            context = agent.load_prior_iteration_context()
+        self.assertIn("Implemented a completed milestone", context)
+        self.assertIn("src/feature.ts", context)
+        self.assertIn("T1", context)
+        self.assertNotIn("must not be copied", context)
+        self.assertLessEqual(len(context), 8_000)
+
 if __name__ == "__main__":
     unittest.main()
