@@ -16,9 +16,9 @@ class ContextOptimizerTests(unittest.TestCase):
     def test_exact_duplicate_tool_result_keeps_latest_full_copy(self) -> None:
         payload = "compiler output: " + ("same diagnostic line\n" * 80)
         messages = [
-            {"role": "assistant", "tool_calls": [{"id": "call-1"}]},
+            {"role": "assistant", "tool_calls": [{"id": "call-1", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]},
             {"role": "tool", "tool_call_id": "call-1", "content": payload},
-            {"role": "assistant", "tool_calls": [{"id": "call-2"}]},
+            {"role": "assistant", "tool_calls": [{"id": "call-2", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]},
             {"role": "tool", "tool_call_id": "call-2", "content": payload},
         ]
 
@@ -36,7 +36,9 @@ class ContextOptimizerTests(unittest.TestCase):
     def test_duplicate_threshold_is_measured_in_utf8_bytes(self) -> None:
         payload = "é" * 250  # 500 UTF-8 bytes
         messages = [
+            {"role": "assistant", "tool_calls": [{"id": "a", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]},
             {"role": "tool", "tool_call_id": "a", "content": payload},
+            {"role": "assistant", "tool_calls": [{"id": "b", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]},
             {"role": "tool", "tool_call_id": "b", "content": payload},
         ]
         default_result, default_stats = optimize_tool_results(messages)
@@ -50,7 +52,9 @@ class ContextOptimizerTests(unittest.TestCase):
         first = "A" * 700
         second = "A" * 699 + "B"
         messages = [
+            {"role": "assistant", "tool_calls": [{"id": "a", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]},
             {"role": "tool", "tool_call_id": "a", "content": first},
+            {"role": "assistant", "tool_calls": [{"id": "b", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]},
             {"role": "tool", "tool_call_id": "b", "content": second},
         ]
         optimized, stats = optimize_tool_results(messages)
