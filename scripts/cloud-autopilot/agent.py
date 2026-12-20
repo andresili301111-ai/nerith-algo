@@ -31,7 +31,8 @@ CHECKPOINT = pathlib.Path(os.environ.get("NERITH_CHECKPOINT_PATH", "/tmp/nerith-
 EVENT_LOG = pathlib.Path(os.environ.get("NERITH_EVENT_LOG_PATH", str(CHECKPOINT.with_suffix(".events.jsonl"))))
 CHECKPOINT_VERSION = 1
 TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0, "estimated_prompt_tokens": 0,
-               "estimated_neurons": 0.0, "requests": 0, "usage_source": "pending", "provider_quota_exhausted": False}
+               "estimated_neurons": 0.0, "requests": 0, "usage_source": "pending", "provider_quota_exhausted": False,
+               "request_accounting": []}
 MAX_PROMPT_TOOL_CYCLES = 3
 MAX_COMPLETION_TOKENS = 1200
 MAX_PROVIDER_ATTEMPTS = 5
@@ -848,7 +849,8 @@ def load_usage_ledger() -> None:
     if USAGE_LEDGER.is_symlink():
         TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0,
                        "estimated_prompt_tokens": 0, "estimated_neurons": 0.0,
-                       "requests": 0, "usage_source": "pending", "provider_quota_exhausted": False}
+                       "requests": 0, "usage_source": "pending", "provider_quota_exhausted": False,
+                       "request_accounting": []}
         save_usage_ledger()
         return
     if USAGE_LEDGER.is_file():
@@ -879,13 +881,20 @@ def load_usage_ledger() -> None:
                 restored["estimated_neurons"] = float(neurons)
                 restored["usage_source"] = source
                 restored["provider_quota_exhausted"] = quota_exhausted
+                history = saved.get("request_accounting", [])
+                if not isinstance(history, list) or len(history) > 100:
+                    raise ValueError("Invalid request accounting history")
+                restored["request_accounting"] = [
+                    item for item in history if isinstance(item, dict)
+                ][-100:]
                 TOKEN_USAGE.update(restored)
                 return
         except (OSError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
             pass
     TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0,
                    "estimated_prompt_tokens": 0, "estimated_neurons": 0.0,
-                   "requests": 0, "usage_source": "pending", "provider_quota_exhausted": False}
+                   "requests": 0, "usage_source": "pending", "provider_quota_exhausted": False,
+                   "request_accounting": []}
     save_usage_ledger()
 
 
@@ -1144,6 +1153,36 @@ def reject_provider_payload(messages: list, report: dict, reason: str) -> None:
     raise RuntimeError("Cloudflare AI returned an invalid response: " + str(reason)[:500])
 
 
+def request_composition(request_messages: list) -> dict:
+    """Return size-only diagnostics for assistant content, tool arguments and extra fields."""
+    assistant_text = tool_call_args = assistant_extra = 0
+    for item in request_messages:
+        if not isinstance(item, dict) or item.get("role") != "assistant":
+            continue
+        assistant_text += len(str(item.get("content") or ""))
+        for call in item.get("tool_calls") or []:
+            function = call.get("function") if isinstance(call, dict) else None
+            if isinstance(function, dict):
+                tool_call_args += len(str(function.get("arguments", "")))
+        for key, value in item.items():
+            if key not in ("role", "content", "tool_calls") and value is not None:
+                assistant_extra += len(json.dumps(value, ensure_ascii=False))
+    return {
+        "assistant_text_chars": assistant_text,
+        "tool_call_argument_chars": tool_call_args,
+        "assistant_extra_field_chars": assistant_extra,
+    }
+
+
+def provider_cached_tokens(usage: dict) -> int | None:
+    """Return provider-reported cached prompt tokens, or None when absent/invalid."""
+    details = usage.get("prompt_tokens_details") if isinstance(usage, dict) else None
+    value = details.get("cached_tokens") if isinstance(details, dict) else None
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 100_000_000:
+        return None
+    return value
+
+
 def call_model(messages: list, report: dict) -> dict:
     # A long run may cross 00:00 UTC; refresh the ledger before every inference.
     load_usage_ledger()
@@ -1157,6 +1196,21 @@ def call_model(messages: list, report: dict) -> dict:
     request_messages = compact_messages(messages, report)
     request_messages, context_stats = optimize_tool_results(request_messages)
     report["context_optimization"] = context_stats
+    prompt_profile = {
+        "message_count": len(request_messages),
+        "system_chars": sum(len(str(item.get("content", ""))) for item in request_messages
+                            if item.get("role") == "system"),
+        "task_chars": sum(len(str(item.get("content", ""))) for item in request_messages[:2]),
+        "history_chars": sum(len(str(item.get("content", ""))) for item in request_messages[2:]),
+        "tool_result_chars": sum(len(str(item.get("content", ""))) for item in request_messages
+                                 if item.get("role") == "tool"),
+        "tool_schema_bytes": len(json.dumps(TOOLS, ensure_ascii=False, separators=(",", ":")).encode("utf-8")),
+        "context_chars_saved": int(context_stats.get("chars_saved", 0)),
+        "normalized_json_duplicates": int(context_stats.get("normalized_json_duplicates", 0)),
+        "file_duplicates": int(context_stats.get("file_duplicates", 0)),
+        "superseded_check_outputs": int(context_stats.get("superseded_check_outputs", 0)),
+        **request_composition(request_messages),
+    }
     payload_body = {"model": MODEL, "messages": request_messages, "tools": TOOLS,
                     "tool_choice": "auto", "parallel_tool_calls": False,
                     "max_completion_tokens": MAX_COMPLETION_TOKENS, "temperature": 0.12}
@@ -1172,6 +1226,24 @@ def call_model(messages: list, report: dict) -> dict:
         reservation = reserve_neuron_usage(prompt_estimate, completion_limit)
         TOKEN_USAGE["estimated_prompt_tokens"] += prompt_estimate
         TOKEN_USAGE["requests"] = int(TOKEN_USAGE.get("requests", 0)) + 1
+        accounting = {
+            **prompt_profile,
+            "attempt": attempt + 1,
+            "request_payload_bytes": len(encoded),
+            "estimated_prompt_tokens": prompt_estimate,
+            "completion_token_limit": completion_limit,
+            "reserved_neurons": round(float(reservation), 4),
+            "actual_prompt_tokens": None,
+            "actual_completion_tokens": None,
+            "usage_source": "pending",
+        }
+        history = TOKEN_USAGE.setdefault("request_accounting", [])
+        if not isinstance(history, list):
+            history = []
+            TOKEN_USAGE["request_accounting"] = history
+        history.append(accounting)
+        del history[:-100]
+        report["request_accounting"] = history
         save_usage_ledger()
         request = urllib.request.Request(url, data=encoded, headers={
             "Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json",
@@ -1291,6 +1363,13 @@ def call_model(messages: list, report: dict) -> dict:
                 billed_completion = estimate_completion_tokens(message)
                 TOKEN_USAGE["usage_source"] = "byte_estimate_fallback"
             settle_neuron_usage(reservation, billed_prompt, billed_completion)
+            accounting["actual_prompt_tokens"] = billed_prompt
+            accounting["actual_completion_tokens"] = billed_completion
+            accounting["actual_neurons"] = round(estimate_neurons(billed_prompt, billed_completion), 4)
+            accounting["usage_source"] = TOKEN_USAGE["usage_source"]
+            if valid_usage:
+                accounting["provider_cached_prompt_tokens"] = provider_cached_tokens(usage)
+            report["request_accounting"] = TOKEN_USAGE.get("request_accounting", [])[-100:]
             save_usage_ledger()
             report["token_usage"] = TOKEN_USAGE
             report.pop("provider_not_before_epoch", None)
