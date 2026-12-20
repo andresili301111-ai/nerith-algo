@@ -2,7 +2,7 @@
 
 ## Status
 
-This change establishes the **role registry and operating contract** for 20 specialist agents plus one chief coordinator. It is the configuration foundation, not a claim that 21 independent model sessions are already running. The current Cloud Autopilot still has one model conversation; runtime dispatch, per-agent inference accounting, and isolated parallel workspaces are follow-up implementation work.
+This change establishes the **role registry and operating contract** for 20 specialist roles plus one chief coordinator, and adds a first-stage dispatcher that creates separate, read-only advisory model contexts for a bounded subset of specialists. It does not create 21 simultaneous coding agents: the coordinator remains the only repository writer, and parallel implementation workers are follow-up work.
 
 ## Specialist roster
 
