@@ -16,9 +16,9 @@ class ContextOptimizerTests(unittest.TestCase):
     def test_exact_duplicate_tool_result_keeps_latest_full_copy(self) -> None:
         payload = "compiler output: " + ("same diagnostic line\n" * 80)
         messages = [
-            {"role": "assistant", "tool_calls": [{"id": "call-1"}]},
+            {"role": "assistant", "tool_calls": [{"id": "call-1", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]},
             {"role": "tool", "tool_call_id": "call-1", "content": payload},
-            {"role": "assistant", "tool_calls": [{"id": "call-2"}]},
+            {"role": "assistant", "tool_calls": [{"id": "call-2", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]},
             {"role": "tool", "tool_call_id": "call-2", "content": payload},
         ]
 
@@ -36,7 +36,9 @@ class ContextOptimizerTests(unittest.TestCase):
     def test_duplicate_threshold_is_measured_in_utf8_bytes(self) -> None:
         payload = "é" * 250  # 500 UTF-8 bytes
         messages = [
+            {"role": "assistant", "tool_calls": [{"id": "a", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]},
             {"role": "tool", "tool_call_id": "a", "content": payload},
+            {"role": "assistant", "tool_calls": [{"id": "b", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]},
             {"role": "tool", "tool_call_id": "b", "content": payload},
         ]
         default_result, default_stats = optimize_tool_results(messages)
@@ -44,13 +46,15 @@ class ContextOptimizerTests(unittest.TestCase):
         self.assertEqual(default_result, messages)
         self.assertEqual(default_stats["duplicate_tool_results"], 0)
         self.assertEqual(lower_threshold_stats["duplicate_tool_results"], 1)
-        self.assertNotEqual(lower_threshold_result[0]["content"], payload)
+        self.assertNotEqual(lower_threshold_result[1]["content"], payload)
 
     def test_near_duplicates_are_never_collapsed(self) -> None:
         first = "A" * 700
         second = "A" * 699 + "B"
         messages = [
+            {"role": "assistant", "tool_calls": [{"id": "a", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]},
             {"role": "tool", "tool_call_id": "a", "content": first},
+            {"role": "assistant", "tool_calls": [{"id": "b", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]},
             {"role": "tool", "tool_call_id": "b", "content": second},
         ]
         optimized, stats = optimize_tool_results(messages)
@@ -73,14 +77,16 @@ class ContextOptimizerTests(unittest.TestCase):
     def test_original_conversation_is_never_mutated(self) -> None:
         payload = "same" * 300
         messages = [
+            {"role": "assistant", "tool_calls": [{"id": "a", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]},
             {"role": "tool", "tool_call_id": "a", "content": payload},
+            {"role": "assistant", "tool_calls": [{"id": "b", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]},
             {"role": "tool", "tool_call_id": "b", "content": payload},
         ]
         original = copy.deepcopy(messages)
         optimized, _ = optimize_tool_results(messages)
         self.assertEqual(messages, original)
-        self.assertNotEqual(optimized[0]["content"], payload)
-        self.assertEqual(optimized[1]["content"], payload)
+        self.assertNotEqual(optimized[1]["content"], payload)
+        self.assertEqual(optimized[3]["content"], payload)
 
     def test_large_short_history_compacts_at_target_threshold(self) -> None:
         messages = [
@@ -112,7 +118,9 @@ class ContextOptimizerTests(unittest.TestCase):
     def test_non_saving_unicode_replacement_is_reverted(self) -> None:
         payload = "🧪" * 130  # 520 UTF-8 bytes, but fewer serialized characters than the marker
         messages = [
+            {"role": "assistant", "tool_calls": [{"id": "a", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]},
             {"role": "tool", "tool_call_id": "a", "content": payload},
+            {"role": "assistant", "tool_calls": [{"id": "b", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]},
             {"role": "tool", "tool_call_id": "b", "content": payload},
         ]
         optimized, stats = optimize_tool_results(messages)
@@ -129,7 +137,9 @@ class ContextOptimizerTests(unittest.TestCase):
     def test_metrics_are_consistent(self) -> None:
         payload = "x" * 900
         messages = [
+            {"role": "assistant", "tool_calls": [{"id": "a", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]},
             {"role": "tool", "tool_call_id": "a", "content": payload},
+            {"role": "assistant", "tool_calls": [{"id": "b", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]},
             {"role": "tool", "tool_call_id": "b", "content": payload},
         ]
         optimized, stats = optimize_tool_results(messages)
