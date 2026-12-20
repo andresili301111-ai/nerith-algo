@@ -2292,6 +2292,7 @@ def main() -> int:
     report["token_usage"] = TOKEN_USAGE
     session_start_writes = WRITE_COUNT
     tool_call_count = 0
+    consecutive_read_only_tools = int((resumed_report or {}).get("consecutive_read_only_tools", 0) or 0)
     last_tool_error_signature = (resumed_report or {}).get("last_tool_error_signature")
     consecutive_tool_errors = int((resumed_report or {}).get("consecutive_tool_errors", 0) or 0)
     try:
@@ -2302,9 +2303,17 @@ def main() -> int:
             diagnostic = (report.get("provider_diagnostics") or [{}])[-1]
             raise ProviderBackoffDeferred(remaining_backoff, diagnostic)
 
-        for _ in range(MAX_TURNS):
+        for turn_number in range(MAX_TURNS):
             enforce_time_budget()
+            report["turn"] = turn_number + 1
+            report["tool_calls"] = tool_call_count
+            emit_progress(report, "inference_started", iteration=int(os.environ.get("NERITH_ITERATION", "1") or 1))
+            inference_started = time.monotonic()
             message = call_model(messages, report)
+            emit_progress(report, "inference_completed",
+                          elapsed_seconds=round(time.monotonic() - inference_started, 2),
+                          finish_reason=(message.get("finish_reason") if isinstance(message, dict) else None),
+                          provider_reported_neurons=round(float(TOKEN_USAGE.get("provider_reported_neurons", 0.0) or 0.0), 4))
             messages.append(message)
             if not isinstance(message, dict):
                 raise RuntimeError("Cloudflare AI returned a malformed message")
@@ -2336,6 +2345,7 @@ def main() -> int:
                 name = call["function"].get("name")
                 if not isinstance(name, str) or not name:
                     raise RuntimeError("Cloudflare AI returned a tool call without a function name")
+                emit_progress(report, "tool_started", tool=name)
                 args = {}
                 error_type = None
                 error_message = None
@@ -2470,7 +2480,26 @@ def main() -> int:
                 # for another action. A killed runner resumes after this action.
                 report["tool_calls"] = tool_call_count
                 report["tool_history"] = TOOL_HISTORY[-36:]
+                if name in {"read_file", "read_files", "list_files", "search_open_source",
+                            "inspect_open_source", "read_open_source_file"} and not report.get("changed"):
+                    consecutive_read_only_tools += 1
+                elif name in {"write_file", "edit_file", "run_workers"} and not failed:
+                    consecutive_read_only_tools = 0
+                report["consecutive_read_only_tools"] = consecutive_read_only_tools
                 save_checkpoint(messages, report, event_kind=("tool_failed" if failed else "tool_succeeded"))
+                emit_progress(report, "tool_completed", tool=name,
+                              status="failed" if failed else "succeeded",
+                              error_type=error_type,
+                              consecutive_read_only_tools=consecutive_read_only_tools)
+                if consecutive_read_only_tools >= MAX_CONSECUTIVE_READ_ONLY_TOOLS:
+                    report["status"] = "no_progress_loop"
+                    report["summary"] = (
+                        f"Stopped after {consecutive_read_only_tools} consecutive discovery/read actions "
+                        "without a source edit. Checkpoint preserved to prevent another expensive read-only loop."
+                    )
+                    report["checkpoint_saved"] = True
+                    save_checkpoint(messages, report, event_kind="no_progress_loop_stopped")
+                    break
                 if consecutive_tool_errors >= 2:
                     report["status"] = "tool_error_loop"
                     report["summary"] = (
@@ -2488,7 +2517,7 @@ def main() -> int:
                         )
                         report["checkpoint_saved"] = True
                     break
-            if report["status"] in ("finished", "tool_budget_exhausted", "tool_error_loop"):
+            if report["status"] in ("finished", "tool_budget_exhausted", "tool_error_loop", "no_progress_loop"):
                 break
         mark_turn_limit(report)
     except QuotaExhausted as error:
@@ -2565,10 +2594,10 @@ def main() -> int:
     print(json.dumps(report, ensure_ascii=False, indent=2))
     if report["status"] in ("quota_exhausted", "budget_target_reached", "time_budget_reached", "provider_backoff_deferred"):
         return 75
-    if report["status"] in ("turn_limit", "tool_budget_exhausted", "tool_error_loop"):
+    if report["status"] in ("turn_limit", "tool_budget_exhausted", "no_progress_loop", "tool_error_loop"):
         report["checkpoint_saved"] = True
         save_checkpoint(messages, report)
-        return 76 if report["status"] in ("turn_limit", "tool_budget_exhausted") else 1
+        return 76 if report["status"] in ("turn_limit", "tool_budget_exhausted", "no_progress_loop") else 1
     if report["status"] != "finished":
         return 1
     if report["changed"]:
