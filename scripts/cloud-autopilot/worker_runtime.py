@@ -294,17 +294,9 @@ def run_worker_batch(
             task_state["error"] = "no usable source context"
             state["status"] = "rejected"
             return state
-        try:
-            message = invoke(role, _implementation_messages(role, task, context[:MAX_CONTEXT_CHARS]), "implementation")
-        except Exception as error:
-            task_state["status"] = "failed"
-            task_state["error"] = f"{type(error).__name__}: {str(error)[:500]}"
-            state["status"] = "worker_failed"
-            state["summary"] = (
-                "The implementation worker failed before producing a proposal. "
-                "No worker patches were applied; the coordinator can continue or checkpoint safely."
-            )
-            return state
+        # Provider exceptions (including quota exhaustion and deferred backoff) must
+        # propagate to the coordinator so it can checkpoint and stop safely.
+        message = invoke(role, _implementation_messages(role, task, context[:MAX_CONTEXT_CHARS]), "implementation")
         try:
             proposal = _parse_worker_response(message, task)
         except ValueError as error:
