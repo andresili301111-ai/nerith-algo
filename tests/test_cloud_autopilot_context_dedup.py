@@ -25,13 +25,13 @@ def result(call_id, payload):
 def read_one(call_id, path, content=BODY):
     return [call(call_id, "read_file"),
             result(call_id, {"path": path, "content": content,
-                             "sha256": __import__("hashlib").sha256(content.encode()).hexdigest()})]
+                             "sha256": __import__("hashlib").sha256(content.encode()).hexdigest(), "read_instance": call_id})]
 
 
 def check(call_id, name, ok, output="log line\n" * 100):
     return [call(call_id, "run_check"),
             result(call_id, {"check": name, "success": ok,
-                             "exit_code": 0 if ok else 1, "output": output})]
+                             "exit_code": 0 if ok else 1, "output": output, "run_instance": call_id})]
 
 
 class ToolAwareFileDedupTests(unittest.TestCase):
@@ -59,9 +59,9 @@ class ToolAwareFileDedupTests(unittest.TestCase):
     def test_unrelated_tool_with_path_and_content_is_untouched(self):
         messages = [
             call("a", "write_file"),
-            result("a", {"path": "src/a.ts", "content": BODY, "sha256": "x"}),
+            result("a", {"path": "src/a.ts", "content": BODY, "sha256": "x", "write_instance": "first"}),
             call("b", "write_file"),
-            result("b", {"path": "src/a.ts", "content": BODY, "sha256": "x"}),
+            result("b", {"path": "src/a.ts", "content": BODY, "sha256": "x", "write_instance": "second"}),
         ]
         optimized, stats = optimize_tool_results(messages)
         self.assertEqual(optimized, messages)
