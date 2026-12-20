@@ -152,6 +152,17 @@ class WorkerRuntimeTests(unittest.TestCase):
         self.assertEqual(result["verdict"], "reject")
         self.assertTrue(result["findings"])
 
+    def test_rejects_truncated_reviewer_even_when_partial_json_looks_approving(self):
+        from worker_runtime import _parse_review
+        message = {
+            "role": "assistant",
+            "content": json.dumps({"verdict": "approve", "summary": "Looks good.", "findings": []}),
+            "_nerith_finish_reason": "length",
+        }
+        result = _parse_review(message, "security")
+        self.assertEqual(result["verdict"], "reject")
+        self.assertIn("truncated reviewer response", result["findings"])
+
     def test_rejects_unhashable_task_or_agent_identifiers_before_dispatch(self):
         invalid_task = assignment("editor-task", "src/features/ide/editor.ts")
         invalid_task["task_id"] = []
