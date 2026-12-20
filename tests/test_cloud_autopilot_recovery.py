@@ -46,6 +46,36 @@ class CloudAutopilotRecoveryTests(unittest.TestCase):
                 {"type": "image", "data": "opaque"},
             ])
 
+    def test_identical_write_is_a_noop_and_does_not_consume_write_budget(self) -> None:
+        path = agent.ROOT / "src" / "same.ts"
+        path.write_text("const value = 1;\\n", encoding="utf-8")
+        digest = __import__("hashlib").sha256(path.read_bytes()).hexdigest()
+        agent.WRITE_COUNT = agent.MAX_WRITES
+        agent.WRITTEN_BYTES = agent.MAX_TOTAL_WRITTEN
+        result = agent.write_file({
+            "path": "src/same.ts",
+            "content": "const value = 1;\\n",
+            "expected_sha256": digest,
+        })
+        self.assertTrue(result["unchanged"])
+        self.assertEqual(result["bytes_written"], 0)
+        self.assertEqual(agent.WRITE_COUNT, agent.MAX_WRITES)
+        self.assertEqual(agent.WRITTEN_BYTES, agent.MAX_TOTAL_WRITTEN)
+
+    def test_identical_edit_is_not_reported_as_a_source_change(self) -> None:
+        path = agent.ROOT / "src" / "same-edit.ts"
+        path.write_text("const value = 1;\\n", encoding="utf-8")
+        digest = __import__("hashlib").sha256(path.read_bytes()).hexdigest()
+        result = agent.edit_file({
+            "path": "src/same-edit.ts",
+            "old_text": "value = 1",
+            "new_text": "value = 1",
+            "expected_sha256": digest,
+        })
+        self.assertTrue(result["unchanged"])
+        self.assertEqual(result["bytes_written"], 0)
+        self.assertEqual(agent.WRITE_COUNT, 0)
+
     def test_write_file_recovers_text_block_and_preserves_hash_guard(self) -> None:
         path = agent.ROOT / "src" / "sample.ts"
         path.write_text("old", encoding="utf-8")
@@ -68,6 +98,28 @@ class CloudAutopilotRecoveryTests(unittest.TestCase):
         self.assertIn("do not bypass", hint)
         self.assertIn("different safe text file", hint)
 
+
+
+    def test_finish_requires_a_completed_plan_even_without_file_changes(self) -> None:
+        with self.assertRaisesRegex(ValueError, "engineering plan tasks remain unfinished"):
+            agent.finish({"summary": "Nothing changed."}, {"changed": [], "plan": []})
+
+    def test_finish_requires_an_explicit_reason_when_no_files_changed(self) -> None:
+        report = {"changed": [], "plan": [{"id": "audit", "status": "done"}]}
+        with self.assertRaisesRegex(ValueError, "no_change_reason"):
+            agent.finish({"summary": "No changes."}, report)
+        reason = (
+            "The inspected target already satisfies the requested behavior; "
+            "no safe change can be justified without altering correct functionality."
+        )
+        result = agent.finish({"summary": "Audit completed.", "no_change_reason": reason}, report)
+        self.assertTrue(result["finished"])
+        self.assertEqual(report["no_change_reason"], reason)
+
+    def test_successful_checks_alone_are_not_session_progress(self) -> None:
+        self.assertFalse(agent.session_has_source_write_progress(0, 0))
+        self.assertTrue(agent.session_has_source_write_progress(1, 0))
+        self.assertFalse(agent.session_has_source_write_progress(2, 2))
 
     def test_edit_file_internal_read_does_not_consume_model_read_budget(self) -> None:
         path = agent.ROOT / "src" / "sample.ts"

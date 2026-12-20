@@ -407,8 +407,6 @@ def write_file(args: dict) -> dict:
         raise ValueError("File exceeds the 120 KiB write limit")
     if looks_secret(content):
         raise ValueError("Potential secret in proposed content; write refused")
-    if WRITE_COUNT >= MAX_WRITES or WRITTEN_BYTES + len(encoded) > MAX_TOTAL_WRITTEN:
-        raise ValueError("Agent write budget exhausted")
     path = safe_path(raw, writing=True)
     old = None
     old_mode = None
@@ -432,6 +430,17 @@ def write_file(args: dict) -> dict:
             raise ValueError("Compare-before-write failed: file changed; read it again")
         if b"\0" in old or looks_secret(old.decode("utf-8", errors="replace")):
             raise ValueError("Potential secret or binary file; write refused")
+    digest = hashlib.sha256(encoded).hexdigest()
+    if old is not None and old == encoded:
+        return {
+            "path": raw,
+            "sha256": digest,
+            "created": False,
+            "bytes_written": 0,
+            "unchanged": True,
+        }
+    if WRITE_COUNT >= MAX_WRITES or WRITTEN_BYTES + len(encoded) > MAX_TOTAL_WRITTEN:
+        raise ValueError("Agent write budget exhausted")
     import tempfile
     fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".nerith-tmp", dir=str(path.parent))
     temp = pathlib.Path(temp_name)
@@ -458,7 +467,6 @@ def write_file(args: dict) -> dict:
             pass
         raise
     READ_FILE_CACHE.pop(path.relative_to(ROOT).as_posix(), None)
-    digest = hashlib.sha256(encoded).hexdigest()
     WRITE_COUNT += 1
     WRITTEN_BYTES += len(encoded)
     CURRENT_CHANGE_CHECKS.clear()
@@ -827,9 +835,18 @@ def finish(args: dict, report: dict | None = None) -> dict:
     if not isinstance(summary, str) or len(summary) > 4000:
         raise ValueError("Summary must be at most 4000 characters")
     changed = bool((report or {}).get("changed")) or WRITE_COUNT > 0
-    unfinished = incomplete_plan_tasks((report or {}).get("plan")) if changed else []
+    unfinished = incomplete_plan_tasks((report or {}).get("plan"))
     if unfinished:
         raise ValueError("Completion gate blocked: engineering plan tasks remain unfinished: " + ", ".join(unfinished))
+    if not changed:
+        no_change_reason = args.get("no_change_reason")
+        if not isinstance(no_change_reason, str) or len(no_change_reason.strip()) < 30 or len(no_change_reason) > 2000:
+            raise ValueError(
+                "No-change completion requires a specific no_change_reason of 30-2000 characters "
+                "after the plan is complete. Do not claim implementation without source changes."
+            )
+        if report is not None:
+            report["no_change_reason"] = no_change_reason.strip()
     missing = missing_required_checks(CURRENT_CHANGE_CHECKS, changed)
     if missing:
         raise ValueError(
@@ -851,7 +868,7 @@ TOOLS = [
     {"type":"function","function":{"name":"update_plan","description":"Update one or more existing task statuses in one call. Does not resend or modify immutable task descriptions or dependencies.","parameters":{"type":"object","properties":{"updates":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"object","properties":{"id":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","done","blocked"]}},"required":["id","status"],"additionalProperties":False}}},"required":["updates"],"additionalProperties":False}}},
     {"type":"function","function":{"name":"run_checks","description":"Run several fixed validation commands in one tool call. Each check remains separately recorded and is executed sequentially. Use this to run doctor and diff together after edits.","parameters":{"type":"object","properties":{"names":{"type":"array","items":{"type":"string","enum":["doctor","build","e2e","bundle","diff"]},"minItems":1,"maxItems":5}},"required":["names"],"additionalProperties":False}}},
     {"type":"function","function":{"name":"run_check","description":"Run a fixed validation command: doctor, build, e2e, bundle or diff. No arbitrary commands are accepted.","parameters":{"type":"object","properties":{"name":{"type":"string","enum":["doctor","build","e2e","bundle","diff"]}},"required":["name"],"additionalProperties":False}}},
-    {"type":"function","function":{"name":"finish","description":"Finish with a concise engineering report and limitations.","parameters":{"type":"object","properties":{"summary":{"type":"string"}},"required":["summary"],"additionalProperties":False}}},
+    {"type":"function","function":{"name":"finish","description":"Finish with a concise engineering report and limitations. If no source files changed, provide a specific no_change_reason explaining why no safe meaningful change was made.","parameters":{"type":"object","properties":{"summary":{"type":"string"},"no_change_reason":{"type":"string","minLength":30,"maxLength":2000}},"required":["summary"],"additionalProperties":False}}},
 ]
 
 
@@ -1074,6 +1091,15 @@ def tool_error_metadata(output: dict, error_type: str | None = None,
         return None, None
     return (error_type or "ToolError",
             error_message or str(output.get("error", "Unknown tool error"))[:500])
+
+
+def session_has_source_write_progress(current_write_count: int, starting_write_count: int) -> bool:
+    """Passing checks or research alone must not reset the no-progress guard."""
+    return (
+        isinstance(current_write_count, int) and not isinstance(current_write_count, bool)
+        and isinstance(starting_write_count, int) and not isinstance(starting_write_count, bool)
+        and current_write_count > starting_write_count
+    )
 
 
 def mark_turn_limit(report: dict) -> None:
@@ -1792,7 +1818,6 @@ def main() -> int:
         TOOL_HISTORY.extend(resumed_report.get("tool_history", [])[-36:])
     report["token_usage"] = TOKEN_USAGE
     session_start_writes = WRITE_COUNT
-    session_start_checks = len(CHECK_RESULTS)
     tool_call_count = 0
     last_tool_error_signature = (resumed_report or {}).get("last_tool_error_signature")
     consecutive_tool_errors = int((resumed_report or {}).get("consecutive_tool_errors", 0) or 0)
@@ -1858,11 +1883,11 @@ def main() -> int:
                         output = read_open_source_file(args)
                     elif name == "write_file":
                         output = write_file(args)
-                        if output["path"] not in report["changed"]:
+                        if not output.get("unchanged") and output["path"] not in report["changed"]:
                             report["changed"].append(output["path"])
                     elif name == "edit_file":
                         output = edit_file(args)
-                        if output["path"] not in report["changed"]:
+                        if not output.get("unchanged") and output["path"] not in report["changed"]:
                             report["changed"].append(output["path"])
                     elif name == "set_plan":
                         output = set_plan(args, report)
@@ -2013,10 +2038,9 @@ def main() -> int:
         report["checks"] = CHECK_RESULTS
         report["current_change_checks"] = CURRENT_CHANGE_CHECKS
         report["writes"] = {"files": WRITE_COUNT, "bytes": WRITTEN_BYTES}
-        report["session_progress"] = bool(
-            WRITE_COUNT > session_start_writes
-            or any(item.get("success") is True for item in CHECK_RESULTS[session_start_checks:])
-        )
+        # Passing checks prove validation, not engineering progress. Only an actual
+        # source write in this process may reset the workflow's no-progress guard.
+        report["session_progress"] = WRITE_COUNT > session_start_writes
         report["read_bytes"] = READ_BYTES
         report["research_calls"] = RESEARCH_CALLS
         report["search_calls"] = SEARCH_CALLS
