@@ -618,7 +618,9 @@ class DurableAutopilotStateTests(unittest.TestCase):
             agent.finish({"summary": "done"}, {"changed": ["src/a.ts"]})
         report = {"changed": ["src/a.ts"]}
         agent.set_plan({"tasks": [{"id": "T1", "description": "Implement the change", "status": "in_progress", "depends_on": []}]}, report)
-        agent.set_plan({"tasks": [{"id": "T1", "description": "Implement the change", "status": "done", "depends_on": []}]}, report)
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            agent.set_plan({"tasks": [{"id": "T1", "description": "Implement the change", "status": "done", "depends_on": []}]}, report)
+        agent.update_plan({"updates": [{"id": "T1", "status": "done"}]}, report)
         agent.CURRENT_CHANGE_CHECKS.extend([
             {"check": "doctor", "success": True},
             {"check": "diff", "success": True},
@@ -1062,6 +1064,8 @@ class DurableAutopilotStateTests(unittest.TestCase):
             "plan": [{"id": "T1", "status": "done"}],
             "checks": [{"check": "doctor", "success": True}],
             "private_file_content": "must not be copied",
+            "file_read_history": [{"path": "src/a.ts", "sha256": "a" * 64, "bytes": 123}],
+            "research_history": [{"kind": "search", "query": "react state store", "repositories": ["org/project"]}],
         }]), encoding="utf-8")
         with mock.patch.dict(os.environ, {"NERITH_PRIOR_REPORTS_PATH": str(reports_path)}):
             context = agent.load_prior_iteration_context()
@@ -1069,6 +1073,10 @@ class DurableAutopilotStateTests(unittest.TestCase):
         self.assertIn("src/feature.ts", context)
         self.assertIn("T1", context)
         self.assertNotIn("must not be copied", context)
+        self.assertIn("src/a.ts", context)
+        self.assertIn("react state store", context)
+        self.assertIn("org/project", context)
+        self.assertNotIn('"content"', context)
         self.assertLessEqual(len(context), 8_000)
 
 
