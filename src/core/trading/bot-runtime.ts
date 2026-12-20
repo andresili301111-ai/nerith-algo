@@ -1,5 +1,5 @@
 import { evaluateStrategy } from "./strategy-runtime";
-import { validateCandles } from "./market-data";
+import { normalizeMarketSymbol, validateCandles } from "./market-data";
 import { PaperExchange } from "./paper-exchange";
 import type { Candle, PaperOrder, StrategyDefinition } from "./types";
 export type BotState="stopped"|"running"|"paused"|"error";
@@ -29,8 +29,20 @@ export class LocalBotRuntime{
    const filled=bot.exchange.processCandle(bot.config.market,candle);
    const signals=evaluateStrategy(bot.config.strategy,bot.history),signal=signals.at(-1);
    if(signal&&signal.time===candle.time&&signal.time!==bot.lastSignalTime){
-    const quantity=bot.config.startingQuoteBalance*0.05/candle.close;
-    try{bot.exchange.submit({market:bot.config.market,side:signal.side,type:"market",quantity},candle.time);bot.lastSignalTime=signal.time;this.log(bot,"info",`${signal.side.toUpperCase()} signal accepted by paper exchange.`);}
+    const [base,quote]=normalizeMarketSymbol(bot.config.market).split("/");
+    const balances=bot.exchange.getBalances();
+    const available=balances.find(balance=>balance.asset===(signal.side==="buy"?quote:base))?.free??0;
+    const feePct=bot.config.feePct??0.1,slippagePct=bot.config.slippagePct??0.02;
+    const estimatedPrice=candle.close*(signal.side==="buy"?1+slippagePct/100:1-slippagePct/100);
+    const quantity=signal.side==="buy"
+     ? available*0.05/(estimatedPrice*(1+feePct/100))
+     : available*0.05;
+    try{
+     if(!Number.isFinite(quantity)||quantity<=0)throw new Error(`Insufficient available ${signal.side==="buy"?quote:base} balance for this signal.`);
+     bot.exchange.submit({market:bot.config.market,side:signal.side,type:"market",quantity},candle.time);
+     bot.lastSignalTime=signal.time;
+     this.log(bot,"info",`${signal.side.toUpperCase()} signal accepted by paper exchange.`);
+    }
     catch(error){this.log(bot,"warning",error instanceof Error?error.message:"Signal rejected.");}
    }
    bot.lastCandleTime=candle.time;return filled;
