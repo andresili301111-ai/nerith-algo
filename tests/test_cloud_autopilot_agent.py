@@ -288,6 +288,28 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         hint = agent.tool_recovery_hint("write_file", "ValueError", "Missing write_file content")
         self.assertIn("Do not call write_file again", hint)
         self.assertIn("edit_file", hint)
+        self.assertIn("run_workers", hint)
+
+    def test_finish_tool_failure_does_not_end_the_agent_turn(self) -> None:
+        self.assertFalse(agent.should_stop_after_tool("finish", True, 1, "started"))
+        self.assertTrue(agent.should_stop_after_tool("finish", False, 0, "finished"))
+        self.assertTrue(agent.should_stop_after_tool("finish", True, 2, "started"))
+        self.assertTrue(agent.should_stop_after_tool("read_file", False, 0, "tool_budget_exhausted"))
+
+    def test_recovery_guidance_is_specific_for_plan_and_premature_checks(self) -> None:
+        plan_hint = agent.tool_recovery_hint(
+            "finish", "ValueError", "Completion gate blocked: engineering plan tasks remain unfinished: build-page"
+        )
+        self.assertIn("Do not call finish again yet", plan_hint)
+        self.assertIn("Never mark unfinished work done", plan_hint)
+        check_hint = agent.tool_recovery_hint(
+            "run_check", "ValueError", "Run doctor and diff only after a source edit"
+        )
+        self.assertIn("Continue implementation first", check_hint)
+        missing_hint = agent.tool_recovery_hint(
+            "read_file", "ValueError", "File disappeared before it could be read"
+        )
+        self.assertIn("Do not retry that path", missing_hint)
 
     def test_malformed_write_payload_disables_only_whole_file_write_tool(self) -> None:
         agent.WRITE_FILE_DISABLED = True
