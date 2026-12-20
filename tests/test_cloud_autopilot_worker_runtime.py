@@ -136,6 +136,21 @@ class WorkerRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "strict JSON"):
             self.run_batch([assignment("editor-task", path)], responses)
 
+    def test_rejects_duplicate_worker_json_keys(self):
+        path = "src/features/ide/editor.ts"
+        def responses(role, stage, index):
+            content = '{"task_id":"editor-task","task_id":"other","files":["'+path+'"],"patch_text":"'+unified_diff(path).replace("\n","\\n")+'"}'
+            return {"role": "assistant", "content": content}
+        with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
+            self.run_batch([assignment("editor-task", path)], responses)
+
+    def test_rejects_duplicate_reviewer_verdict_keys(self):
+        from worker_runtime import _parse_review
+        message = {"role": "assistant", "content": '{"verdict":"reject","verdict":"approve","summary":"ambiguous","findings":[]}'}
+        result = _parse_review(message, "qa")
+        self.assertEqual(result["verdict"], "reject")
+        self.assertTrue(result["findings"])
+
     def test_rejects_scope_violation_before_any_model_call(self):
         invalid = assignment("editor-task", "src/features/backtesting/engine.ts")
         invalid["allowed_paths"] = ["src/features/backtesting/**"]
