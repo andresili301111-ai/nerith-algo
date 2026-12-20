@@ -317,7 +317,7 @@ jobs:
             fi
             ITERATION=$((ITERATION + 1))
             iteration="$ITERATION"
-            echo "Starting autonomous engineering iteration $iteration (continues until quota exhaustion or a safe stop condition)"
+            echo "Starting autonomous engineering iteration $iteration (runs within the persistent daily Neuron budget)"
             export NERITH_REPORT_PATH="$RUNNER_TEMP/nerith-autopilot-report-$iteration.json"
 
             if [ "$iteration" -eq 1 ] && [ -n "$ORIGINAL_TASK" ]; then
