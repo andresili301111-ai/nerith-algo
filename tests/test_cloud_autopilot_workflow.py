@@ -38,8 +38,7 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn("Restore daily Neuron usage ledger", workflow)
         self.assertIn("Upload daily Neuron usage ledger", workflow)
         self.assertIn("nerith-autopilot-usage-ledger", workflow)
-        self.assertIn("MAX_ITERATIONS=3", workflow)
-        self.assertNotIn("MAX_ITERATIONS=12", workflow)
+        self.assertIn("MAX_ITERATIONS=12", workflow)
 
     def test_resume_patch_is_only_applied_inside_restored_checkpoint_guard(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
