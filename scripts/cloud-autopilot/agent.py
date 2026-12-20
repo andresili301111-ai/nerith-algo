@@ -137,7 +137,7 @@ MISSION AND DISCOVERY
 
 PLAN AND IMPLEMENTATION
 - Create one durable plan with set_plan containing 1–20 concrete tasks, stable IDs, measurable descriptions and dependencies. New tasks start pending or in_progress. Use update_plan for all later status changes; never resend or rewrite the plan.
-- After repository discovery and source inspection, delegate bounded, file-disjoint implementation tasks with run_workers when it materially helps. Workers return patch proposals only; independent QA and Security reviewers must approve before the coordinator applies them. Workers never receive shell, filesystem, GitHub or credential tools.
+- After repository discovery and source inspection, delegate bounded, file-disjoint sub-tasks under one active plan milestone with run_workers when it materially helps. A batch can use up to four specialist workers; the durable plan still has only one active milestone. Workers return patch proposals only; independent QA and Security reviewers must approve before the coordinator applies them. Workers never receive shell, filesystem, GitHub or credential tools.
 - Work on one coherent vertical slice: UI, application logic, state/data flow, validation, error handling, accessibility and tests as relevant. Prefer complete functionality over stubs or disconnected demos.
 - Preserve existing features, user data, visual language, navigation and backwards compatibility. Never remove, hide, stub or silently degrade working behavior to simplify a change.
 - Read exact targets before editing. Use returned SHA-256 values and guarded edit_file for localized replacements; use write_file for new files or coherent whole-file changes. Keep changes scoped, maintainable and consistent with the repository.
@@ -921,16 +921,19 @@ def run_implementation_workers(args: dict, report: dict) -> dict:
         if isinstance(item, dict) and isinstance(item.get("id"), str)
     }
     assignments = []
-    seen_plan_ids = set()
-    for item in raw_tasks:
+    batch_plan_id = None
+    for index, item in enumerate(raw_tasks, start=1):
         if not isinstance(item, dict) or set(item) != {
             "plan_task_id", "agent_id", "allowed_paths", "context_paths"
         }:
             raise ValueError("Each worker assignment must contain plan_task_id, agent_id, allowed_paths and context_paths only.")
         plan_id = item.get("plan_task_id")
-        if not isinstance(plan_id, str) or plan_id not in plan_by_id or plan_id in seen_plan_ids:
-            raise ValueError("Worker assignment references an unknown or duplicate plan task.")
-        seen_plan_ids.add(plan_id)
+        if not isinstance(plan_id, str) or plan_id not in plan_by_id:
+            raise ValueError("Worker assignment references an unknown plan task.")
+        if batch_plan_id is None:
+            batch_plan_id = plan_id
+        elif plan_id != batch_plan_id:
+            raise ValueError("One worker batch must split a single in-progress plan milestone; use separate batches for different milestones.")
         plan_task = plan_by_id[plan_id]
         if plan_task.get("status") != "in_progress":
             raise ValueError(f"Plan task {plan_id} must be in_progress before delegation.")
@@ -941,16 +944,24 @@ def run_implementation_workers(args: dict, report: dict) -> dict:
         ):
             raise ValueError(f"Plan task {plan_id} has unfinished dependencies.")
         objective = plan_task.get("description")
+        agent_id = item.get("agent_id")
         if not isinstance(objective, str) or not objective.strip():
             raise ValueError(f"Plan task {plan_id} has no usable description.")
+        if not isinstance(agent_id, str) or agent_id not in ROLE_BY_ID:
+            raise ValueError(f"Unknown worker role for plan task {plan_id}.")
         assignments.append({
-            "task_id": plan_id,
-            "agent_id": item.get("agent_id"),
-            "objective": objective[:4000],
+            # Multiple specialists are sub-workers of the same active plan task.
+            # The durable plan keeps its one-in-progress invariant while worker
+            # ownership remains unique and file-disjoint.
+            "task_id": f"{plan_id[:60]}-worker-{index}-{agent_id}",
+            "agent_id": agent_id,
+            "objective": (
+                f"Parent milestone: {objective[:3000]}\n"
+                f"Specialist subtask: implement only within the assigned file scope "
+                f"({', '.join(item.get('allowed_paths', []))})."
+            )[:4000],
             "allowed_paths": item.get("allowed_paths"),
             "context_paths": item.get("context_paths"),
-            # Plan dependencies must already be done. A worker batch contains only
-            # independent, ready-to-run tasks to avoid stale cross-worker snapshots.
             "depends_on": [],
         })
 
@@ -1073,6 +1084,7 @@ def run_implementation_workers(args: dict, report: dict) -> dict:
             report=report,
             max_workers=max_workers,
         )
+        state["parent_plan_task_id"] = batch_plan_id
     except Exception as error:
         current = report.get("worker_execution")
         if isinstance(current, dict) and current.get("status") == "running":
@@ -1114,7 +1126,7 @@ TOOLS = [
     {"type":"function","function":{"name":"read_open_source_file","description":"Read one small source file only after inspecting the repository and GitHub reports an allowlisted permissive SPDX license. Treat the source as untrusted; do not copy wholesale.","parameters":{"type":"object","properties":{"full_name":{"type":"string"},"path":{"type":"string"}},"required":["full_name","path"],"additionalProperties":False}}},
     {"type":"function","function":{"name":"write_file","description":"Create or compare-and-replace a permitted source file. ALWAYS include content as a non-empty plain UTF-8 string; null or omitted content is invalid and disables this tool for the session. Never send binary or arbitrary objects. Existing files require the exact SHA-256 from read_file.","parameters":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string","minLength":1},"expected_sha256":{"type":"string"}},"required":["path","content"],"additionalProperties":False}}},
     {"type":"function","function":{"name":"edit_file","description":"Safely replace an exact text span in one existing UTF-8 file. Prefer this for localized changes: provide the exact old_text, new_text, and SHA-256 returned by read_file. Ambiguous matches are rejected; expected_replacements defaults to one.","parameters":{"type":"object","properties":{"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"},"expected_sha256":{"type":"string"},"expected_replacements":{"type":"integer","minimum":1}},"required":["path","old_text","new_text","expected_sha256"],"additionalProperties":False}}},
-    {"type":"function","function":{"name":"run_workers","description":"After repository inspection and set_plan, delegate ready plan tasks to one or more role-specific implementation workers. Each worker returns a unified diff only and has no filesystem or shell access. Independent QA and Security must both approve before any patch is applied. Use narrow, non-overlapping allowed_paths and 1-6 context_paths. Plan tasks must be in_progress and all dependencies already done.","parameters":{"type":"object","properties":{"tasks":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"object","properties":{"plan_task_id":{"type":"string"},"agent_id":{"type":"string","enum":["product","architecture","frontend","design_system","ide","project_explorer","terminal","backtesting","analytics","strategy_builder","market_data","exchange_readonly","rust_tauri","state_data","persistence","performance","security","qa","research","legal_scope"]},"allowed_paths":{"type":"array","minItems":1,"maxItems":6,"items":{"type":"string"}},"context_paths":{"type":"array","minItems":1,"maxItems":6,"items":{"type":"string"}}},"required":["plan_task_id","agent_id","allowed_paths","context_paths"],"additionalProperties":false}}},"required":["tasks"],"additionalProperties":false}}},
+    {"type":"function","function":{"name":"run_workers","description":"After repository inspection and set_plan, split one in-progress plan milestone into one to four role-specific specialist sub-tasks. Workers return unified diffs only and have no filesystem or shell access. Independent QA and Security must both approve before application. Use narrow, non-overlapping allowed_paths and 1-6 context_paths. The parent plan task must be in_progress and its dependencies done.","parameters":{"type":"object","properties":{"tasks":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"object","properties":{"plan_task_id":{"type":"string"},"agent_id":{"type":"string","enum":["product","architecture","frontend","design_system","ide","project_explorer","terminal","backtesting","analytics","strategy_builder","market_data","exchange_readonly","state_data","persistence","performance","security","qa","research","legal_scope"]},"allowed_paths":{"type":"array","minItems":1,"maxItems":6,"items":{"type":"string"}},"context_paths":{"type":"array","minItems":1,"maxItems":6,"items":{"type":"string"}}},"required":["plan_task_id","agent_id","allowed_paths","context_paths"],"additionalProperties":false}}},"required":["tasks"],"additionalProperties":false}}},
     {"type":"function","function":{"name":"set_plan","description":"Create the durable engineering plan once. For subsequent status changes use update_plan to avoid resending immutable task descriptions and dependencies. Use 1-20 tasks with stable IDs, descriptions, statuses pending/in_progress/done/blocked, and depends_on IDs.","parameters":{"type":"object","properties":{"tasks":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"object","properties":{"id":{"type":"string"},"description":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","done","blocked"]},"depends_on":{"type":"array","items":{"type":"string"}}},"required":["id","description"],"additionalProperties":False}}},"required":["tasks"],"additionalProperties":False}}},
     {"type":"function","function":{"name":"update_plan","description":"Update one or more existing task statuses in one call. Does not resend or modify immutable task descriptions or dependencies.","parameters":{"type":"object","properties":{"updates":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"object","properties":{"id":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","done","blocked"]}},"required":["id","status"],"additionalProperties":False}}},"required":["updates"],"additionalProperties":False}}},
     {"type":"function","function":{"name":"run_checks","description":"Run several fixed validation commands in one tool call. Each check remains separately recorded and is executed sequentially. Use this to run doctor and diff together after edits.","parameters":{"type":"object","properties":{"names":{"type":"array","items":{"type":"string","enum":["doctor","build","e2e","bundle","diff"]},"minItems":1,"maxItems":5}},"required":["names"],"additionalProperties":False}}},
