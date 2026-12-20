@@ -45,5 +45,26 @@ class WorkerContractTests(unittest.TestCase):
                      PatchProposal("b", ("src/shared.ts",), "patch-b")]
         self.assertEqual(len(find_patch_conflicts(proposals)), 1)
 
+    def test_malformed_task_identifiers_fail_closed_without_type_errors(self):
+        tasks = [WorkerTask([], "ide", "task", ("src/**",))]
+        errors = validate_task_graph(tasks)
+        self.assertTrue(any("task id" in error for error in errors))
+
+    def test_unhashable_dependency_fails_closed_without_type_errors(self):
+        tasks = [WorkerTask("ide", "ide", "task", ("src/**",), ([ "other" ],))]
+        errors = validate_task_graph(tasks)
+        self.assertTrue(any("dependencies" in error for error in errors))
+
+    def test_non_string_scope_pattern_fails_closed_without_fnmatch_error(self):
+        tasks = [WorkerTask("ide", "ide", "task", ("src/**", None))]
+        errors = validate_task_graph(tasks)
+        self.assertTrue(any("invalid allowed-path pattern" in error for error in errors))
+
+    def test_duplicate_task_identifiers_are_reported(self):
+        tasks = [WorkerTask("same", "ide", "one", ("src/a/**",)),
+                 WorkerTask("same", "ide", "two", ("src/b/**",))]
+        errors = validate_task_graph(tasks)
+        self.assertIn("duplicate task_id", errors)
+
 if __name__ == "__main__":
     unittest.main()
