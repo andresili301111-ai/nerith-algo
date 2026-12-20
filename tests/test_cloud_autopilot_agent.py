@@ -38,6 +38,8 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         agent.FILE_READ_CALLS = 0
         agent.READ_FILE_CACHE.clear()
         agent.OPEN_SOURCE_FILE_READS = 0
+        agent.GITHUB_CACHE_HITS = 0
+        agent.GITHUB_CACHE_MISSES = 0
         agent.TOOL_HISTORY.clear()
         agent.LIST_FILES_CALLED = False
         agent.RESEARCH_CALLS = 0
@@ -1113,6 +1115,24 @@ class DurableAutopilotStateTests(unittest.TestCase):
             "finish is allowed only when all plan tasks",
         ):
             self.assertIn(required, agent.SYSTEM)
+
+    def test_github_get_reuses_public_api_response_from_workflow_disk_cache(self) -> None:
+        response = json.dumps({"items": [{"full_name": "org/project"}]}).encode("utf-8")
+        fake_response = mock.MagicMock()
+        fake_response.__enter__.return_value.read.return_value = response
+        cache_path = Path(self.temp_dir.name) / "github-cache"
+        with mock.patch.dict(os.environ, {"NERITH_GITHUB_CACHE_PATH": str(cache_path)}), \
+             mock.patch.object(agent.urllib.request, "urlopen", return_value=fake_response) as urlopen:
+            first = agent.github_get("/search/repositories?q=example")
+            second = agent.github_get("/search/repositories?q=example")
+        self.assertEqual(first, second)
+        self.assertEqual(urlopen.call_count, 1)
+        self.assertEqual(agent.GITHUB_CACHE_MISSES, 1)
+        self.assertEqual(agent.GITHUB_CACHE_HITS, 1)
+        cache_files = list(cache_path.glob("*.json"))
+        self.assertEqual(len(cache_files), 1)
+        cached_text = cache_files[0].read_text(encoding="utf-8")
+        self.assertNotIn("Authorization", cached_text)
 
 if __name__ == "__main__":
     unittest.main()
