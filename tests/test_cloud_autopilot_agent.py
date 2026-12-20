@@ -201,6 +201,8 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
             messages.append({"role": "assistant", "tool_calls": [{"id": str(index)}]})
             messages.append({"role": "tool", "tool_call_id": str(index), "content": "result"})
         report = {"changed": ["src/a.ts"],
+                  "file_read_history": [{"path": "src/a.ts", "sha256": "a" * 64}],
+                  "research_history": [{"kind": "search", "query": "prior search"}],
                   "phase_state": {"phase": "implementation", "sequence": 2},
                   "plan": [{"id": "A", "description": "Finish the implementation",
                             "status": "in_progress", "depends_on": []}]}
@@ -213,6 +215,8 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         self.assertEqual(progress["engineering_plan"][0]["id"], "A")
         self.assertEqual(progress["phase_state"]["phase"], "implementation")
         self.assertEqual(progress["unfinished_plan_tasks"], ["A"])
+        self.assertEqual(progress["previously_read_files"][0]["path"], "src/a.ts")
+        self.assertEqual(progress["prior_research"][0]["query"], "prior search")
 
     def test_checkpoint_round_trip_preserves_conversation_and_changes(self) -> None:
         original = agent.CHECKPOINT
