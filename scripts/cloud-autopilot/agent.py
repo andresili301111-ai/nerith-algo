@@ -38,7 +38,7 @@ TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0, "estimated_prompt_tok
                "estimated_neurons": 0.0, "requests": 0, "usage_source": "pending", "provider_quota_exhausted": False,
                "request_accounting": [], "provider_quota_exhausted_accounts": [],
                        "active_provider_account_id": None}
-MAX_PROMPT_TOOL_CYCLES = 2
+MAX_PROMPT_TOOL_CYCLES = 3
 MAX_COMPLETION_TOKENS = 1200
 MAX_PROVIDER_ATTEMPTS = 5
 PROVIDER_RETRY_BASE_SECONDS = 5.0
@@ -80,7 +80,7 @@ MAX_FILE_BYTES = 80_000
 MAX_WRITE_BYTES = 120_000
 MAX_TOTAL_CONTEXT = 500_000
 MAX_READ_FILES_RESPONSE_BYTES = 100_000
-TARGET_PROMPT_CHARS = 40_000  # bound repeated prompt cost while retaining the latest complete tool cycles
+TARGET_PROMPT_CHARS = 64_000  # lower repeated prompt cost without discarding the latest complete tool cycle
 MAX_WRITES = 8
 MAX_TOTAL_WRITTEN = 450_000
 MAX_RESEARCH_CALLS = 6
