@@ -11,8 +11,8 @@ const checks = [
   },
   {
     name: "Trading logic regression tests",
-    command: npm,
-    args: ["run", "test:trading"],
+    command: process.execPath,
+    args: ["scripts/test-trading.mjs"],
     hint: "Check trading indicators, risk limits, paper-order reservations, strategy signals, and backtest validation.",
   },
   {
