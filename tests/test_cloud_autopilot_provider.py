@@ -85,6 +85,8 @@ class ProviderClassificationTests(unittest.TestCase):
             agent.USAGE_LEDGER = original_usage_ledger
 
         self.assertEqual(request.call_count, agent.MAX_PROVIDER_ATTEMPTS)
+        usage = json.loads((Path(temp) / "usage.json").read_text(encoding="utf-8"))
+        self.assertEqual(usage["requests"], agent.MAX_PROVIDER_ATTEMPTS)
         self.assertEqual(raised.exception.diagnostic["category"], "transient")
         self.assertEqual(report["provider_diagnostics"][-1]["http_status"], 429)
         self.assertGreater(report["provider_not_before_epoch"], 0)
