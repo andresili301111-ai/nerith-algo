@@ -5,7 +5,7 @@ export function validateRiskLimits(limits:RiskLimits):RiskLimits{
  for(const key of numericKeys){const value=limits[key];if(!Number.isFinite(value)||value<=0)throw new Error(`Risk limit ${key} must be greater than zero.`);}
  if(typeof limits.allowShort!=="boolean")throw new Error("allowShort must be a boolean.");
  if(limits.maxPortfolioDrawdownPct>100)throw new Error("Maximum drawdown cannot exceed 100%.");
- if(!Number.isInteger(limits.maxOpenOrders))throw new Error("Maximum open orders must be an integer.");
+ if(!Number.isSafeInteger(limits.maxOpenOrders))throw new Error("Maximum open orders must be an integer.");
  return {...limits};
 }
 export function calculatePositionSize(input:{equity:number;entryPrice:number;stopPrice:number;riskPct:number;feePct?:number}):number{
