@@ -531,3 +531,62 @@ class ProviderClassificationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProviderFailoverConfirmationTests(unittest.TestCase):
+    def test_unconfirmed_quota_exception_does_not_exhaust_the_account_pool(self) -> None:
+        original_accounts = agent.PROVIDER_ACCOUNTS
+        original_account, original_token = agent.ACCOUNT, agent.TOKEN
+        original_usage = dict(agent.TOKEN_USAGE)
+        accounts = [
+            agent.ProviderAccount("account-one", "token-one"),
+            agent.ProviderAccount("account-two", "token-two"),
+        ]
+        try:
+            agent.PROVIDER_ACCOUNTS = accounts
+            agent.TOKEN_USAGE.clear()
+            agent.TOKEN_USAGE.update({"provider_quota_exhausted_accounts": []})
+            report: dict = {}
+            with mock.patch.object(agent, "load_usage_ledger"), \
+                 mock.patch.object(agent, "save_usage_ledger"), \
+                 mock.patch.object(agent, "_call_model_single", side_effect=agent.QuotaExhausted("unconfirmed")) as call:
+                with self.assertRaisesRegex(RuntimeError, "without a persisted account-specific quota confirmation"):
+                    agent.call_model([{"role": "user", "content": "test"}], report)
+            self.assertEqual(call.call_count, 1)
+            self.assertFalse(agent.TOKEN_USAGE.get("provider_quota_exhausted", False))
+            self.assertEqual(report["provider_account"]["confirmed_exhausted_accounts"], 0)
+        finally:
+            agent.PROVIDER_ACCOUNTS = original_accounts
+            agent.ACCOUNT, agent.TOKEN = original_account, original_token
+            agent.TOKEN_USAGE.clear()
+            agent.TOKEN_USAGE.update(original_usage)
+
+    def test_pool_exhaustion_requires_confirmation_for_every_configured_account(self) -> None:
+        original_accounts = agent.PROVIDER_ACCOUNTS
+        original_account, original_token = agent.ACCOUNT, agent.TOKEN
+        original_usage = dict(agent.TOKEN_USAGE)
+        accounts = [
+            agent.ProviderAccount("account-one", "token-one"),
+            agent.ProviderAccount("account-two", "token-two"),
+        ]
+        def confirmed_quota(_messages, _report):
+            exhausted = agent.TOKEN_USAGE.setdefault("provider_quota_exhausted_accounts", [])
+            if agent.ACCOUNT not in exhausted:
+                exhausted.append(agent.ACCOUNT)
+            raise agent.QuotaExhausted("confirmed daily quota")
+        try:
+            agent.PROVIDER_ACCOUNTS = accounts
+            agent.TOKEN_USAGE.clear()
+            agent.TOKEN_USAGE.update({"provider_quota_exhausted_accounts": []})
+            with mock.patch.object(agent, "load_usage_ledger"), \
+                 mock.patch.object(agent, "save_usage_ledger"):
+                with self.assertRaisesRegex(agent.QuotaExhausted, "returned confirmed quota exhaustion"):
+                    agent.call_model([{"role": "user", "content": "test"}], {})
+            self.assertEqual(set(agent.TOKEN_USAGE["provider_quota_exhausted_accounts"]),
+                             {"account-one", "account-two"})
+            self.assertTrue(agent.TOKEN_USAGE["provider_quota_exhausted"])
+        finally:
+            agent.PROVIDER_ACCOUNTS = original_accounts
+            agent.ACCOUNT, agent.TOKEN = original_account, original_token
+            agent.TOKEN_USAGE.clear()
+            agent.TOKEN_USAGE.update(original_usage)
