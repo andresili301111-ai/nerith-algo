@@ -67,6 +67,7 @@ def validate_task_graph(tasks: Iterable[WorkerTask]) -> list[str]:
     except (TypeError, ValueError):
         return ["worker tasks must be an iterable of WorkerTask contracts"]
     errors: list[str] = []
+    malformed = False
     if not items:
         return ["worker task graph is empty"]
     if len(items) > MAX_SPECIALISTS_PER_RUN:
@@ -83,8 +84,10 @@ def validate_task_graph(tasks: Iterable[WorkerTask]) -> list[str]:
             and len(task.task_id) <= 120
         )
         if not task_id_valid:
+            malformed = True
             errors.append("task id must be a bounded non-empty string")
         elif task.task_id in valid_ids:
+            malformed = True
             errors.append("duplicate task_id")
         else:
             valid_ids.append(task.task_id)
@@ -93,9 +96,11 @@ def validate_task_graph(tasks: Iterable[WorkerTask]) -> list[str]:
                 or len(task.agent_id) > 80
                 or not isinstance(task.objective, str) or not task.objective.strip()
                 or len(task.objective) > 4_000):
+            malformed = True
             errors.append(f"{task.task_id!r}: agent id and objective must be bounded non-empty strings")
 
         if not isinstance(task.allowed_paths, tuple) or not 1 <= len(task.allowed_paths) <= MAX_FILES_PER_TASK:
+            malformed = True
             errors.append(f"{task.task_id!r}: provide 1-{MAX_FILES_PER_TASK} allowed path patterns")
         else:
             normalized_patterns = []
@@ -103,18 +108,23 @@ def validate_task_graph(tasks: Iterable[WorkerTask]) -> list[str]:
                 try:
                     normalized_patterns.append(_validate_scope_pattern(pattern))
                 except (TypeError, ValueError) as error:
+                    malformed = True
                     errors.append(f"{task.task_id!r}: {error}")
             if len(set(normalized_patterns)) != len(normalized_patterns):
+                malformed = True
                 errors.append(f"{task.task_id!r}: duplicate allowed path patterns")
             if task_id_valid and len(normalized_patterns) == len(task.allowed_paths):
                 valid_paths[task.task_id] = tuple(normalized_patterns)
 
         if not isinstance(task.depends_on, tuple):
+            malformed = True
             errors.append(f"{task.task_id!r}: dependencies must be a tuple of unique task IDs")
         elif any(not isinstance(value, str) or not value.strip() or len(value) > 120
                  for value in task.depends_on):
+            malformed = True
             errors.append(f"{task.task_id!r}: dependencies must contain bounded non-empty string IDs")
         elif len(set(task.depends_on)) != len(task.depends_on):
+            malformed = True
             errors.append(f"{task.task_id!r}: dependencies must be unique")
         else:
             if task_id_valid:
@@ -122,9 +132,9 @@ def validate_task_graph(tasks: Iterable[WorkerTask]) -> list[str]:
             if task_id_valid and task.task_id in task.depends_on:
                 errors.append(f"{task.task_id}: task cannot depend on itself")
 
-    # Do not continue into hash/set/fnmatch operations with malformed identifiers,
-    # dependency entries, or path patterns. Return actionable validation errors.
-    if errors:
+    # Malformed data must never reach hash/set/fnmatch operations. Ordinary graph
+    # errors (unknown dependencies, cycles, worker cap) remain fully diagnosable.
+    if malformed:
         return list(dict.fromkeys(errors))
 
     by_id = {task.task_id: task for task in items}
