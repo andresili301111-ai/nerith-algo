@@ -750,9 +750,9 @@ class DurableAutopilotStateTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as temp:
                 agent.USAGE_LEDGER = Path(temp) / "usage.json"
                 agent.USAGE_LEDGER.write_bytes(b"x" * 256_001)
-                agent.load_usage_ledger()
-                self.assertEqual(agent.TOKEN_USAGE["requests"], 0)
-                self.assertEqual(json.loads(agent.USAGE_LEDGER.read_text())["requests"], 0)
+                with self.assertRaisesRegex(ValueError, "refusing to reset"):
+                    agent.load_usage_ledger()
+                self.assertEqual(agent.USAGE_LEDGER.read_bytes(), b"x" * 256_001)
         finally:
             agent.USAGE_LEDGER = original
 
@@ -941,8 +941,8 @@ class DurableAutopilotStateTests(unittest.TestCase):
                     '{"utc_date":"' + today + '","model":"' + agent.MODEL + '","estimated_neurons":NaN}',
                     encoding="utf-8",
                 )
-                agent.load_usage_ledger()
-                self.assertEqual(agent.TOKEN_USAGE["requests"], 0)
+                with self.assertRaisesRegex(ValueError, "refusing to reset"):
+                    agent.load_usage_ledger()
         finally:
             agent.USAGE_LEDGER = original
 

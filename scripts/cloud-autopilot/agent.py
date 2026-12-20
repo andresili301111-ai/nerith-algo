@@ -979,25 +979,29 @@ def estimate_completion_tokens(message: dict) -> int:
 
 
 def load_usage_ledger() -> None:
-    """Restore same-UTC-day usage accumulated by earlier iterations in this job."""
+    """Restore daily usage; fail closed when an existing ledger is unsafe or corrupt."""
     global TOKEN_USAGE
     today = time.strftime("%Y-%m-%d", time.gmtime())
     if USAGE_LEDGER.is_symlink():
-        TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0,
-                       "estimated_prompt_tokens": 0, "estimated_neurons": 0.0,
-                       "requests": 0, "usage_source": "pending", "provider_quota_exhausted": False,
-                       "request_accounting": [], "provider_quota_exhausted_accounts": [],
-                       "active_provider_account_id": None}
-        save_usage_ledger()
-        return
-    if USAGE_LEDGER.is_file():
+        raise ValueError("Usage ledger is a symbolic link; refusing to reset Neuron accounting.")
+
+    if USAGE_LEDGER.exists():
+        if not USAGE_LEDGER.is_file():
+            raise ValueError("Usage ledger path is not a regular file; refusing to reset Neuron accounting.")
         try:
             with USAGE_LEDGER.open("rb") as handle:
                 raw = handle.read(256_001)
             if len(raw) > 256_000:
                 raise ValueError("Usage ledger exceeds the 256 KiB safety limit")
             saved = _strict_json_loads(raw.decode("utf-8"))
-            if isinstance(saved, dict) and saved.get("utc_date") == today and saved.get("model") == MODEL:
+            if not isinstance(saved, dict):
+                raise ValueError("Usage ledger root must be a JSON object")
+            if not isinstance(saved.get("utc_date"), str) or not isinstance(saved.get("model"), str):
+                raise ValueError("Usage ledger is missing its date or model identity")
+            # A well-formed ledger from another UTC day/model is stale, not corrupt.
+            if saved["utc_date"] != today or saved["model"] != MODEL:
+                saved = None
+            if saved is not None:
                 restored = {}
                 for key in ("prompt_tokens", "completion_tokens", "estimated_prompt_tokens", "requests"):
                     value = saved.get(key, 0)
@@ -1019,13 +1023,11 @@ def load_usage_ledger() -> None:
                 restored["usage_source"] = source
                 restored["provider_quota_exhausted"] = quota_exhausted
                 history = saved.get("request_accounting", [])
-                if not isinstance(history, list) or len(history) > 100:
+                if not isinstance(history, list) or len(history) > 100 or any(not isinstance(item, dict) for item in history):
                     raise ValueError("Invalid request accounting history")
-                restored["request_accounting"] = [
-                    item for item in history if isinstance(item, dict)
-                ][-100:]
+                restored["request_accounting"] = history[-100:]
                 exhausted_accounts = saved.get("provider_quota_exhausted_accounts", [])
-                if (not isinstance(exhausted_accounts, list) or len(exhausted_accounts) > 10
+                if (not isinstance(exhausted_accounts, list) or len(exhausted_accounts) > 9
                         or any(not isinstance(item, str) or not item or len(item) > 256
                                for item in exhausted_accounts)
                         or len(set(exhausted_accounts)) != len(exhausted_accounts)):
@@ -1036,15 +1038,18 @@ def load_usage_ledger() -> None:
                         not isinstance(active_account, str) or not active_account or len(active_account) > 256):
                     raise ValueError("Invalid active provider account in usage ledger")
                 restored["active_provider_account_id"] = active_account
-                TOKEN_USAGE.update(restored)
+                TOKEN_USAGE = {**TOKEN_USAGE, **restored}
                 return
-        except (OSError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
-            pass
+        except (OSError, UnicodeDecodeError, ValueError, TypeError, AttributeError, OverflowError, RecursionError) as error:
+            raise ValueError(
+                "Usage ledger is unreadable or invalid; refusing to reset daily Neuron accounting."
+            ) from error
+
     TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0,
                    "estimated_prompt_tokens": 0, "estimated_neurons": 0.0,
                    "requests": 0, "usage_source": "pending", "provider_quota_exhausted": False,
                    "request_accounting": [], "provider_quota_exhausted_accounts": [],
-                       "active_provider_account_id": None}
+                   "active_provider_account_id": None}
     save_usage_ledger()
 
 
@@ -1742,8 +1747,8 @@ def call_model(messages: list, report: dict) -> dict:
         accounts = [ProviderAccount(account_id=ACCOUNT, api_token=TOKEN)]
     if not accounts:
         raise RuntimeError(
-            "No Cloudflare AI credentials configured. Set the legacy credential pair or "
-            "CF_ACCOUNT_1_ID/CF_ACCOUNT_1_TOKEN through CF_ACCOUNT_10_ID/CF_ACCOUNT_10_TOKEN."
+            "No Cloudflare AI credentials configured. Set all nine secret pairs "
+            "CF_ACCOUNT_1_ID/CF_ACCOUNT_1_TOKEN through CF_ACCOUNT_9_ID/CF_ACCOUNT_9_TOKEN."
         )
     exhausted = TOKEN_USAGE.get("provider_quota_exhausted_accounts", [])
     if not isinstance(exhausted, list):
