@@ -29,7 +29,8 @@ class UsageLedgerFailClosedTests(unittest.TestCase):
             "utc_date": self.today, "model": agent.MODEL,
             "prompt_tokens": 123, "completion_tokens": 45,
             "estimated_prompt_tokens": 123, "estimated_neurons": 7.5,
-            "requests": 2, "usage_source": "provider_token_usage",
+            "requests": 2, "provider_reported_neurons": 18.625,
+            "usage_source": "provider_token_usage",
             "provider_quota_exhausted": False, "request_accounting": [],
             "provider_quota_exhausted_accounts": ["account-1"],
             "active_provider_account_id": "account-2",
@@ -37,6 +38,7 @@ class UsageLedgerFailClosedTests(unittest.TestCase):
         agent.TOKEN_USAGE = {}
         self.call_loader()
         self.assertEqual(agent.TOKEN_USAGE["estimated_neurons"], 7.5)
+        self.assertEqual(agent.TOKEN_USAGE["provider_reported_neurons"], 18.625)
         self.assertEqual(agent.TOKEN_USAGE["provider_quota_exhausted_accounts"], ["account-1"])
         self.assertEqual(agent.TOKEN_USAGE["active_provider_account_id"], "account-2")
 
@@ -77,6 +79,7 @@ class UsageLedgerFailClosedTests(unittest.TestCase):
         agent.TOKEN_USAGE = {"estimated_neurons": 99.0}
         self.call_loader()
         self.assertEqual(agent.TOKEN_USAGE["estimated_neurons"], 0.0)
+        self.assertEqual(agent.TOKEN_USAGE["provider_reported_neurons"], 0.0)
 
 
 if __name__ == "__main__":
