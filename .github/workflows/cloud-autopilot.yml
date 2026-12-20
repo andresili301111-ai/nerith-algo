@@ -98,7 +98,7 @@ jobs:
             exit 1
           fi
           echo "Validated $configured configured Cloudflare account pair(s)."
-                - name: Restore daily Neuron usage ledger
+      - name: Restore daily Neuron usage ledger
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
