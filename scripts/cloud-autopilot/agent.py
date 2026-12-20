@@ -182,7 +182,7 @@ MISSION AND DISCOVERY
 
 PLAN AND IMPLEMENTATION
 - Create a durable set_plan with 1–20 stable, measurable tasks and dependencies. Use update_plan for later status changes; never rewrite the plan.
-- Keep discovery short: after the initial repository map and a small focused read batch, create the plan and move to implementation. Never repeat cached reads to postpone planning or editing; read-only tool calls are bounded even before a plan exists.
+- Keep discovery short: read at most three project files before creating the plan. After planning, at most one additional focused read batch of up to three files is available; then implement with edit_file, write_file or run_workers. Never repeat cached reads to postpone planning or editing.
 - After inspection, split one active milestone into up to four file-disjoint run_workers sub-tasks when useful. Workers return diffs only; both QA and Security must approve before application. Workers have no shell, filesystem, GitHub or credential tools.
 - Deliver one complete vertical slice: UX, logic, state/data, validation, errors, accessibility and tests as relevant. Avoid stubs or disconnected demos.
 - Never remove, hide, stub or silently degrade working features, user data, design, navigation or compatibility.
