@@ -43,12 +43,15 @@ class ProviderPreflightTests(unittest.TestCase):
             calls.append((path, token))
             if path.endswith("/tokens/verify"):
                 return 200, {"success": True, "result": {"status": "active"}}
-            return 200, {"success": True, "result": {"model_id": MODEL}}
+            return 200, {"success": True, "result": [{"model_id": MODEL}]}
 
         account = AccountCredential(1, ACCOUNT_ID, TOKEN)
         self.assertEqual(verify_account(account, model_id=MODEL, request=request), (True, "verified"))
         self.assertEqual(len(calls), 2)
-        self.assertEqual(calls[1][0], f"/accounts/{ACCOUNT_ID}/ai/models/{MODEL}")
+        self.assertEqual(
+            calls[1][0],
+            f"/accounts/{ACCOUNT_ID}/ai/models?search=glm-4.7-flash&per_page=100",
+        )
         self.assertTrue(all(token == TOKEN for _path, token in calls))
 
     def test_falls_back_to_user_token_verification(self):
@@ -59,7 +62,7 @@ class ProviderPreflightTests(unittest.TestCase):
                 return 403, {}
             if path == "/user/tokens/verify":
                 return 200, {"success": True, "result": {"status": "active"}}
-            return 200, {"success": True, "result": {"model_id": MODEL}}
+            return 200, {"success": True, "result": [{"model_id": MODEL}]}
 
         ok, reason = verify_account(AccountCredential(2, ACCOUNT_ID, TOKEN), model_id=MODEL, request=request)
         self.assertTrue(ok)
@@ -89,16 +92,39 @@ class ProviderPreflightTests(unittest.TestCase):
             return 403, {}
         self.assertEqual(
             verify_account(account, model_id=MODEL, request=denied),
-            (False, "workers_ai_model_read_permission_missing"),
+            (False, "workers_ai_model_metadata_read_permission_missing"),
         )
 
         def wrong_model(path, token):
             if path.endswith("/tokens/verify"):
                 return 200, {"success": True, "result": {"status": "active"}}
-            return 200, {"success": True, "result": {"model_id": "@cf/other/model"}}
+            return 200, {"success": True, "result": [{"model_id": "@cf/other/model"}]}
         self.assertEqual(
             verify_account(account, model_id=MODEL, request=wrong_model),
             (False, "model_catalog_returned_a_different_model"),
+        )
+
+
+    def test_catalog_list_must_contain_exact_model_id(self):
+        account = AccountCredential(1, ACCOUNT_ID, TOKEN)
+        def missing(path, token):
+            if path.endswith("/tokens/verify"):
+                return 200, {"success": True, "result": {"status": "active"}}
+            return 200, {"success": True, "result": [{"model_id": "@cf/zai-org/glm-5.3"}]}
+        self.assertEqual(
+            verify_account(account, model_id=MODEL, request=missing),
+            (False, "configured_model_not_available_in_account_catalog"),
+        )
+
+    def test_catalog_requires_array_response(self):
+        account = AccountCredential(1, ACCOUNT_ID, TOKEN)
+        def malformed(path, token):
+            if path.endswith("/tokens/verify"):
+                return 200, {"success": True, "result": {"status": "active"}}
+            return 200, {"success": True, "result": {"model_id": MODEL}}
+        self.assertEqual(
+            verify_account(account, model_id=MODEL, request=malformed),
+            (False, "model_catalog_returned_an_unexpected_response"),
         )
 
     def test_writes_only_verified_ids_to_github_environment(self):
