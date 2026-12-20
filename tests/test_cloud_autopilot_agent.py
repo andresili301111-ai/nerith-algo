@@ -1071,5 +1071,21 @@ class DurableAutopilotStateTests(unittest.TestCase):
         self.assertNotIn("must not be copied", context)
         self.assertLessEqual(len(context), 8_000)
 
+
+    def test_active_tool_schemas_drop_only_exhausted_capabilities(self) -> None:
+        with mock.patch.object(agent, "LIST_FILES_CALLED", True), \
+             mock.patch.object(agent, "SEARCH_CALLS", agent.MAX_SEARCH_CALLS), \
+             mock.patch.object(agent, "FILE_READ_CALLS", agent.MAX_FILE_READ_CALLS), \
+             mock.patch.object(agent, "WRITE_COUNT", agent.MAX_WRITES):
+            names = {item["function"]["name"] for item in agent.active_tools()}
+        self.assertNotIn("list_files", names)
+        self.assertNotIn("search_open_source", names)
+        self.assertNotIn("read_file", names)
+        self.assertNotIn("read_files", names)
+        self.assertNotIn("write_file", names)
+        self.assertNotIn("edit_file", names)
+        self.assertIn("finish", names)
+        self.assertIn("run_check", names)
+
 if __name__ == "__main__":
     unittest.main()
