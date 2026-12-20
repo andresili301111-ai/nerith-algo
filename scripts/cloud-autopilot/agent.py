@@ -983,11 +983,11 @@ def load_usage_ledger() -> None:
     global TOKEN_USAGE
     today = time.strftime("%Y-%m-%d", time.gmtime())
     if USAGE_LEDGER.is_symlink():
-        raise RuntimeError("Usage ledger is a symbolic link; refusing to reset Neuron accounting.")
+        raise ValueError("Usage ledger is a symbolic link; refusing to reset Neuron accounting.")
 
     if USAGE_LEDGER.exists():
         if not USAGE_LEDGER.is_file():
-            raise RuntimeError("Usage ledger path is not a regular file; refusing to reset Neuron accounting.")
+            raise ValueError("Usage ledger path is not a regular file; refusing to reset Neuron accounting.")
         try:
             with USAGE_LEDGER.open("rb") as handle:
                 raw = handle.read(256_001)
@@ -1041,7 +1041,7 @@ def load_usage_ledger() -> None:
                 TOKEN_USAGE = {**TOKEN_USAGE, **restored}
                 return
         except (OSError, UnicodeDecodeError, ValueError, TypeError, AttributeError, OverflowError, RecursionError) as error:
-            raise RuntimeError(
+            raise ValueError(
                 "Usage ledger is unreadable or invalid; refusing to reset daily Neuron accounting."
             ) from error
 
