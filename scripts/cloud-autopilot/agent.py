@@ -350,9 +350,9 @@ def read_files(args: dict) -> dict:
 
 def normalize_write_content(value) -> str:
     """Recover plain UTF-8 text from common structured tool-call payload shapes."""
-    if value is None:
+    if value is None or (isinstance(value, str) and not value.strip()):
         raise ValueError(
-            "Missing write_file content: the model returned null or omitted the required text. "
+            "Missing write_file content: the model returned null, omitted the required text, or sent blank text. "
             "Do not repeat write_file. Reconstruct the complete text from the inspected file "
             "or use edit_file for a precise localized change."
         )
@@ -1897,7 +1897,7 @@ def load_prior_iteration_context() -> str:
 def main() -> int:
     global WRITE_FILE_DISABLED
     if not ACCOUNT or not TOKEN:
-        raise RuntimeError("Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN GitHub Actions secret")
+        raise RuntimeError("Missing numbered Cloudflare credentials: configure CF_ACCOUNT_1_ID and CF_ACCOUNT_1_TOKEN (and any additional numbered pairs) as GitHub Actions secrets")
     load_usage_ledger()
     requested_task = os.environ.get("NERITH_TASK", "").strip()[:4000]
     if requested_task:
