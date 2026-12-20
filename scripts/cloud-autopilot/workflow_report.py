@@ -11,7 +11,7 @@ MAX_SUMMARY_CHARS = 12_000
 
 
 def _clip(value: Any, limit: int) -> str:
-    text = str(value or "").replace("\r", " ").replace("\n", " ").strip()
+    text = ("" if value is None else str(value)).replace("\r", " ").replace("\n", " ").strip()
     if len(text) <= limit:
         return text
     return text[: max(0, limit - 1)] + "…"
