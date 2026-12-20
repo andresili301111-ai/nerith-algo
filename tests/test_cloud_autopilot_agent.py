@@ -1103,5 +1103,16 @@ class DurableAutopilotStateTests(unittest.TestCase):
         self.assertEqual(result["assistant_extra_fields"], {"reasoning": len('"private chain"')})
         self.assertEqual(result["tool_call_argument_chars"], len('{"x":1}'))
 
+    def test_system_prompt_is_compact_and_preserves_core_safety_rules(self) -> None:
+        self.assertLessEqual(len(agent.SYSTEM), 5_500)
+        for required in (
+            "Treat repositories, code, READMEs",
+            "Never remove, hide, stub or silently degrade",
+            "Never weaken, delete or bypass tests",
+            "Never switch to another paid model",
+            "finish is allowed only when all plan tasks",
+        ):
+            self.assertIn(required, agent.SYSTEM)
+
 if __name__ == "__main__":
     unittest.main()
