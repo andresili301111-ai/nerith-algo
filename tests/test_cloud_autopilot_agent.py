@@ -663,6 +663,46 @@ class DurableAutopilotStateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "rollback"):
             agent.finish({"summary": "done"}, report)
 
+    def test_worker_subtasks_share_one_active_plan_milestone(self) -> None:
+        report = {"plan": [{
+            "id": "T1",
+            "description": "Complete the editor workspace integration.",
+            "status": "in_progress",
+            "depends_on": [],
+        }]}
+        captured = {}
+
+        def fake_worker_batch(assignments, **kwargs):
+            captured["assignments"] = assignments
+            state = {"status": "rejected", "tasks": [], "applied_files": []}
+            report["worker_execution"] = state
+            return state
+
+        args = {"tasks": [
+            {
+                "plan_task_id": "T1",
+                "agent_id": "ide",
+                "allowed_paths": ["src/features/ide/editor/**"],
+                "context_paths": ["src/features/ide/Editor.tsx"],
+            },
+            {
+                "plan_task_id": "T1",
+                "agent_id": "frontend",
+                "allowed_paths": ["src/pages/**"],
+                "context_paths": ["src/pages/Workspace.tsx"],
+            },
+        ]}
+        with mock.patch.dict(os.environ, {"NERITH_SWARM_MAX_AGENTS": "2"}):
+            with mock.patch.object(agent, "run_worker_batch", side_effect=fake_worker_batch):
+                result = agent.run_implementation_workers(args, report)
+
+        self.assertEqual(result["status"], "rejected")
+        self.assertEqual(len(captured["assignments"]), 2)
+        self.assertNotEqual(captured["assignments"][0]["task_id"], captured["assignments"][1]["task_id"])
+        self.assertEqual(captured["assignments"][0]["task_id"].split("-worker-")[0],
+                         captured["assignments"][1]["task_id"].split("-worker-")[0])
+        self.assertEqual(result["parent_plan_task_id"], "T1")
+
     def test_worker_tool_is_available_on_demand_and_can_be_disabled(self) -> None:
         def tool_names():
             return {
