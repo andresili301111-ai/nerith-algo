@@ -2,12 +2,21 @@ name: Cloudflare Failover Simulation
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/cloudflare-failover-simulation.yml'
+      - 'scripts/cloud-autopilot/agent.py'
+      - 'scripts/cloud-autopilot/durable_state.py'
+      - 'scripts/cloud-autopilot/provider_accounts.py'
+      - 'tests/test_cloud_autopilot_failover.py'
 
 permissions:
   contents: read
 
 concurrency:
-  group: cloudflare-failover-simulation
+  group: cloudflare-failover-simulation-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: false
 
 jobs:
