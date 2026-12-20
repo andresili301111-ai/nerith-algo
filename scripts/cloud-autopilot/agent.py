@@ -714,8 +714,32 @@ def github_get(path: str) -> dict:
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "NERITH-Cloud-Autopilot",
     })
-    with urllib.request.urlopen(request, timeout=20) as response:
-        raw = response.read(1_500_001)
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            raw = response.read(1_500_001)
+    except urllib.error.HTTPError as error:
+        try:
+            body = error.read(4_000).decode("utf-8", errors="replace")
+        finally:
+            error.close()
+        try:
+            payload = _strict_json_loads(body) if body else {}
+        except (ValueError, TypeError, RecursionError):
+            payload = {}
+        message = ""
+        if isinstance(payload, dict):
+            errors = payload.get("errors")
+            if isinstance(errors, list) and errors and isinstance(errors[0], dict):
+                message = str(errors[0].get("message", ""))[:300]
+            if not message:
+                message = str(payload.get("message", ""))[:300]
+        # GitHub search/rate-limit failures are diagnostic blockers, not reasons
+        # to retry the same research call or silently continue with invented data.
+        raise ValueError(
+            f"GitHub API request failed with HTTP {error.code}"
+            + (f": {message}" if message else "")
+            + ". Stop external research and continue natively only if repository context is sufficient."
+        ) from error
     if len(raw) > 1_500_000:
         raise ValueError("GitHub API response exceeds the 1.5 MiB inspection limit")
     try:
@@ -1220,6 +1244,12 @@ def active_tools(report: dict | None = None) -> list[dict]:
     unavailable = set()
     if LIST_FILES_CALLED:
         unavailable.add("list_files")
+    # External GitHub research is deliberately unavailable until the agent has
+    # committed to a concrete, measurable milestone. This prevents speculative
+    # searches/inspections from consuming turns before a plan exists.
+    has_plan = isinstance(report, dict) and isinstance(report.get("plan"), list) and bool(report["plan"])
+    if not has_plan:
+        unavailable.update({"search_open_source", "inspect_open_source", "read_open_source_file"})
     if SEARCH_CALLS >= MAX_SEARCH_CALLS:
         unavailable.add("search_open_source")
     if REPO_INSPECTIONS >= MAX_REPO_INSPECTIONS:
@@ -1230,10 +1260,10 @@ def active_tools(report: dict | None = None) -> list[dict]:
     if (FILE_READ_CALLS >= MAX_FILE_READ_CALLS
             or FILE_READ_ATTEMPTS >= MAX_FILE_READ_ATTEMPTS):
         unavailable.update({"read_file", "read_files"})
-    if (not (isinstance(report, dict) and isinstance(report.get("plan"), list) and report["plan"])
-            and FILE_READ_CALLS >= MAX_DISCOVERY_FILE_READS):
-        # Enforce the prompt's small pre-plan inspection budget in the tool schema.
-        unavailable.update({"read_file", "read_files"})
+    if not has_plan and FILE_READ_CALLS >= MAX_DISCOVERY_FILE_READS:
+        # After the initial three project reads, planning is mandatory. Hide every
+        # discovery capability (including list/research above) until set_plan exists.
+        unavailable.update(READ_ONLY_PROGRESS_TOOLS)
     if isinstance(report, dict) and isinstance(report.get("plan"), list) and report["plan"]:
         post_plan_reads = report.get("post_plan_read_only_tools", 0)
         if (isinstance(post_plan_reads, int) and not isinstance(post_plan_reads, bool)
