@@ -23,6 +23,11 @@ assert SPEC and SPEC.loader
 agent = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(agent)
 
+# Provider calls are mocked in this suite; use an inert test-only credential pair.
+if not agent.PROVIDER_ACCOUNTS:
+    agent.PROVIDER_ACCOUNTS = [agent.ProviderAccount("test-account", "test-token")]
+    agent.ACCOUNT, agent.TOKEN = "test-account", "test-token"
+
 
 class CloudAutopilotSafetyTests(unittest.TestCase):
     def setUp(self) -> None:
