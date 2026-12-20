@@ -44,14 +44,13 @@ class ProviderAccountConfigurationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Duplicate"):
             load_provider_accounts(env)
 
-    def test_legacy_single_account_remains_supported(self):
-        accounts = load_provider_accounts({
-            "CLOUDFLARE_ACCOUNT_ID": "legacy-account",
-            "CLOUDFLARE_API_TOKEN": "legacy-token",
-        })
-        self.assertEqual(len(accounts), 1)
-        self.assertEqual(accounts[0].account_id, "legacy-account")
+    def test_rejects_legacy_single_account_instead_of_silent_single_account_mode(self):
+        with self.assertRaisesRegex(ValueError, "Legacy single-account.*no longer supported"):
+            load_provider_accounts({
+                "CLOUDFLARE_ACCOUNT_ID": "legacy-account",
+                "CLOUDFLARE_API_TOKEN": "legacy-token",
+            })
 
-    def test_rejects_partial_legacy_pair(self):
-        with self.assertRaisesRegex(ValueError, "both account ID"):
+    def test_rejects_partial_legacy_pair_with_migration_guidance(self):
+        with self.assertRaisesRegex(ValueError, "Legacy single-account.*no longer supported"):
             load_provider_accounts({"CLOUDFLARE_API_TOKEN": "legacy-token"})

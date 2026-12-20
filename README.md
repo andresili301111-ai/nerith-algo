@@ -76,10 +76,10 @@ GitHub Actions runs frontend validation, Rust workspace checks, and native insta
 
 NERITH also has a bounded AI coding cycle that runs on GitHub's `ubuntu-latest` hosted runner. It does not require a Mac, a local computer to remain switched on, or a paid AI fallback.
 
-- Cloudflare Workers AI uses `@cf/zai-org/glm-4.7-flash`; the workflow expects the repository secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`.
+- Cloudflare Workers AI uses `@cf/zai-org/glm-4.7-flash`; the workflow supports up to nine numbered repository-secret pairs: `CF_ACCOUNT_1_ID` / `CF_ACCOUNT_1_TOKEN` through `CF_ACCOUNT_9_ID` / `CF_ACCOUNT_9_TOKEN`. Legacy single-account secrets are not supported.
 - Runs once daily; manual dispatch from **Actions → NERITH Cloud Autopilot → Run workflow** accepts an optional engineering task. The repository owner can also open an issue titled exactly `[NERITH AUTOPILOT RUN]` and put the requested task in its body.
 - The agent inspects the codebase, searches and compares relevant public GitHub projects, checks declared licences and activity, and can inspect small source files only from repositories with a GitHub-reported allowlisted permissive license before adapting a pattern.
-- It can edit only `src/`, `tests/` and `docs/`. It cannot change workflows, dependencies, lockfiles, Rust/Tauri code, scripts, secrets, or run arbitrary shell commands.
+- It can edit only `src/`, `tests/` and `docs/`. It cannot change workflows, dependencies, lockfiles, Rust/Tauri code, scripts, secrets, or run arbitrary shell commands. If a provider response omits whole-file write content, that tool is disabled for the resumable session and the agent may use a guarded localized edit instead.
 - Each run is bounded to 40 model turns, 72 tool calls, 24 project-file read calls (48 attempts), one open-source search, two repository inspections, three open-source source-file reads, eight file writes and 450,000 bytes of total writes.
 - Changed code must pass the agent's `npm run doctor` and diff checks, followed by an independent full doctor run in the workflow.
 - Successful changes are published as a reviewable pull request. The agent never merges its own PR; repository checks and the established review/merge process remain in force.
