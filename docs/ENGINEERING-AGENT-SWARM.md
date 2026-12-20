@@ -66,6 +66,6 @@ The current registry is intentionally inert until a dispatcher is implemented. T
 - Structured agent reports and handoff contracts.
 - Independent QA/security review stages.
 - Deterministic resume/checkpoint behavior and tests for interruption.
-- Integration and PR generation after all required checks.
+- Coordinator-led integration and PR generation after independent QA/security review and all required checks.
 
 Do not describe the swarm as operational until an end-to-end test demonstrates multiple independent agent contexts, isolated changes, review, integration, and accurate quota accounting.
