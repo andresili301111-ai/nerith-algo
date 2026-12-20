@@ -107,8 +107,11 @@ class CloudflareResponseFailoverTests(unittest.TestCase):
             )
 
         patches = self._provider_patches(rate_limited)
-        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6], patches[7], patches[8], \\
-             mock.patch.object(agent.time, "sleep"):
+        from contextlib import ExitStack
+        with ExitStack() as stack:
+            for patcher in patches:
+                stack.enter_context(patcher)
+            stack.enter_context(mock.patch.object(agent.time, "sleep"))
             with self.assertRaises(agent.ProviderBackoffDeferred):
                 agent.call_model([{"role": "user", "content": "same task"}], {})
 
