@@ -291,7 +291,7 @@ jobs:
           ITERATION=0
           MAX_TOTAL_FILES=80
           MAX_TOTAL_DIFF_BYTES=3000000
-          MAX_ITERATIONS=3
+          MAX_ITERATIONS=12
           COMPLETED=0
           QUOTA_EXHAUSTED=false
           CHECKPOINT_SAVED=false
