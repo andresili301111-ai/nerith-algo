@@ -287,6 +287,8 @@ jobs:
           fi
           REPORTS_PATH="$RUNNER_TEMP/nerith-autopilot-iterations.json"
           printf '[]' > "$REPORTS_PATH"
+          export NERITH_PRIOR_REPORTS_PATH="$REPORTS_PATH"
+          export NERITH_GITHUB_CACHE_PATH="$RUNNER_TEMP/nerith-autopilot-github-cache"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 

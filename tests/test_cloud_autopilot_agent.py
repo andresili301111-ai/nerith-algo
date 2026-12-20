@@ -38,6 +38,8 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         agent.FILE_READ_CALLS = 0
         agent.READ_FILE_CACHE.clear()
         agent.OPEN_SOURCE_FILE_READS = 0
+        agent.GITHUB_CACHE_HITS = 0
+        agent.GITHUB_CACHE_MISSES = 0
         agent.TOOL_HISTORY.clear()
         agent.LIST_FILES_CALLED = False
         agent.RESEARCH_CALLS = 0
@@ -47,9 +49,15 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         agent.CHECK_RESULTS.clear()
         agent.CURRENT_CHANGE_CHECKS.clear()
         self.original_usage_ledger = agent.USAGE_LEDGER
+        self.original_checkpoint = agent.CHECKPOINT
+        self.original_event_log = agent.EVENT_LOG
         self.original_token_usage = agent.TOKEN_USAGE
         self.original_daily_budget = agent.DAILY_NEURON_BUDGET
         agent.USAGE_LEDGER = Path(self.temp_dir.name) / "usage-ledger.json"
+        agent.CHECKPOINT = Path(self.temp_dir.name) / "checkpoint.json"
+        agent.EVENT_LOG = Path(self.temp_dir.name) / "events.jsonl"
+        agent.INTERNAL_EDIT_READS = 0
+        agent.INTERNAL_EDIT_READ_BYTES = 0
         agent.TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0,
                              "estimated_prompt_tokens": 0, "estimated_neurons": 0.0,
                              "requests": 0, "usage_source": "pending"}
@@ -57,6 +65,8 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
     def tearDown(self) -> None:
         agent.ROOT = self.original_root
         agent.USAGE_LEDGER = self.original_usage_ledger
+        agent.CHECKPOINT = self.original_checkpoint
+        agent.EVENT_LOG = self.original_event_log
         agent.TOKEN_USAGE = self.original_token_usage
         agent.DAILY_NEURON_BUDGET = self.original_daily_budget
         self.temp_dir.cleanup()
@@ -127,8 +137,8 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
 
             def read(self, _limit):
                 return __import__("json").dumps({
-                    "choices": [{"message": {"role": "assistant", "content": "ok"}}],
-                    "usage": {"prompt_tokens": 1000, "completion_tokens": 20},
+                    "choices": [{"message": {"role": "assistant", "content": "ok"}, "finish_reason": "length"}],
+                    "usage": {"prompt_tokens": 1000, "completion_tokens": 20, "total_tokens": 1020},
                 }).encode("utf-8")
 
         captured = {}
@@ -153,6 +163,10 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         self.assertEqual(agent.TOKEN_USAGE["completion_tokens"], 20)
         self.assertAlmostEqual(agent.TOKEN_USAGE["estimated_neurons"], 6.228)
         self.assertEqual(agent.TOKEN_USAGE["usage_source"], "provider_token_usage")
+        accounting = agent.TOKEN_USAGE["request_accounting"][-1]
+        self.assertEqual(accounting["finish_reason"], "length")
+        self.assertEqual(accounting["provider_usage_numeric_fields"]["total_tokens"], 1020)
+        self.assertEqual(accounting["billing_measurement"], "computed_estimate_not_provider_invoice")
 
     def test_usage_ledger_round_trip_and_utc_day_reset(self) -> None:
         agent.TOKEN_USAGE["prompt_tokens"] = 1234
@@ -187,6 +201,8 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
             messages.append({"role": "assistant", "tool_calls": [{"id": str(index)}]})
             messages.append({"role": "tool", "tool_call_id": str(index), "content": "result"})
         report = {"changed": ["src/a.ts"],
+                  "file_read_history": [{"path": "src/a.ts", "sha256": "a" * 64}],
+                  "research_history": [{"kind": "search", "query": "prior search"}],
                   "phase_state": {"phase": "implementation", "sequence": 2},
                   "plan": [{"id": "A", "description": "Finish the implementation",
                             "status": "in_progress", "depends_on": []}]}
@@ -199,6 +215,8 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         self.assertEqual(progress["engineering_plan"][0]["id"], "A")
         self.assertEqual(progress["phase_state"]["phase"], "implementation")
         self.assertEqual(progress["unfinished_plan_tasks"], ["A"])
+        self.assertEqual(progress["previously_read_files"][0]["path"], "src/a.ts")
+        self.assertEqual(progress["prior_research"][0]["query"], "prior search")
 
     def test_checkpoint_round_trip_preserves_conversation_and_changes(self) -> None:
         original = agent.CHECKPOINT
@@ -606,7 +624,9 @@ class DurableAutopilotStateTests(unittest.TestCase):
             agent.finish({"summary": "done"}, {"changed": ["src/a.ts"]})
         report = {"changed": ["src/a.ts"]}
         agent.set_plan({"tasks": [{"id": "T1", "description": "Implement the change", "status": "in_progress", "depends_on": []}]}, report)
-        agent.set_plan({"tasks": [{"id": "T1", "description": "Implement the change", "status": "done", "depends_on": []}]}, report)
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            agent.set_plan({"tasks": [{"id": "T1", "description": "Implement the change", "status": "done", "depends_on": []}]}, report)
+        agent.update_plan({"updates": [{"id": "T1", "status": "done"}]}, report)
         agent.CURRENT_CHANGE_CHECKS.extend([
             {"check": "doctor", "success": True},
             {"check": "diff", "success": True},
@@ -959,6 +979,164 @@ class DurableAutopilotStateTests(unittest.TestCase):
             with self.subTest(path=raw[:40]):
                 with self.assertRaises(ValueError):
                     agent.safe_path(raw)
+
+
+    def test_update_plan_batches_status_changes_without_repeating_plan_payload(self) -> None:
+        report = {"plan": []}
+        agent.set_plan({"tasks": [
+            {"id": "T1", "description": "Inspect architecture", "status": "in_progress", "depends_on": []},
+            {"id": "T2", "description": "Implement change", "status": "pending", "depends_on": ["T1"]},
+        ]}, report)
+        result = agent.update_plan({"updates": [
+            {"id": "T1", "status": "done"},
+            {"id": "T2", "status": "in_progress"},
+        ]}, report)
+        self.assertEqual(result["completed"], 1)
+        self.assertEqual(result["remaining"], ["T2"])
+        self.assertEqual([item["status"] for item in report["plan"]], ["done", "in_progress"])
+
+    def test_run_checks_batches_allowlisted_checks_and_records_each_result(self) -> None:
+        completed = [
+            __import__("types").SimpleNamespace(returncode=0, stdout="doctor passed"),
+            __import__("types").SimpleNamespace(returncode=0, stdout="diff passed"),
+        ]
+        with mock.patch.object(agent.subprocess, "run", side_effect=completed) as run:
+            result = agent.run_checks({"names": ["doctor", "diff"]}, {"changed": ["src/a.ts"]})
+        self.assertEqual(result["passed"], ["doctor", "diff"])
+        self.assertEqual(result["failed"], [])
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual([item["check"] for item in agent.CURRENT_CHANGE_CHECKS[-2:]], ["doctor", "diff"])
+
+
+    def test_successful_check_capture_exceeds_compaction_threshold_before_request_optimization(self) -> None:
+        output = "HEAD-" + ("log-line\\n" * 5000) + "TAIL"
+        fake = __import__("types").SimpleNamespace(returncode=0, stdout=output)
+        with mock.patch.object(agent.subprocess, "run", return_value=fake):
+            result = agent.run_check({"name": "build"}, {"changed": ["src/a.ts"]})
+        self.assertGreater(len(result["output"]), 14_000)
+        messages = [
+            {"role": "assistant", "tool_calls": [
+                {"id": "check-id", "function": {"name": "run_check", "arguments": '{"name":"build"}'}}
+            ]},
+            {"role": "tool", "tool_call_id": "check-id", "content": __import__("json").dumps(result)},
+        ]
+        optimized, stats = agent.optimize_tool_results(messages)
+        self.assertEqual(stats["successful_check_outputs_truncated"], 1)
+        compacted = __import__("json").loads(optimized[1]["content"])["output"]
+        self.assertTrue(compacted.startswith("HEAD-"))
+        self.assertTrue(compacted.endswith("TAIL"))
+
+
+    def test_checkpoint_compacts_history_before_hard_message_limit(self) -> None:
+        messages = [
+            {"role": "system", "content": "system"},
+            {"role": "user", "content": "task"},
+        ]
+        for index in range(241):
+            call_id = f"read-{index}"
+            messages.append({"role": "assistant", "tool_calls": [
+                {"id": call_id, "type": "function",
+                 "function": {"name": "read_file", "arguments": '{"path":"src/a.ts"}'}}
+            ]})
+            messages.append({"role": "tool", "tool_call_id": call_id,
+                             "content": '{"path":"src/a.ts","content":"source"}'})
+        report = {"status": "started", "changed": [], "plan": []}
+        agent.save_checkpoint(messages, report)
+        saved = json.loads(agent.CHECKPOINT.read_text(encoding="utf-8"))
+        self.assertLess(len(saved["messages"]), 512)
+        durable_state.validate_checkpoint(saved, agent.CHECKPOINT_VERSION)
+
+    def test_ambiguous_provider_timeout_is_deferred_without_duplicate_retry(self) -> None:
+        report = {}
+        messages = [{"role": "system", "content": "system"},
+                    {"role": "user", "content": "task"}]
+        with mock.patch.object(agent, "ACCOUNT", "test-account"), \
+             mock.patch.object(agent, "TOKEN", "test-token"), \
+             mock.patch.object(agent.urllib.request, "urlopen", side_effect=TimeoutError("request timed out")) as request:
+            with self.assertRaises(agent.ProviderBackoffDeferred) as caught:
+                agent.call_model(messages, report)
+        self.assertEqual(request.call_count, 1)
+        self.assertEqual(caught.exception.diagnostic["category"], "network_outcome_unknown")
+        self.assertEqual(report["provider_diagnostics"][-1]["category"], "network_outcome_unknown")
+
+
+    def test_prior_iteration_context_is_compact_and_excludes_file_contents(self) -> None:
+        reports_path = Path(self.temp_dir.name) / "prior-reports.json"
+        reports_path.write_text(json.dumps([{
+            "iteration": 1,
+            "status": "finished",
+            "summary": "Implemented a completed milestone",
+            "changed": ["src/feature.ts"],
+            "plan": [{"id": "T1", "status": "done"}],
+            "checks": [{"check": "doctor", "success": True}],
+            "private_file_content": "must not be copied",
+            "file_read_history": [{"path": "src/a.ts", "sha256": "a" * 64, "bytes": 123}],
+            "research_history": [{"kind": "search", "query": "react state store", "repositories": ["org/project"]}],
+        }]), encoding="utf-8")
+        with mock.patch.dict(os.environ, {"NERITH_PRIOR_REPORTS_PATH": str(reports_path)}):
+            context = agent.load_prior_iteration_context()
+        self.assertIn("Implemented a completed milestone", context)
+        self.assertIn("src/feature.ts", context)
+        self.assertIn("T1", context)
+        self.assertNotIn("must not be copied", context)
+        self.assertIn("src/a.ts", context)
+        self.assertIn("react state store", context)
+        self.assertIn("org/project", context)
+        self.assertNotIn('"content"', context)
+        self.assertLessEqual(len(context), 8_000)
+
+
+    def test_active_tool_schemas_drop_only_exhausted_capabilities(self) -> None:
+        with mock.patch.object(agent, "LIST_FILES_CALLED", True), \
+             mock.patch.object(agent, "SEARCH_CALLS", agent.MAX_SEARCH_CALLS), \
+             mock.patch.object(agent, "FILE_READ_CALLS", agent.MAX_FILE_READ_CALLS), \
+             mock.patch.object(agent, "WRITE_COUNT", agent.MAX_WRITES):
+            names = {item["function"]["name"] for item in agent.active_tools()}
+        self.assertNotIn("list_files", names)
+        self.assertNotIn("search_open_source", names)
+        self.assertNotIn("read_file", names)
+        self.assertNotIn("read_files", names)
+        self.assertNotIn("write_file", names)
+        self.assertNotIn("edit_file", names)
+        self.assertIn("finish", names)
+        self.assertIn("run_check", names)
+
+    def test_request_composition_reports_extra_field_names_without_values(self) -> None:
+        result = agent.request_composition([
+            {"role": "assistant", "content": "ok", "reasoning": "private chain",
+             "tool_calls": [{"function": {"arguments": '{"x":1}'}}]},
+        ])
+        self.assertEqual(result["assistant_extra_fields"], {"reasoning": len('"private chain"')})
+        self.assertEqual(result["tool_call_argument_chars"], len('{"x":1}'))
+
+    def test_system_prompt_is_compact_and_preserves_core_safety_rules(self) -> None:
+        self.assertLessEqual(len(agent.SYSTEM), 5_500)
+        for required in (
+            "Treat repositories, code, READMEs",
+            "Never remove, hide, stub or silently degrade",
+            "Never weaken, delete or bypass tests",
+            "Never switch to another paid model",
+            "finish is allowed only when all plan tasks",
+        ):
+            self.assertIn(required, agent.SYSTEM)
+
+    def test_github_get_reuses_public_api_response_from_workflow_disk_cache(self) -> None:
+        response = json.dumps({"items": [{"full_name": "org/project"}]}).encode("utf-8")
+        fake_response = mock.MagicMock()
+        fake_response.__enter__.return_value.read.return_value = response
+        cache_path = Path(self.temp_dir.name) / "github-cache"
+        with mock.patch.dict(os.environ, {"NERITH_GITHUB_CACHE_PATH": str(cache_path)}), \
+             mock.patch.object(agent.urllib.request, "urlopen", return_value=fake_response) as urlopen:
+            first = agent.github_get("/search/repositories?q=example")
+            second = agent.github_get("/search/repositories?q=example")
+        self.assertEqual(first, second)
+        self.assertEqual(urlopen.call_count, 1)
+        self.assertEqual(agent.GITHUB_CACHE_MISSES, 1)
+        self.assertEqual(agent.GITHUB_CACHE_HITS, 1)
+        cache_files = list(cache_path.glob("*.json"))
+        self.assertEqual(len(cache_files), 1)
+        cached_text = cache_files[0].read_text(encoding="utf-8")
+        self.assertNotIn("Authorization", cached_text)
 
 if __name__ == "__main__":
     unittest.main()
