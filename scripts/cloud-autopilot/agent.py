@@ -25,7 +25,6 @@ from durable_state import (
 )
 from context_optimizer import optimize_tool_results
 from provider_accounts import ProviderAccount, load_provider_accounts
-from agent_registry import ROLE_BY_ID
 from worker_contracts import PatchProposal, WorkerTask, parse_unified_diff_paths
 from worker_runtime import run_worker_batch
 
@@ -1013,6 +1012,10 @@ def run_implementation_workers(args: dict, report: dict) -> dict:
             raise ValueError("Worker patch would exceed the session write-byte limit.")
         for path in paths:
             safe_path(path, writing=True)
+            if path.startswith("tests/test_cloud_autopilot_"):
+                raise ValueError("Delegated workers cannot modify Cloud Autopilot safety tests.")
+        if looks_secret(proposal.patch_text):
+            raise ValueError("Potential secret in proposed worker patch; patch refused.")
         check = subprocess.run(
             ["git", "apply", "--check", "--whitespace=nowarn", "-"],
             cwd=ROOT, env=git_environment(), input=proposal.patch_text,
