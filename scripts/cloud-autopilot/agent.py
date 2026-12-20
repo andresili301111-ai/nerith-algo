@@ -1127,6 +1127,11 @@ def call_model(messages: list, report: dict) -> dict:
 
     for attempt in range(MAX_PROVIDER_ATTEMPTS):
         try:
+            # Count and persist every outbound inference attempt, including rejected
+            # requests (429/5xx) and network failures. A successful-response counter
+            # hid quota-consuming attempts from the usage report.
+            TOKEN_USAGE["requests"] = int(TOKEN_USAGE.get("requests", 0)) + 1
+            save_usage_ledger()
             with urllib.request.urlopen(request, timeout=180) as response:
                 raw_response = response.read(2_000_000)
                 try:
@@ -1238,7 +1243,6 @@ def call_model(messages: list, report: dict) -> dict:
                 float(TOKEN_USAGE.get("estimated_neurons", 0.0))
                 + estimate_neurons(billed_prompt, billed_completion), 4
             )
-            TOKEN_USAGE["requests"] = int(TOKEN_USAGE.get("requests", 0)) + 1
             save_usage_ledger()
             report["token_usage"] = TOKEN_USAGE
             report.pop("provider_not_before_epoch", None)
