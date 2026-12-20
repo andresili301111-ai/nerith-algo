@@ -1,8 +1,19 @@
+import importlib.util
+import pathlib
+import sys
 import unittest
 
-from scripts.cloud_autopilot.agent_registry import (
-    AGENT_ROLES, COORDINATOR, ROLE_BY_ID, validate_registry,
-)
+REGISTRY_PATH = pathlib.Path(__file__).parents[1] / "scripts" / "cloud-autopilot" / "agent_registry.py"
+SPEC = importlib.util.spec_from_file_location("nerith_agent_registry", REGISTRY_PATH)
+assert SPEC and SPEC.loader
+REGISTRY = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = REGISTRY
+SPEC.loader.exec_module(REGISTRY)
+
+AGENT_ROLES = REGISTRY.AGENT_ROLES
+COORDINATOR = REGISTRY.COORDINATOR
+ROLE_BY_ID = REGISTRY.ROLE_BY_ID
+validate_registry = REGISTRY.validate_registry
 
 
 class AgentRegistryTests(unittest.TestCase):
