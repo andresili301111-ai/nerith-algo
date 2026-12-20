@@ -827,9 +827,18 @@ def finish(args: dict, report: dict | None = None) -> dict:
     if not isinstance(summary, str) or len(summary) > 4000:
         raise ValueError("Summary must be at most 4000 characters")
     changed = bool((report or {}).get("changed")) or WRITE_COUNT > 0
-    unfinished = incomplete_plan_tasks((report or {}).get("plan")) if changed else []
+    unfinished = incomplete_plan_tasks((report or {}).get("plan"))
     if unfinished:
         raise ValueError("Completion gate blocked: engineering plan tasks remain unfinished: " + ", ".join(unfinished))
+    if not changed:
+        no_change_reason = args.get("no_change_reason")
+        if not isinstance(no_change_reason, str) or len(no_change_reason.strip()) < 30 or len(no_change_reason) > 2000:
+            raise ValueError(
+                "No-change completion requires a specific no_change_reason of 30-2000 characters "
+                "after the plan is complete. Do not claim implementation without source changes."
+            )
+        if report is not None:
+            report["no_change_reason"] = no_change_reason.strip()
     missing = missing_required_checks(CURRENT_CHANGE_CHECKS, changed)
     if missing:
         raise ValueError(
@@ -851,7 +860,7 @@ TOOLS = [
     {"type":"function","function":{"name":"update_plan","description":"Update one or more existing task statuses in one call. Does not resend or modify immutable task descriptions or dependencies.","parameters":{"type":"object","properties":{"updates":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"object","properties":{"id":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","done","blocked"]}},"required":["id","status"],"additionalProperties":False}}},"required":["updates"],"additionalProperties":False}}},
     {"type":"function","function":{"name":"run_checks","description":"Run several fixed validation commands in one tool call. Each check remains separately recorded and is executed sequentially. Use this to run doctor and diff together after edits.","parameters":{"type":"object","properties":{"names":{"type":"array","items":{"type":"string","enum":["doctor","build","e2e","bundle","diff"]},"minItems":1,"maxItems":5}},"required":["names"],"additionalProperties":False}}},
     {"type":"function","function":{"name":"run_check","description":"Run a fixed validation command: doctor, build, e2e, bundle or diff. No arbitrary commands are accepted.","parameters":{"type":"object","properties":{"name":{"type":"string","enum":["doctor","build","e2e","bundle","diff"]}},"required":["name"],"additionalProperties":False}}},
-    {"type":"function","function":{"name":"finish","description":"Finish with a concise engineering report and limitations.","parameters":{"type":"object","properties":{"summary":{"type":"string"}},"required":["summary"],"additionalProperties":False}}},
+    {"type":"function","function":{"name":"finish","description":"Finish with a concise engineering report and limitations. If no source files changed, provide a specific no_change_reason explaining why no safe meaningful change was made.","parameters":{"type":"object","properties":{"summary":{"type":"string"},"no_change_reason":{"type":"string","minLength":30,"maxLength":2000}},"required":["summary"],"additionalProperties":False}}},
 ]
 
 
@@ -2013,10 +2022,9 @@ def main() -> int:
         report["checks"] = CHECK_RESULTS
         report["current_change_checks"] = CURRENT_CHANGE_CHECKS
         report["writes"] = {"files": WRITE_COUNT, "bytes": WRITTEN_BYTES}
-        report["session_progress"] = bool(
-            WRITE_COUNT > session_start_writes
-            or any(item.get("success") is True for item in CHECK_RESULTS[session_start_checks:])
-        )
+        # Passing checks prove validation, not engineering progress. Only an actual
+        # source write in this process may reset the workflow's no-progress guard.
+        report["session_progress"] = WRITE_COUNT > session_start_writes
         report["read_bytes"] = READ_BYTES
         report["research_calls"] = RESEARCH_CALLS
         report["search_calls"] = SEARCH_CALLS
