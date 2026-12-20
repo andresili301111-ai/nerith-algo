@@ -37,6 +37,7 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         (agent.ROOT / "src").mkdir()
         agent.WRITE_COUNT = 0
         agent.WRITTEN_BYTES = 0
+        agent.WRITE_FILE_DISABLED = False
         agent.READ_BYTES = 0
         agent.READ_ATTEMPT_BYTES = 0
         agent.FILE_READ_ATTEMPTS = 0
@@ -274,6 +275,20 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         self.assertTrue(agent.looks_secret("".join(map(chr, (67, 76, 79, 85, 68, 70, 76, 65, 82, 69, 95, 65, 80, 73, 95, 84, 79, 75, 69, 78))) + "=" + "placeholder"))
         self.assertTrue(agent.looks_secret("const " + "".join(map(chr, (67, 76, 79, 85, 68, 70, 76, 65, 82, 69, 95, 65, 80, 73, 95, 84, 79, 75, 69, 78))) + ' = "placeholder"'))
         self.assertTrue(agent.looks_secret("".join(map(chr, (45, 45, 45, 45, 45, 66, 69, 71, 73, 78, 32, 80, 82, 73, 86, 65, 84, 69, 32, 75, 69, 89, 45, 45, 45, 45, 45)))))
+
+    def test_null_write_content_is_rejected_with_recovery_guidance(self) -> None:
+        with self.assertRaisesRegex(ValueError, "Missing write_file content"):
+            agent.normalize_write_content(None)
+        hint = agent.tool_recovery_hint("write_file", "ValueError", "Missing write_file content")
+        self.assertIn("Do not call write_file again", hint)
+        self.assertIn("edit_file", hint)
+
+    def test_malformed_write_payload_disables_only_whole_file_write_tool(self) -> None:
+        agent.WRITE_FILE_DISABLED = True
+        names = {item["function"]["name"] for item in agent.active_tools()}
+        self.assertNotIn("write_file", names)
+        self.assertIn("edit_file", names)
+        self.assertIn("read_file", names)
 
     def test_write_requires_the_exact_previously_read_hash(self) -> None:
         agent.CURRENT_CHANGE_CHECKS.append({"check": "doctor", "success": True})
