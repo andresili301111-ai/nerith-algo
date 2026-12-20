@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Mapping
 
-MAX_PROVIDER_ACCOUNTS = 10
+MAX_PROVIDER_ACCOUNTS = 9
 
 @dataclass(frozen=True)
 class ProviderAccount:
@@ -13,12 +13,18 @@ class ProviderAccount:
 
 
 def load_provider_accounts(environ: Mapping[str, str]) -> list[ProviderAccount]:
-    """Load up to ten explicitly configured account/token pairs.
+    """Load up to nine explicitly configured account/token pairs.
 
     Numbered CF_ACCOUNT_n_* variables take precedence when present. Partial
-    pairs and duplicate account IDs fail fast. Legacy single-account variables
+    pairs and duplicate account IDs fail fast. A configured tenth slot is
+    rejected instead of being silently ignored. Legacy single-account variables
     remain supported when no numbered configuration is supplied.
     """
+    if any(
+        str(environ.get(f"CF_ACCOUNT_10_{suffix}", "")).strip()
+        for suffix in ("ID", "TOKEN")
+    ):
+        raise ValueError("Only nine Cloudflare provider accounts are supported (slots 1-9).")
     accounts: list[ProviderAccount] = []
     numbered_present = any(
         str(environ.get(f"CF_ACCOUNT_{index}_{suffix}", "")).strip()
