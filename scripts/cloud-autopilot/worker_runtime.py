@@ -134,7 +134,7 @@ def _parse_review(message: Any, reviewer_id: str) -> dict[str, Any]:
     if not isinstance(content, str) or not content.strip() or len(content) > 12_000:
         return {"agent_id": reviewer_id, "verdict": "reject", "summary": "Reviewer response is empty or oversized.", "findings": ["invalid reviewer content"]}
     try:
-        payload = json.loads(content)
+        payload = _strict_json_loads(content)
     except (TypeError, ValueError, RecursionError):
         return {"agent_id": reviewer_id, "verdict": "reject", "summary": "Reviewer response is not strict JSON.", "findings": ["invalid reviewer JSON"]}
     if (not isinstance(payload, dict) or set(payload) != {"verdict", "summary", "findings"}
