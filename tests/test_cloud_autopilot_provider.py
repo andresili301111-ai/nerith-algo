@@ -68,6 +68,7 @@ class ProviderClassificationTests(unittest.TestCase):
 
         report: dict = {}
         original_usage_ledger = agent.USAGE_LEDGER
+        original_usage = dict(agent.TOKEN_USAGE)
         try:
             with tempfile.TemporaryDirectory() as temp:
                 agent.USAGE_LEDGER = Path(temp) / "usage.json"
@@ -83,10 +84,12 @@ class ProviderClassificationTests(unittest.TestCase):
                         agent.call_model([{"role": "system", "content": "s"}], report)
         finally:
             agent.USAGE_LEDGER = original_usage_ledger
+        recorded_attempts = agent.TOKEN_USAGE["requests"] - original_usage["requests"]
+        agent.TOKEN_USAGE.clear()
+        agent.TOKEN_USAGE.update(original_usage)
 
         self.assertEqual(request.call_count, agent.MAX_PROVIDER_ATTEMPTS)
-        usage = json.loads((Path(temp) / "usage.json").read_text(encoding="utf-8"))
-        self.assertEqual(usage["requests"], agent.MAX_PROVIDER_ATTEMPTS)
+        self.assertEqual(recorded_attempts, agent.MAX_PROVIDER_ATTEMPTS)
         self.assertEqual(raised.exception.diagnostic["category"], "transient")
         self.assertEqual(report["provider_diagnostics"][-1]["http_status"], 429)
         self.assertGreater(report["provider_not_before_epoch"], 0)
