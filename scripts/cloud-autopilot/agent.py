@@ -1277,12 +1277,39 @@ def active_tools(report: dict | None = None) -> list[dict]:
         unavailable.add("run_workers")
     if os.environ.get("NERITH_SWARM_ENABLED", "true").strip().lower() in {"0", "false", "no", "off"}:
         unavailable.add("run_workers")
-    return [
-        item for item in TOOLS
-        if isinstance(item, dict)
-        and isinstance(item.get("function"), dict)
-        and item["function"].get("name") not in unavailable
-    ]
+
+    # Hide final verification checks until this iteration has a source edit.
+    # Baseline build/e2e/bundle checks remain available during discovery.
+    source_edit_available = WRITE_COUNT > 0 or bool(
+        isinstance(report, dict) and report.get("changed")
+    )
+    available = []
+    for item in TOOLS:
+        if (not isinstance(item, dict) or not isinstance(item.get("function"), dict)
+                or item["function"].get("name") in unavailable):
+            continue
+        tool = json.loads(json.dumps(item))
+        function = tool["function"]
+        if not source_edit_available and function.get("name") == "run_check":
+            function["parameters"]["properties"]["name"]["enum"] = [
+                name for name in function["parameters"]["properties"]["name"]["enum"]
+                if name not in {"doctor", "diff"}
+            ]
+            function["description"] = (
+                "Run baseline checks: build, e2e or bundle. Doctor and diff "
+                "become available only after a source edit."
+            )
+        elif not source_edit_available and function.get("name") == "run_checks":
+            function["parameters"]["properties"]["names"]["items"]["enum"] = [
+                name for name in function["parameters"]["properties"]["names"]["items"]["enum"]
+                if name not in {"doctor", "diff"}
+            ]
+            function["description"] = (
+                "Run baseline checks: build, e2e or bundle. Doctor and diff "
+                "become available only after a source edit."
+            )
+        available.append(tool)
+    return available
 
 
 class QuotaExhausted(RuntimeError):
