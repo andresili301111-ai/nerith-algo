@@ -8,12 +8,41 @@ AUTOPILOT_DIR = Path(__file__).resolve().parents[1] / "scripts" / "cloud-autopil
 sys.path.insert(0, str(AUTOPILOT_DIR))
 
 import agent
+import durable_state
 from workflow_report import MAX_SUMMARY_CHARS, render_summary
 
 
 class CloudAutopilotWorkflowContractTests(unittest.TestCase):
     def test_no_progress_loop_is_terminal_not_resumable(self) -> None:
         self.assertEqual(agent.workflow_exit_code("no_progress_loop"), 75)
+
+    def test_plan_creation_transitions_phase_to_implementation(self) -> None:
+        state = {"phase": "discovery", "sequence": 1}
+        self.assertEqual(
+            durable_state.phase_for_tool(state, "set_plan", True, {"saved": True}),
+            "implementation",
+        )
+        self.assertEqual(
+            durable_state.phase_for_tool(state, "set_plan", False, {"error": "invalid"}),
+            None,
+        )
+
+    def test_post_plan_tool_schema_requires_implementation_after_one_read(self) -> None:
+        before_follow_up = {"plan": [{"id": "A", "description": "Implement a feature",
+                                      "status": "in_progress", "depends_on": []}],
+                            "post_plan_read_only_tools": 0}
+        first_names = {item["function"]["name"] for item in agent.active_tools(before_follow_up)}
+        self.assertIn("read_file", first_names)
+        self.assertIn("edit_file", first_names)
+
+        after_follow_up = {**before_follow_up, "post_plan_read_only_tools": 1}
+        next_names = {item["function"]["name"] for item in agent.active_tools(after_follow_up)}
+        self.assertNotIn("read_file", next_names)
+        self.assertNotIn("read_files", next_names)
+        self.assertNotIn("list_files", next_names)
+        self.assertNotIn("search_open_source", next_names)
+        self.assertIn("edit_file", next_names)
+        self.assertIn("run_workers", next_names)
 
     def test_turn_and_tool_limits_remain_resumable(self) -> None:
         self.assertEqual(agent.workflow_exit_code("turn_limit"), 76)
