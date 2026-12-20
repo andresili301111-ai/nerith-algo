@@ -623,7 +623,9 @@ DAILY_QUOTA_MARKERS = (
     "daily quota", "daily limit", "daily_limit_exceeded",
     "daily neuron", "daily neurons", "daily neuron quota",
     "daily workers ai quota", "daily workers ai neuron",
-    "neuron allowance for the day", "daily allowance",
+    "neuron allowance for the day", "daily allowance", "daily allocation",
+    "daily free allocation", "daily free tier allocation",
+    "free allocation for the day", "daily neuron allocation",
     "usage limit for the day", "free tier daily limit",
     "workers ai daily quota",
 )
@@ -710,7 +712,7 @@ def classify_provider_error(status: int | None, detail: str) -> str:
     # an explicit daily qualifier near a quota/limit/neuron term; a generic
     # "quota exceeded" or "rate limit" remains transient on HTTP 429.
     explicit_daily = bool(re.search(
-        r"\bdaily\b.{0,48}\b(?:workers\s+ai\s+)?(?:quota|limit|neuron|neurons|allowance)\b",
+        r"\bdaily\b.{0,48}\b(?:workers\s+ai\s+)?(?:quota|limit|neuron|neurons|allowance|allocation)\b",
         lowered,
     ))
     if explicit_daily or any(marker in lowered for marker in DAILY_QUOTA_MARKERS):
