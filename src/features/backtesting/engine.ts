@@ -15,7 +15,7 @@ export function runSmaCrossoverBacktest(candles:Candle[],o:{startingCapital:numb
  if(!Number.isFinite(startingCapital)||startingCapital<=0)throw new Error("Starting capital must be greater than zero.");
  if(!Number.isInteger(fastPeriod)||!Number.isInteger(slowPeriod)||fastPeriod<1||slowPeriod<=fastPeriod)throw new Error("Slow period must be greater than fast period.");
  if(!Number.isFinite(feePct)||!Number.isFinite(slippagePct)||feePct<0||feePct>=100||slippagePct<0||slippagePct>=100)throw new Error("Fees must be finite and between 0% and 100%; slippage must be finite and between 0% and 100%.");
- if(!Array.isArray(candles)||validatedCandles.length<=slowPeriod+1)throw new Error(`At least ${slowPeriod+2} candles are required.`);
+ if(!Array.isArray(candles)||candles.length<=slowPeriod+1)throw new Error(`At least ${slowPeriod+2} candles are required.`);
  const validatedCandles=validateCandles(candles);
  const closes=validatedCandles.map(c=>c.close),trades:BacktestTrade[]=[],equity:BacktestPoint[]=[];
  let cash=startingCapital,qty=0,cost=0,entryPrice=0,entryTime=0,peak=startingCapital,maxDD=0;
