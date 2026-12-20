@@ -32,6 +32,13 @@ const tests = [
     exchange.submit({ market: "BTC/USDT", side: "buy", type: "limit", quantity: 6, limitPrice: 100 }, 2);
     assert.throws(() => exchange.submit({ market: "BTC/USDT", side: "buy", type: "limit", quantity: 4, limitPrice: 100 }, 3), /unreserved quote balance/);
   }],
+  ["rejected orders do not pollute portfolio history", () => {
+    const exchange = new exchangeModule.PaperExchange({ startingBalances: { USDT: 1000 } });
+    exchange.processCandle("BTC/USDT", { time: 1, open: 100, high: 101, low: 99, close: 100, volume: 10 });
+    const before = exchange.getHistory().length;
+    assert.throws(() => exchange.submit({ market: "BTC/USDT", side: "buy", type: "limit", quantity: 60, limitPrice: 100 }, 2), /maximum order notional/);
+    assert.equal(exchange.getHistory().length, before);
+  }],
   ["pending sell orders reserve base balance", () => {
     const exchange = new exchangeModule.PaperExchange({ startingBalances: { BTC: 10, USDT: 1000 } });
     exchange.processCandle("BTC/USDT", { time: 1, open: 100, high: 101, low: 99, close: 100, volume: 10 });
