@@ -31,7 +31,7 @@ CHECKPOINT = pathlib.Path(os.environ.get("NERITH_CHECKPOINT_PATH", "/tmp/nerith-
 EVENT_LOG = pathlib.Path(os.environ.get("NERITH_EVENT_LOG_PATH", str(CHECKPOINT.with_suffix(".events.jsonl"))))
 CHECKPOINT_VERSION = 1
 TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0, "estimated_prompt_tokens": 0,
-               "estimated_neurons": 0.0, "requests": 0, "usage_source": "pending"}
+               "estimated_neurons": 0.0, "requests": 0, "usage_source": "pending", "provider_quota_exhausted": False}
 MAX_PROMPT_TOOL_CYCLES = 3
 MAX_COMPLETION_TOKENS = 1200
 MAX_PROVIDER_ATTEMPTS = 5
@@ -873,8 +873,12 @@ def load_usage_ledger() -> None:
                 source = saved.get("usage_source", "pending")
                 if not isinstance(source, str) or len(source) > 64:
                     raise ValueError("Invalid usage ledger source")
+                quota_exhausted = saved.get("provider_quota_exhausted", False)
+                if not isinstance(quota_exhausted, bool):
+                    raise ValueError("Invalid provider quota lock")
                 restored["estimated_neurons"] = float(neurons)
                 restored["usage_source"] = source
+                restored["provider_quota_exhausted"] = quota_exhausted
                 TOKEN_USAGE.update(restored)
                 return
         except (OSError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
@@ -1144,6 +1148,11 @@ def call_model(messages: list, report: dict) -> dict:
     # A long run may cross 00:00 UTC; refresh the ledger before every inference.
     load_usage_ledger()
     report["token_usage"] = TOKEN_USAGE
+    if TOKEN_USAGE.get("provider_quota_exhausted") is True:
+        raise QuotaExhausted(
+            "Cloudflare already rejected this account's inference quota earlier today; "
+            "Autopilot will not send another request until the UTC day resets."
+        )
     url = f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}/ai/v1/chat/completions"
     request_messages = compact_messages(messages, report)
     request_messages, context_stats = optimize_tool_results(request_messages)
@@ -1190,6 +1199,7 @@ def call_model(messages: list, report: dict) -> dict:
                 }
                 if category in ("daily_quota", "account_quota"):
                     release_neuron_reservation(reservation)
+                    TOKEN_USAGE["provider_quota_exhausted"] = True
                     save_usage_ledger()
                     record_provider_failure(report, diagnostic)
                     save_checkpoint(messages, report, event_kind="provider_quota_rejected")
@@ -1308,6 +1318,7 @@ def call_model(messages: list, report: dict) -> dict:
             }
             if category in ("daily_quota", "account_quota"):
                 release_neuron_reservation(reservation)
+                TOKEN_USAGE["provider_quota_exhausted"] = True
                 save_usage_ledger()
                 record_provider_failure(report, diagnostic)
                 save_checkpoint(messages, report, event_kind="provider_quota_rejected")
