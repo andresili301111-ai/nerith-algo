@@ -68,6 +68,18 @@ class CloudAutopilotWorkflowContractTests(unittest.TestCase):
         self.assertEqual(agent.workflow_exit_code("unexpected"), 1)
         self.assertEqual(agent.workflow_exit_code("finished"), 0)
 
+    def test_checkpoint_rejects_malformed_post_plan_read_counter(self) -> None:
+        payload = {
+            "version": agent.CHECKPOINT_VERSION,
+            "messages": [
+                {"role": "system", "content": "system"},
+                {"role": "user", "content": "task"},
+            ],
+            "report": {"post_plan_read_only_tools": "untrusted"},
+        }
+        with self.assertRaisesRegex(ValueError, "post-plan read counter"):
+            durable_state.validate_checkpoint(payload, agent.CHECKPOINT_VERSION)
+
     def test_workflow_summary_is_bounded_and_omits_large_histories(self) -> None:
         report = {
             "status": "no_progress_loop",
