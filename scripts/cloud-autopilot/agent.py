@@ -40,7 +40,7 @@ TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0, "estimated_prompt_tok
                "request_accounting": [], "provider_quota_exhausted_accounts": [],
                        "active_provider_account_id": None}
 MAX_PROMPT_TOOL_CYCLES = 3
-MAX_COMPLETION_TOKENS = 2000
+MAX_COMPLETION_TOKENS = 1200
 MAX_PROVIDER_ATTEMPTS = 5
 PROVIDER_RETRY_BASE_SECONDS = 5.0
 PROVIDER_RETRY_MAX_SECONDS = 300.0
@@ -1029,7 +1029,7 @@ def run_implementation_workers(args: dict, report: dict) -> dict:
         enforce_time_budget()
         previous_limit = MAX_COMPLETION_TOKENS
         stage_limit = 2000 if stage == "implementation" else 700
-        MAX_COMPLETION_TOKENS = min(previous_limit, stage_limit)
+        MAX_COMPLETION_TOKENS = stage_limit
         try:
             return call_model(messages, report, allow_tools=False)
         finally:
