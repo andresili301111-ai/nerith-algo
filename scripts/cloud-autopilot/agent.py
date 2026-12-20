@@ -1602,6 +1602,45 @@ def call_model(messages: list, report: dict) -> dict:
 
     raise RuntimeError("Cloudflare AI retry loop ended without a completion")
 
+def load_prior_iteration_context() -> str:
+    """Load a bounded, content-free summary of earlier iterations in this workflow run."""
+    raw_path = os.environ.get("NERITH_PRIOR_REPORTS_PATH", "").strip()
+    if not raw_path:
+        return ""
+    path = pathlib.Path(raw_path)
+    try:
+        if path.is_symlink() or not path.is_file():
+            return ""
+        with path.open("rb") as handle:
+            raw = handle.read(100_001)
+        if len(raw) > 100_000:
+            return ""
+        reports = _strict_json_loads(raw.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError, TypeError, RecursionError):
+        return ""
+    if not isinstance(reports, list):
+        return ""
+    compact = []
+    for item in reports[-8:]:
+        if not isinstance(item, dict):
+            continue
+        plan = item.get("plan") if isinstance(item.get("plan"), list) else []
+        compact.append({
+            "iteration": item.get("iteration"),
+            "status": str(item.get("status", ""))[:40],
+            "summary": str(item.get("summary", ""))[:1200],
+            "changed_files": [str(value)[:240] for value in item.get("changed", [])[:40]
+                              if isinstance(value, str)],
+            "completed_tasks": [str(task.get("id", ""))[:80] for task in plan
+                                if isinstance(task, dict) and task.get("status") == "done"][:20],
+            "successful_checks": sorted({
+                str(check.get("check"))[:40] for check in item.get("checks", [])
+                if isinstance(check, dict) and check.get("success") is True
+            })[:10],
+        })
+    return json.dumps(compact, ensure_ascii=False, separators=(",", ":"))[:8_000]
+
+
 def main() -> int:
     if not ACCOUNT or not TOKEN:
         raise RuntimeError("Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN GitHub Actions secret")
@@ -1619,6 +1658,14 @@ def main() -> int:
             "Run an autonomous maintenance cycle: inspect the repository, research relevant "
             "open-source foundations when warranted, choose one safe high-value improvement, "
             "implement it, and verify it."
+        )
+    prior_context = load_prior_iteration_context()
+    if prior_context:
+        user_request += (
+            "\\n\\nCompact results from earlier iterations in this same workflow run "
+            "(summary and file paths only; verify the current working tree before relying on them):\\n"
+            + prior_context
+            + "\\nContinue from this state; do not repeat completed milestones or reread unchanged files without a reason."
         )
     messages = [
         {"role":"system","content":SYSTEM},
