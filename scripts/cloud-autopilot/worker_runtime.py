@@ -300,20 +300,16 @@ def run_worker_batch(
         try:
             proposal = _parse_worker_response(message, task)
         except ValueError as error:
-            detail = str(error)
-            if any(marker in detail for marker in (
-                "worker response is empty or oversized",
-                "worker response was truncated by the provider completion limit",
-            )):
-                task_state["status"] = "failed"
-                task_state["error"] = detail[:500]
-                state["status"] = "worker_failed"
-                state["summary"] = (
-                    "The implementation worker returned an empty, oversized, or truncated response. "
-                    "No worker patches were applied; the failure is recorded without crashing the full agent."
-                )
-                return state
-            raise
+            # Any invalid worker proposal is a task-level rejection, not a reason
+            # to crash the parent agent. No patch has been applied at this stage.
+            task_state["status"] = "rejected"
+            task_state["error"] = str(error)[:500]
+            state["status"] = "worker_rejected"
+            state["summary"] = (
+                "The implementation worker returned an invalid or unsafe proposal. "
+                "No worker patches were applied; the rejection is recorded for the coordinator."
+            )
+            return state
         task_state.update({
             "status": "proposal_validated",
             "files": list(proposal.files),
