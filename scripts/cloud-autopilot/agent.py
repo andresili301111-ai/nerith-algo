@@ -12,6 +12,7 @@ import re
 import ssl
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -1534,6 +1535,35 @@ def emit_progress(report: dict, event_kind: str, **details) -> None:
     print("AUTOPILOT_PROGRESS " + json.dumps(safe, ensure_ascii=False, separators=(",", ":")), flush=True)
 
 
+def call_model_with_progress(messages: list, report: dict) -> dict:
+    """Keep a visible heartbeat while Cloudflare inference is waiting on the network."""
+    stop = threading.Event()
+    started = time.monotonic()
+    try:
+        interval = float(os.environ.get("NERITH_PROGRESS_HEARTBEAT_SECONDS", "20") or 20)
+    except (TypeError, ValueError, OverflowError):
+        interval = 20.0
+    if not math.isfinite(interval):
+        interval = 20.0
+    interval = min(60.0, max(5.0, interval))
+
+    def heartbeat() -> None:
+        while not stop.wait(interval):
+            emit_progress(
+                report, "inference_waiting",
+                elapsed_seconds=round(time.monotonic() - started, 2),
+                status="waiting_for_provider",
+            )
+
+    worker = threading.Thread(target=heartbeat, name="nerith-autopilot-heartbeat", daemon=True)
+    worker.start()
+    try:
+        return call_model(messages, report)
+    finally:
+        stop.set()
+        worker.join(timeout=1.0)
+
+
 def save_checkpoint(messages: list, report: dict, *, event_kind: str = "checkpoint_saved") -> None:
     """Persist a bounded, API-valid conversation and append a durable audit event."""
     snapshot = checkpoint_message_snapshot(messages)
@@ -2320,7 +2350,7 @@ def main() -> int:
             report["tool_calls"] = tool_call_count
             emit_progress(report, "inference_started", iteration=int(os.environ.get("NERITH_ITERATION", "1") or 1))
             inference_started = time.monotonic()
-            message = call_model(messages, report)
+            message = call_model_with_progress(messages, report)
             emit_progress(report, "inference_completed",
                           elapsed_seconds=round(time.monotonic() - inference_started, 2),
                           finish_reason=(message.get("finish_reason") if isinstance(message, dict) else None),
