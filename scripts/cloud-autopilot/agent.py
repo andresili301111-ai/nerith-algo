@@ -47,6 +47,7 @@ PROVIDER_RETRY_MAX_SECONDS = 300.0
 MODEL_INPUT_NEURONS_PER_MILLION = 5500
 MODEL_OUTPUT_NEURONS_PER_MILLION = 36400
 MAX_CONSECUTIVE_READ_ONLY_TOOLS = 8
+MAX_POST_PLAN_READ_ONLY_TOOLS = 1
 
 def workflow_exit_code(status: str) -> int:
     """Map agent outcomes to the workflow's terminal/recovery contract.
@@ -1209,8 +1210,12 @@ TOOLS = [
 ]
 
 
-def active_tools() -> list[dict]:
-    """Send only tools that still have usable session capacity; keep finish always available."""
+def active_tools(report: dict | None = None) -> list[dict]:
+    """Send only tools that still have usable session capacity; keep finish always available.
+
+    Once a plan exists, permit one focused follow-up read batch, then require
+    implementation or an explicit blocker instead of allowing discovery to loop.
+    """
     unavailable = set()
     if LIST_FILES_CALLED:
         unavailable.add("list_files")
@@ -1224,6 +1229,11 @@ def active_tools() -> list[dict]:
     if (FILE_READ_CALLS >= MAX_FILE_READ_CALLS
             or FILE_READ_ATTEMPTS >= MAX_FILE_READ_ATTEMPTS):
         unavailable.update({"read_file", "read_files"})
+    if isinstance(report, dict) and isinstance(report.get("plan"), list) and report["plan"]:
+        post_plan_reads = report.get("post_plan_read_only_tools", 0)
+        if (isinstance(post_plan_reads, int) and not isinstance(post_plan_reads, bool)
+                and post_plan_reads >= MAX_POST_PLAN_READ_ONLY_TOOLS):
+            unavailable.update(READ_ONLY_PROGRESS_TOOLS)
     if WRITE_FILE_DISABLED:
         unavailable.add("write_file")
     if WRITE_COUNT >= MAX_WRITES or WRITTEN_BYTES >= MAX_TOTAL_WRITTEN:
@@ -1786,7 +1796,7 @@ def _call_model_single(messages: list, report: dict, *, allow_tools: bool = True
             not in {"0", "false", "no", "off"},
     )
     report["context_optimization"] = context_stats
-    available_tools = active_tools() if allow_tools else []
+    available_tools = active_tools(report) if allow_tools else []
     prompt_profile = {
         "message_count": len(request_messages),
         "system_chars": sum(len(str(item.get("content", ""))) for item in request_messages
@@ -2581,6 +2591,14 @@ def main() -> int:
                     consecutive_read_only_tools, name, failed, WRITE_COUNT, session_start_writes,
                 )
                 report["consecutive_read_only_tools"] = consecutive_read_only_tools
+                if isinstance(report.get("plan"), list) and report["plan"]:
+                    if name in READ_ONLY_PROGRESS_TOOLS:
+                        report["post_plan_read_only_tools"] = int(
+                            report.get("post_plan_read_only_tools", 0) or 0
+                        ) + 1
+                    elif (name in WRITE_PROGRESS_TOOLS and not failed
+                          and WRITE_COUNT > session_start_writes):
+                        report["post_plan_read_only_tools"] = 0
                 save_checkpoint(messages, report, event_kind=("tool_failed" if failed else "tool_succeeded"))
                 emit_progress(report, "tool_completed", tool=name,
                               status="failed" if failed else "succeeded",
