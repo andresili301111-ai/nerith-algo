@@ -48,8 +48,9 @@ all nine can complete inference requests.
 
 The coordinator does not spend inference quota on an automatic specialist fan-out
 before repository inspection. It first inspects the task and creates a durable
-engineering plan. It may then call run_workers for one to four ready,
-non-overlapping tasks; the default limit is two.
+engineering plan. It may then split one in-progress plan milestone into one
+to four non-overlapping specialist sub-tasks; the default limit is two. The
+parent plan retains the project's one-active-milestone rule.
 
 Each worker receives only selected read-only source excerpts and returns a
 strict, text-only unified diff. It has no filesystem, shell, GitHub, or credential
