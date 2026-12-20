@@ -659,7 +659,7 @@ class DurableAutopilotStateTests(unittest.TestCase):
         ])
         self.assertTrue(agent.finish({"summary": "done"}, report)["finished"])
     def test_finish_blocks_when_worker_rollback_is_unverified(self) -> None:
-        report = {"changed": [], "plan": [], "worker_execution": {"status": "rollback_failed"}}
+        report = {"changed": [], "plan": [{"id": "T1", "description": "Complete the milestone", "status": "done", "depends_on": []}], "worker_execution": {"status": "rollback_failed"}}
         with self.assertRaisesRegex(ValueError, "rollback"):
             agent.finish({"summary": "done"}, report)
 
