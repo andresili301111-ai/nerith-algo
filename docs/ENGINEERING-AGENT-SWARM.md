@@ -28,9 +28,8 @@ This change establishes the **role registry and operating contract** for 20 spec
 | Quality Engineering | Regression, failure injection, release gates |
 | Open-source Research & Reuse | Repository research, licenses, fit, attribution |
 | Product Safety & Legal Scope | Regulated capability boundaries |
-| Integration & Release Manager | Cross-agent integration and PR readiness |
 
-The Chief Engineering Coordinator is an additional role and is not counted among the 20 specialists.
+The Chief Engineering Coordinator is an additional role and is not counted among the 20 specialists. It also owns integration and release coordination; independent QA and Security roles retain review authority.
 
 ## Required lifecycle for a one-command update
 
@@ -40,7 +39,7 @@ The Chief Engineering Coordinator is an additional role and is not counted among
 4. Specialist agents work in isolated branches/worktrees. No two agents may write the same file concurrently. Shared contracts are agreed before parallel implementation.
 5. Each specialist runs focused tests and submits a change report with evidence, limitations, and files touched.
 6. Security and QA independently review changes; they do not simply inherit the implementer's conclusions.
-7. Integration manager resolves conflicts, runs cross-module tests and full required CI, and prepares one or more reviewable PRs.
+7. Chief Engineering Coordinator resolves conflicts, runs cross-module tests and full required CI, and prepares one or more reviewable PRs.
 8. Coordinator reports completed work, rejected proposals, quota use, test evidence, and remaining blockers.
 
 ## Hard guardrails
@@ -67,6 +66,6 @@ The current registry is intentionally inert until a dispatcher is implemented. T
 - Structured agent reports and handoff contracts.
 - Independent QA/security review stages.
 - Deterministic resume/checkpoint behavior and tests for interruption.
-- Integration and PR generation after all required checks.
+- Coordinator-led integration and PR generation after independent QA/security review and all required checks.
 
 Do not describe the swarm as operational until an end-to-end test demonstrates multiple independent agent contexts, isolated changes, review, integration, and accurate quota accounting.
