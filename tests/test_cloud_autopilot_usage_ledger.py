@@ -42,7 +42,7 @@ class UsageLedgerFailClosedTests(unittest.TestCase):
 
     def test_corrupt_json_stops_instead_of_resetting_accounting(self):
         self.ledger.write_text("{broken", encoding="utf-8")
-        with self.assertRaisesRegex(RuntimeError, "refusing to reset"):
+        with self.assertRaisesRegex(ValueError, "refusing to reset"):
             self.call_loader()
 
     def test_invalid_same_day_counter_stops_instead_of_resetting(self):
@@ -50,12 +50,12 @@ class UsageLedgerFailClosedTests(unittest.TestCase):
             "utc_date": self.today, "model": agent.MODEL,
             "prompt_tokens": -1,
         }), encoding="utf-8")
-        with self.assertRaisesRegex(RuntimeError, "refusing to reset"):
+        with self.assertRaisesRegex(ValueError, "refusing to reset"):
             self.call_loader()
 
     def test_missing_ledger_identity_stops_instead_of_treating_as_stale(self):
         self.ledger.write_text(json.dumps({"prompt_tokens": 100}), encoding="utf-8")
-        with self.assertRaisesRegex(RuntimeError, "refusing to reset"):
+        with self.assertRaisesRegex(ValueError, "refusing to reset"):
             self.call_loader()
 
     def test_symlink_ledger_stops_instead_of_overwriting_target(self):
@@ -65,7 +65,7 @@ class UsageLedgerFailClosedTests(unittest.TestCase):
             self.ledger.symlink_to(target)
         except (OSError, NotImplementedError):
             self.skipTest("Symlinks are unavailable on this runner")
-        with self.assertRaisesRegex(RuntimeError, "symbolic link"):
+        with self.assertRaisesRegex(ValueError, "symbolic link"):
             self.call_loader()
         self.assertEqual(target.read_text(encoding="utf-8"), "{}")
 
