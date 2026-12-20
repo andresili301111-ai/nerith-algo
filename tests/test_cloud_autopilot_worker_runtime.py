@@ -118,7 +118,7 @@ class WorkerRuntimeTests(unittest.TestCase):
         self.assertEqual(result["status"], "review_rejected")
         self.assertEqual(applied, [])
         self.assertEqual(rollbacks, [])
-        self.assertEqual({item[0] for item in calls}, {"ide", "qa", "security"})
+        self.assertEqual([item[0] for item in calls], ["ide", "qa"])
 
     def test_rejects_worker_tool_calls_and_malformed_json(self):
         path = "src/features/ide/editor.ts"
