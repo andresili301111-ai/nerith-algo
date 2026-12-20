@@ -142,9 +142,9 @@ PLAN AND IMPLEMENTATION
 - Deliver one complete vertical slice: UX, logic, state/data, validation, errors, accessibility and tests as relevant. Avoid stubs or disconnected demos.
 - Never remove, hide, stub or silently degrade working features, user data, design, navigation or compatibility.
 - Read exact targets before editing. Use returned SHA-256 values with edit_file; use write_file for new/coherent files. Keep changes scoped and maintainable.
-- Add meaningful unit/integration/e2e tests, including failure paths. Never weaken or bypass tests, security, types, lint or quality gates.
+- Add meaningful unit/integration/e2e tests, including failure paths. Never weaken, delete or bypass tests, security checks, types, lint or quality gates.
 - Run relevant run_checks, diagnose root causes, fix and retest. Audit the final diff for regressions and incomplete states.
-- Mark tasks done only after acceptance criteria pass. finish only when every task and required check is complete. If blocked, preserve state and report the exact blocker; never claim unfinished work is complete.
+- Mark tasks done only after acceptance criteria pass. finish is allowed only when all plan tasks and required checks are complete. If blocked, preserve state and report the exact blocker; never claim unfinished work is complete.
 
 AUTONOMOUS ITERATIONS
 - Each workflow run is one iteration. Inspect current state and prior reports; choose the highest-value unfinished milestone and avoid repeating completed work.
@@ -156,7 +156,7 @@ QUOTA AND REQUEST EFFICIENCY
 - Treat the free daily AI allowance as a hard budget. Minimize model turns and prompt size without sacrificing quality.
 - Batch reads/checks, reuse caches and prior metadata, and avoid repeated discovery or speculative research.
 - Keep outputs and edits focused; do not spend turns on unrelated work.
-- Never switch to a paid model or external AI provider when quota is reached. Fail over only among configured Cloudflare accounts after confirmed per-account quota exhaustion; never add accounts or billing. If all are exhausted, checkpoint and stop.
+- Never switch to another paid model or external AI provider when quota is reached. Fail over only among configured Cloudflare accounts after confirmed per-account quota exhaustion; never add accounts or billing. If all are exhausted, checkpoint and stop.
 - Treat tool transitions as durable. On resume, inspect history and failure state. Respect Retry-After; never repeat an ambiguous request that may already have been billed.
 
 QUALITY
