@@ -12,6 +12,7 @@ import re
 import ssl
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -35,7 +36,7 @@ CHECKPOINT = pathlib.Path(os.environ.get("NERITH_CHECKPOINT_PATH", "/tmp/nerith-
 EVENT_LOG = pathlib.Path(os.environ.get("NERITH_EVENT_LOG_PATH", str(CHECKPOINT.with_suffix(".events.jsonl"))))
 CHECKPOINT_VERSION = 1
 TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0, "estimated_prompt_tokens": 0,
-               "estimated_neurons": 0.0, "requests": 0, "usage_source": "pending", "provider_quota_exhausted": False,
+               "estimated_neurons": 0.0, "provider_reported_neurons": 0.0, "requests": 0, "usage_source": "pending", "provider_quota_exhausted": False,
                "request_accounting": [], "provider_quota_exhausted_accounts": [],
                        "active_provider_account_id": None}
 MAX_PROMPT_TOOL_CYCLES = 3
@@ -45,6 +46,7 @@ PROVIDER_RETRY_BASE_SECONDS = 5.0
 PROVIDER_RETRY_MAX_SECONDS = 300.0
 MODEL_INPUT_NEURONS_PER_MILLION = 5500
 MODEL_OUTPUT_NEURONS_PER_MILLION = 36400
+MAX_CONSECUTIVE_READ_ONLY_TOOLS = 8
 
 
 def _reject_nonfinite_json_constant(value: str):
@@ -1507,6 +1509,61 @@ def checkpoint_message_snapshot(messages: list) -> list:
     return snapshot
 
 
+def emit_progress(report: dict, event_kind: str, **details) -> None:
+    """Emit credential-free live progress to Actions logs and the durable journal."""
+    safe = {
+        "kind": str(event_kind)[:48],
+        "model": MODEL,
+        "phase": (report.get("phase_state") or {}).get("phase", "planning"),
+        "turn": int(report.get("turn", 0) or 0),
+        "tool_calls": int(report.get("tool_calls", 0) or 0),
+        "changed_files": len(report.get("changed", [])),
+        "requests": int(TOKEN_USAGE.get("requests", 0) or 0),
+        "prompt_tokens": int(TOKEN_USAGE.get("prompt_tokens", 0) or 0),
+        "completion_tokens": int(TOKEN_USAGE.get("completion_tokens", 0) or 0),
+        "estimated_neurons": round(float(TOKEN_USAGE.get("estimated_neurons", 0.0) or 0.0), 4),
+    }
+    for key, value in details.items():
+        if key in {"tool", "elapsed_seconds", "status", "error_type",
+                   "consecutive_read_only_tools", "provider_reported_neurons",
+                   "finish_reason", "iteration", "path", "query", "full_name", "name"}:
+            safe[key] = value
+    try:
+        append_jsonl(EVENT_LOG, safe)
+    except (OSError, ValueError, TypeError):
+        pass
+    print("AUTOPILOT_PROGRESS " + json.dumps(safe, ensure_ascii=False, separators=(",", ":")), flush=True)
+
+
+def call_model_with_progress(messages: list, report: dict) -> dict:
+    """Keep a visible heartbeat while Cloudflare inference is waiting on the network."""
+    stop = threading.Event()
+    started = time.monotonic()
+    try:
+        interval = float(os.environ.get("NERITH_PROGRESS_HEARTBEAT_SECONDS", "20") or 20)
+    except (TypeError, ValueError, OverflowError):
+        interval = 20.0
+    if not math.isfinite(interval):
+        interval = 20.0
+    interval = min(60.0, max(5.0, interval))
+
+    def heartbeat() -> None:
+        while not stop.wait(interval):
+            emit_progress(
+                report, "inference_waiting",
+                elapsed_seconds=round(time.monotonic() - started, 2),
+                status="waiting_for_provider",
+            )
+
+    worker = threading.Thread(target=heartbeat, name="nerith-autopilot-heartbeat", daemon=True)
+    worker.start()
+    try:
+        return call_model(messages, report)
+    finally:
+        stop.set()
+        worker.join(timeout=1.0)
+
+
 def save_checkpoint(messages: list, report: dict, *, event_kind: str = "checkpoint_saved") -> None:
     """Persist a bounded, API-valid conversation and append a durable audit event."""
     snapshot = checkpoint_message_snapshot(messages)
@@ -1738,6 +1795,7 @@ def _call_model_single(messages: list, report: dict, *, allow_tools: bool = True
             "actual_completion_tokens": None,
             "finish_reason": None,
             "provider_usage_numeric_fields": {},
+            "provider_reported_neurons": None,
             "usage_source": "pending",
         }
         history = TOKEN_USAGE.setdefault("request_accounting", [])
@@ -1881,6 +1939,16 @@ def _call_model_single(messages: list, report: dict, *, allow_tools: bool = True
             accounting["computed_neurons"] = round(estimate_neurons(billed_prompt, billed_completion), 4)
             accounting["billing_measurement"] = "computed_estimate_not_provider_invoice"
             accounting["usage_source"] = TOKEN_USAGE["usage_source"]
+            provider_neurons = usage.get("neurons")
+            if (isinstance(provider_neurons, (int, float)) and not isinstance(provider_neurons, bool)
+                    and math.isfinite(float(provider_neurons)) and 0 <= float(provider_neurons) <= 1_000_000_000):
+                accounting["provider_reported_neurons"] = round(float(provider_neurons), 6)
+                TOKEN_USAGE["provider_reported_neurons"] = round(
+                    float(TOKEN_USAGE.get("provider_reported_neurons", 0.0) or 0.0)
+                    + float(provider_neurons), 6
+                )
+            else:
+                accounting["provider_reported_neurons"] = None
             if valid_usage:
                 accounting["provider_cached_prompt_tokens"] = provider_cached_tokens(usage)
             report["request_accounting"] = TOKEN_USAGE.get("request_accounting", [])[-100:]
@@ -2265,6 +2333,7 @@ def main() -> int:
     report["token_usage"] = TOKEN_USAGE
     session_start_writes = WRITE_COUNT
     tool_call_count = 0
+    consecutive_read_only_tools = int((resumed_report or {}).get("consecutive_read_only_tools", 0) or 0)
     last_tool_error_signature = (resumed_report or {}).get("last_tool_error_signature")
     consecutive_tool_errors = int((resumed_report or {}).get("consecutive_tool_errors", 0) or 0)
     try:
@@ -2275,9 +2344,17 @@ def main() -> int:
             diagnostic = (report.get("provider_diagnostics") or [{}])[-1]
             raise ProviderBackoffDeferred(remaining_backoff, diagnostic)
 
-        for _ in range(MAX_TURNS):
+        for turn_number in range(MAX_TURNS):
             enforce_time_budget()
-            message = call_model(messages, report)
+            report["turn"] = turn_number + 1
+            report["tool_calls"] = tool_call_count
+            emit_progress(report, "inference_started", iteration=int(os.environ.get("NERITH_ITERATION", "1") or 1))
+            inference_started = time.monotonic()
+            message = call_model_with_progress(messages, report)
+            emit_progress(report, "inference_completed",
+                          elapsed_seconds=round(time.monotonic() - inference_started, 2),
+                          finish_reason=(message.get("finish_reason") if isinstance(message, dict) else None),
+                          provider_reported_neurons=round(float(TOKEN_USAGE.get("provider_reported_neurons", 0.0) or 0.0), 4))
             messages.append(message)
             if not isinstance(message, dict):
                 raise RuntimeError("Cloudflare AI returned a malformed message")
@@ -2316,6 +2393,12 @@ def main() -> int:
                     args = _strict_json_loads(call["function"].get("arguments") or "{}")
                     if not isinstance(args, dict):
                         raise ValueError("Tool arguments must decode to a JSON object")
+                    safe_args = {
+                        key: (str(value)[:180] if isinstance(value, str) else value)
+                        for key, value in args.items()
+                        if key in {"path", "query", "full_name", "name"}
+                    }
+                    emit_progress(report, "tool_started", tool=name, **safe_args)
                     if name == "list_files":
                         output = list_files(args)
                     elif name == "read_files":
@@ -2443,7 +2526,28 @@ def main() -> int:
                 # for another action. A killed runner resumes after this action.
                 report["tool_calls"] = tool_call_count
                 report["tool_history"] = TOOL_HISTORY[-36:]
+                if (name in {"read_file", "read_files", "list_files", "search_open_source",
+                             "inspect_open_source", "read_open_source_file"}
+                        and report.get("plan") and WRITE_COUNT == session_start_writes):
+                    consecutive_read_only_tools += 1
+                elif (name in {"write_file", "edit_file", "run_workers"} and not failed
+                      and WRITE_COUNT > session_start_writes):
+                    consecutive_read_only_tools = 0
+                report["consecutive_read_only_tools"] = consecutive_read_only_tools
                 save_checkpoint(messages, report, event_kind=("tool_failed" if failed else "tool_succeeded"))
+                emit_progress(report, "tool_completed", tool=name,
+                              status="failed" if failed else "succeeded",
+                              error_type=error_type,
+                              consecutive_read_only_tools=consecutive_read_only_tools)
+                if consecutive_read_only_tools >= MAX_CONSECUTIVE_READ_ONLY_TOOLS:
+                    report["status"] = "no_progress_loop"
+                    report["summary"] = (
+                        f"Stopped after {consecutive_read_only_tools} consecutive discovery/read actions "
+                        "without a source edit. Checkpoint preserved to prevent another expensive read-only loop."
+                    )
+                    report["checkpoint_saved"] = True
+                    save_checkpoint(messages, report, event_kind="no_progress_loop_stopped")
+                    break
                 if consecutive_tool_errors >= 2:
                     report["status"] = "tool_error_loop"
                     report["summary"] = (
@@ -2461,7 +2565,7 @@ def main() -> int:
                         )
                         report["checkpoint_saved"] = True
                     break
-            if report["status"] in ("finished", "tool_budget_exhausted", "tool_error_loop"):
+            if report["status"] in ("finished", "tool_budget_exhausted", "tool_error_loop", "no_progress_loop"):
                 break
         mark_turn_limit(report)
     except QuotaExhausted as error:
@@ -2523,6 +2627,8 @@ def main() -> int:
         report["neuron_budget"] = {
             "daily_target": DAILY_NEURON_BUDGET or None,
             "estimated_spent": TOKEN_USAGE.get("estimated_neurons", 0.0),
+            "provider_reported_neurons": TOKEN_USAGE.get("provider_reported_neurons"),
+            "provider_reported_neurons_note": "sum of the provider usage.neurons response field when present; not an account invoice",
             "remaining_to_target": (
                 max(0.0, DAILY_NEURON_BUDGET - float(TOKEN_USAGE.get("estimated_neurons", 0.0)))
                 if DAILY_NEURON_BUDGET else None
@@ -2538,10 +2644,10 @@ def main() -> int:
     print(json.dumps(report, ensure_ascii=False, indent=2))
     if report["status"] in ("quota_exhausted", "budget_target_reached", "time_budget_reached", "provider_backoff_deferred"):
         return 75
-    if report["status"] in ("turn_limit", "tool_budget_exhausted", "tool_error_loop"):
+    if report["status"] in ("turn_limit", "tool_budget_exhausted", "no_progress_loop", "tool_error_loop"):
         report["checkpoint_saved"] = True
         save_checkpoint(messages, report)
-        return 76 if report["status"] in ("turn_limit", "tool_budget_exhausted") else 1
+        return 76 if report["status"] in ("turn_limit", "tool_budget_exhausted", "no_progress_loop") else 1
     if report["status"] != "finished":
         return 1
     if report["changed"]:

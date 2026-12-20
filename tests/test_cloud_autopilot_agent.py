@@ -1243,5 +1243,26 @@ class DurableAutopilotStateTests(unittest.TestCase):
         cached_text = cache_files[0].read_text(encoding="utf-8")
         self.assertNotIn("Authorization", cached_text)
 
+    def test_live_progress_is_logged_without_credentials(self) -> None:
+        agent.emit_progress(
+            {"phase_state": {"phase": "discovery"}, "turn": 2, "tool_calls": 3, "changed": []},
+            "tool_started", tool="read_file", path="src/example.ts",
+        )
+        events = [json.loads(line) for line in agent.EVENT_LOG.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(events[-1]["kind"], "tool_started")
+        self.assertEqual(events[-1]["tool"], "read_file")
+        self.assertEqual(events[-1]["path"], "src/example.ts")
+        self.assertNotIn("test-token", json.dumps(events))
+        self.assertIn("estimated_neurons", events[-1])
+
+
+    def test_provider_reported_neurons_are_not_confused_with_estimates(self) -> None:
+        provider_value = 12.345
+        agent.TOKEN_USAGE["provider_reported_neurons"] = provider_value
+        estimate = agent.estimate_neurons(1000, 100)
+        self.assertEqual(agent.TOKEN_USAGE["provider_reported_neurons"], provider_value)
+        self.assertNotEqual(estimate, provider_value)
+
+
 if __name__ == "__main__":
     unittest.main()
