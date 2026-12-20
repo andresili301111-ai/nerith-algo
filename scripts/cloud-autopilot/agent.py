@@ -1014,7 +1014,11 @@ def run_implementation_workers(args: dict, report: dict) -> dict:
             safe_path(path, writing=True)
             if path.startswith("tests/test_cloud_autopilot_"):
                 raise ValueError("Delegated workers cannot modify Cloud Autopilot safety tests.")
-        if looks_secret(proposal.patch_text):
+        added_source = "\n".join(
+            line[1:] for line in proposal.patch_text.splitlines()
+            if line.startswith("+") and not line.startswith("+++ ")
+        )
+        if looks_secret(added_source):
             raise ValueError("Potential secret in proposed worker patch; patch refused.")
         check = subprocess.run(
             ["git", "apply", "--check", "--whitespace=nowarn", "-"],
@@ -2305,6 +2309,11 @@ def main() -> int:
                         report["summary"] = output["summary"]
                     else:
                         raise ValueError("Unknown tool")
+                except (QuotaExhausted, ProviderBackoffDeferred, QuotaBudgetReached, TimeBudgetReached):
+                    # Worker inference shares the coordinator's account pool and ledger.
+                    # Provider quota/backoff/deadline state must stop the run, not become
+                    # an ordinary tool error that triggers another model request.
+                    raise
                 except Exception as error:
                     error_message = str(error)[:500]
                     error_type = type(error).__name__
