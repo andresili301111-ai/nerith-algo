@@ -43,7 +43,7 @@ _GENERIC_ROLES = ("architecture", "qa", "security")
 def _normalize_task(task: str) -> str:
     if not isinstance(task, str) or not task.strip():
         raise ValueError("Specialist dispatch requires a non-empty task")
-    return re.sub(r"\\s+", " ", task.strip().lower())[:MAX_TASK_CHARS]
+    return re.sub(r"\s+", " ", task.strip().lower())[:MAX_TASK_CHARS]
 
 
 def select_specialists(task: str, max_agents: int = 2) -> list[AgentRole]:
