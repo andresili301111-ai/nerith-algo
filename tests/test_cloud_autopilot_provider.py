@@ -576,6 +576,9 @@ class ProviderFailoverConfirmationTests(unittest.TestCase):
             raise agent.QuotaExhausted("confirmed daily quota")
         try:
             agent.PROVIDER_ACCOUNTS = accounts
+            # Match the first configured credential so call_model exercises the
+            # full two-account pool rather than its legacy single-account override.
+            agent.ACCOUNT, agent.TOKEN = "account-one", "token-one"
             agent.TOKEN_USAGE.clear()
             agent.TOKEN_USAGE.update({"provider_quota_exhausted_accounts": []})
             with mock.patch.object(agent, "load_usage_ledger"), \
