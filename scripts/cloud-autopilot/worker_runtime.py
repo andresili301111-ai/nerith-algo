@@ -22,7 +22,7 @@ from worker_contracts import (
 MAX_CONTEXT_FILES = 6
 MAX_CONTEXT_CHARS = 24_000
 MAX_REVIEW_CHARS = 16_000
-MAX_WORKER_RESPONSE_CHARS = 7_000
+MAX_WORKER_RESPONSE_CHARS = 12_000
 MAX_WORKER_BATCH = 4
 
 
@@ -106,6 +106,8 @@ def _review_messages(reviewer: AgentRole, proposals: list[tuple[WorkerTask, Patc
 def _parse_worker_response(message: Any, task: WorkerTask) -> PatchProposal:
     if not isinstance(message, dict) or message.get("tool_calls"):
         raise ValueError(f"{task.task_id}: implementation worker attempted tools or returned a malformed response")
+    if message.get("_nerith_finish_reason") == "length":
+        raise ValueError(f"{task.task_id}: worker response was truncated by the provider completion limit")
     content = message.get("content")
     if not isinstance(content, str) or not content.strip() or len(content) > MAX_WORKER_RESPONSE_CHARS:
         raise ValueError(f"{task.task_id}: worker response is empty or oversized")
@@ -292,8 +294,34 @@ def run_worker_batch(
             task_state["error"] = "no usable source context"
             state["status"] = "rejected"
             return state
-        message = invoke(role, _implementation_messages(role, task, context[:MAX_CONTEXT_CHARS]), "implementation")
-        proposal = _parse_worker_response(message, task)
+        try:
+            message = invoke(role, _implementation_messages(role, task, context[:MAX_CONTEXT_CHARS]), "implementation")
+        except Exception as error:
+            task_state["status"] = "failed"
+            task_state["error"] = f"{type(error).__name__}: {str(error)[:500]}"
+            state["status"] = "worker_failed"
+            state["summary"] = (
+                "The implementation worker failed before producing a proposal. "
+                "No worker patches were applied; the coordinator can continue or checkpoint safely."
+            )
+            return state
+        try:
+            proposal = _parse_worker_response(message, task)
+        except ValueError as error:
+            detail = str(error)
+            if any(marker in detail for marker in (
+                "worker response is empty or oversized",
+                "worker response was truncated by the provider completion limit",
+            )):
+                task_state["status"] = "failed"
+                task_state["error"] = detail[:500]
+                state["status"] = "worker_failed"
+                state["summary"] = (
+                    "The implementation worker returned an empty, oversized, or truncated response. "
+                    "No worker patches were applied; the failure is recorded without crashing the full agent."
+                )
+                return state
+            raise
         task_state.update({
             "status": "proposal_validated",
             "files": list(proposal.files),
