@@ -848,7 +848,7 @@ def load_usage_ledger() -> None:
     if USAGE_LEDGER.is_symlink():
         TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0,
                        "estimated_prompt_tokens": 0, "estimated_neurons": 0.0,
-                       "requests": 0, "usage_source": "pending"}
+                       "requests": 0, "usage_source": "pending", "provider_quota_exhausted": False}
         save_usage_ledger()
         return
     if USAGE_LEDGER.is_file():
