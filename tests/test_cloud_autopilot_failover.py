@@ -67,6 +67,24 @@ class ProviderAccountFailoverTests(unittest.TestCase):
 
         self.assertEqual(calls, ["account-3"])
 
+    def test_quota_state_survives_usage_ledger_reload(self):
+        import tempfile
+        from pathlib import Path
+
+        original_ledger = agent.USAGE_LEDGER
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                agent.USAGE_LEDGER = Path(temp) / "usage.json"
+                agent.TOKEN_USAGE["provider_quota_exhausted_accounts"] = ["account-1"]
+                agent.TOKEN_USAGE["active_provider_account_id"] = "account-2"
+                agent.save_usage_ledger()
+                agent.TOKEN_USAGE.clear()
+                agent.load_usage_ledger()
+                self.assertEqual(agent.TOKEN_USAGE["provider_quota_exhausted_accounts"], ["account-1"])
+                self.assertEqual(agent.TOKEN_USAGE["active_provider_account_id"], "account-2")
+        finally:
+            agent.USAGE_LEDGER = original_ledger
+
     def test_all_accounts_exhausted_returns_bounded_quota_error(self):
         def inference(messages, report):
             agent.mark_provider_account_quota_exhausted(agent.ACCOUNT)
