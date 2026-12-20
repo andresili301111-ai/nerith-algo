@@ -85,8 +85,8 @@ class ContextOptimizerTests(unittest.TestCase):
         original = copy.deepcopy(messages)
         optimized, _ = optimize_tool_results(messages)
         self.assertEqual(messages, original)
-        self.assertNotEqual(optimized[0]["content"], payload)
-        self.assertEqual(optimized[1]["content"], payload)
+        self.assertNotEqual(optimized[1]["content"], payload)
+        self.assertEqual(optimized[3]["content"], payload)
 
     def test_large_short_history_compacts_at_target_threshold(self) -> None:
         messages = [
