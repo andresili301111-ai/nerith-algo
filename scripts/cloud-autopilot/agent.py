@@ -350,23 +350,22 @@ def read_files(args: dict) -> dict:
 
 def normalize_write_content(value) -> str:
     """Recover plain UTF-8 text from common structured tool-call payload shapes."""
-    if value is None or (isinstance(value, str) and not value.strip()):
-        raise ValueError(
-            "Missing write_file content: the model returned null, omitted the required text, or sent blank text. "
-            "Do not repeat write_file. Reconstruct the complete text from the inspected file "
-            "or use edit_file for a precise localized change."
-        )
+    missing = (
+        "Missing write_file content: the model returned null, omitted the required text, "
+        "or sent blank text. Do not repeat write_file. Reconstruct the complete text from "
+        "the inspected file or use edit_file for a precise localized change."
+    )
     if isinstance(value, str):
-        return value
-    if isinstance(value, dict):
+        content = value
+    elif isinstance(value, dict):
         text_value = value.get("text")
-        if isinstance(text_value, str) and value.get("type", "text") == "text":
-            return text_value
-        raise ValueError(
-            "write_file content must be plain UTF-8 text. Received an object; "
-            "retry once with content as a single string. Do not stringify JSON or binary data."
-        )
-    if isinstance(value, list):
+        if not isinstance(text_value, str) or value.get("type", "text") != "text":
+            raise ValueError(
+                "write_file content must be plain UTF-8 text. Received an object; "
+                "retry once with content as a single string. Do not stringify JSON or binary data."
+            )
+        content = text_value
+    elif isinstance(value, list):
         chunks = []
         for part in value:
             if isinstance(part, str):
@@ -378,11 +377,16 @@ def normalize_write_content(value) -> str:
                     "write_file received mixed/non-text content blocks. Retry once with one plain UTF-8 string; "
                     "if unavailable, stop without modifying the file."
                 )
-        return "".join(chunks)
-    raise ValueError(
-        f"write_file content must be UTF-8 text, not {type(value).__name__}. "
-        "Retry once with a plain string; if that is not possible, stop safely."
-    )
+        content = "".join(chunks)
+    else:
+        raise ValueError(
+            f"write_file content must be UTF-8 text, not {type(value).__name__}. "
+            "Retry once with a plain string; if that is not possible, stop safely."
+        )
+    if not content.strip():
+        raise ValueError(missing)
+    return content
+
 
 
 def tool_recovery_hint(name: str, error_type: str, error_message: str) -> str:
