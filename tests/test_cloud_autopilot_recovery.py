@@ -46,6 +46,36 @@ class CloudAutopilotRecoveryTests(unittest.TestCase):
                 {"type": "image", "data": "opaque"},
             ])
 
+    def test_identical_write_is_a_noop_and_does_not_consume_write_budget(self) -> None:
+        path = agent.ROOT / "src" / "same.ts"
+        path.write_text("const value = 1;\\n", encoding="utf-8")
+        digest = __import__("hashlib").sha256(path.read_bytes()).hexdigest()
+        agent.WRITE_COUNT = agent.MAX_WRITES
+        agent.WRITTEN_BYTES = agent.MAX_TOTAL_WRITTEN
+        result = agent.write_file({
+            "path": "src/same.ts",
+            "content": "const value = 1;\\n",
+            "expected_sha256": digest,
+        })
+        self.assertTrue(result["unchanged"])
+        self.assertEqual(result["bytes_written"], 0)
+        self.assertEqual(agent.WRITE_COUNT, agent.MAX_WRITES)
+        self.assertEqual(agent.WRITTEN_BYTES, agent.MAX_TOTAL_WRITTEN)
+
+    def test_identical_edit_is_not_reported_as_a_source_change(self) -> None:
+        path = agent.ROOT / "src" / "same-edit.ts"
+        path.write_text("const value = 1;\\n", encoding="utf-8")
+        digest = __import__("hashlib").sha256(path.read_bytes()).hexdigest()
+        result = agent.edit_file({
+            "path": "src/same-edit.ts",
+            "old_text": "value = 1",
+            "new_text": "value = 1",
+            "expected_sha256": digest,
+        })
+        self.assertTrue(result["unchanged"])
+        self.assertEqual(result["bytes_written"], 0)
+        self.assertEqual(agent.WRITE_COUNT, 0)
+
     def test_write_file_recovers_text_block_and_preserves_hash_guard(self) -> None:
         path = agent.ROOT / "src" / "sample.ts"
         path.write_text("old", encoding="utf-8")
