@@ -139,7 +139,7 @@ class WorkerRuntimeTests(unittest.TestCase):
     def test_rejects_duplicate_worker_json_keys(self):
         path = "src/features/ide/editor.ts"
         def responses(role, stage, index):
-            content = '{"task_id":"editor-task","task_id":"other","files":["'+path+'"],"patch_text":"'+unified_diff(path).replace("\n","\\n")+'"}'
+            content = '{"task_id":"editor-task","task_id":"other","files":' + json.dumps([path]) + ',"patch_text":' + json.dumps(unified_diff(path)) + '}'
             return {"role": "assistant", "content": content}
         with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
             self.run_batch([assignment("editor-task", path)], responses)
@@ -150,6 +150,24 @@ class WorkerRuntimeTests(unittest.TestCase):
         result = _parse_review(message, "qa")
         self.assertEqual(result["verdict"], "reject")
         self.assertTrue(result["findings"])
+
+    def test_rejects_unhashable_task_or_agent_identifiers_before_dispatch(self):
+        invalid_task = assignment("editor-task", "src/features/ide/editor.ts")
+        invalid_task["task_id"] = []
+        with self.assertRaisesRegex(ValueError, "bounded non-empty"):
+            self.run_batch([invalid_task], lambda *args: self.fail("model must not be called"))
+
+        invalid_agent = assignment("editor-task", "src/features/ide/editor.ts")
+        invalid_agent["agent_id"] = []
+        with self.assertRaisesRegex(ValueError, "bounded non-empty"):
+            self.run_batch([invalid_agent], lambda *args: self.fail("model must not be called"))
+
+    def test_rejects_nonstandard_json_constants_in_worker_response(self):
+        path = "src/features/ide/editor.ts"
+        def responses(role, stage, index):
+            return {"role": "assistant", "content": '{"task_id":NaN,"files":[],"patch_text":""}'}
+        with self.assertRaisesRegex(ValueError, "strict JSON"):
+            self.run_batch([assignment("editor-task", path)], responses)
 
     def test_rejects_scope_violation_before_any_model_call(self):
         invalid = assignment("editor-task", "src/features/backtesting/engine.ts")
