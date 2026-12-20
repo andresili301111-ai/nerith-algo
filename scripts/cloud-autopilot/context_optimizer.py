@@ -44,7 +44,7 @@ def optimize_tool_results(
 
     stats["chars_before"] = _serialized_chars(messages)
     last_occurrence: dict[str, int] = {}
-    candidates: list[tuple[int, str, int, bool]] = []
+    candidates: list[tuple[int, str, str, int, bool]] = []
 
     for index, message in enumerate(messages):
         if not isinstance(message, dict) or message.get("role") != "tool":
@@ -67,16 +67,17 @@ def optimize_tool_results(
             digest = hashlib.sha256(b"json:" + canonical).hexdigest()
         except (ValueError, TypeError, RecursionError):
             digest = hashlib.sha256(b"text:" + encoded).hexdigest()
+        raw_digest = hashlib.sha256(encoded).hexdigest()
         last_occurrence[digest] = index
-        candidates.append((index, digest, len(encoded), normalized))
+        candidates.append((index, digest, raw_digest, len(encoded), normalized))
 
     replacements: dict[int, tuple[str, int, bool]] = {}
-    for index, digest, byte_count, normalized in candidates:
+    for index, digest, raw_digest, byte_count, normalized in candidates:
         if last_occurrence[digest] != index:
             marker = (
                 "[NERITH context optimizer: exact duplicate tool result; "
                 f"the identical full result is retained later in this request; "
-                f"sha256={digest}; bytes={byte_count}]"
+                f"sha256={raw_digest}; bytes={byte_count}]"
             )
             original = messages[index]["content"]
             saved = len(original.encode("utf-8")) - len(marker.encode("utf-8"))
