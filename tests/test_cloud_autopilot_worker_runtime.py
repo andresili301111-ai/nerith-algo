@@ -125,24 +125,25 @@ class WorkerRuntimeTests(unittest.TestCase):
         def responses(role, stage, index):
             return {"role": "assistant", "tool_calls": [{"id": "x"}], "content": "{}"}
 
-        with self.assertRaisesRegex(ValueError, "attempted tools"):
-            self.run_batch([assignment("editor-task", path)], responses)
+        result, *_ = self.run_batch([assignment("editor-task", path)], responses)
+        self.assertEqual(result["status"], "worker_rejected")
+        self.assertEqual(result["tasks"][0]["status"], "rejected")
 
     def test_rejects_malformed_worker_json(self):
         path = "src/features/ide/editor.ts"
         def responses(role, stage, index):
             return {"role": "assistant", "content": "not-json"}
 
-        with self.assertRaisesRegex(ValueError, "strict JSON"):
-            self.run_batch([assignment("editor-task", path)], responses)
+        result, *_ = self.run_batch([assignment("editor-task", path)], responses)
+        self.assertEqual(result["status"], "worker_rejected")
 
     def test_rejects_duplicate_worker_json_keys(self):
         path = "src/features/ide/editor.ts"
         def responses(role, stage, index):
             content = '{"task_id":"editor-task","task_id":"other","files":' + json.dumps([path]) + ',"patch_text":' + json.dumps(unified_diff(path)) + '}'
             return {"role": "assistant", "content": content}
-        with self.assertRaisesRegex(ValueError, "strict JSON"):
-            self.run_batch([assignment("editor-task", path)], responses)
+        result, *_ = self.run_batch([assignment("editor-task", path)], responses)
+        self.assertEqual(result["status"], "worker_rejected")
 
     def test_rejects_duplicate_reviewer_verdict_keys(self):
         from worker_runtime import _parse_review
@@ -166,8 +167,8 @@ class WorkerRuntimeTests(unittest.TestCase):
         path = "src/features/ide/editor.ts"
         def responses(role, stage, index):
             return {"role": "assistant", "content": '{"task_id":NaN,"files":[],"patch_text":""}'}
-        with self.assertRaisesRegex(ValueError, "strict JSON"):
-            self.run_batch([assignment("editor-task", path)], responses)
+        result, *_ = self.run_batch([assignment("editor-task", path)], responses)
+        self.assertEqual(result["status"], "worker_rejected")
 
     def test_rejects_scope_violation_before_any_model_call(self):
         invalid = assignment("editor-task", "src/features/backtesting/engine.ts")
@@ -206,8 +207,9 @@ class WorkerRuntimeTests(unittest.TestCase):
                 return {"role": "assistant", "content": json.dumps(payload)}
             return review_response()
 
-        with self.assertRaisesRegex(ValueError, "declared files"):
-            self.run_batch([assignment("editor-task", path)], responses)
+        result, *_ = self.run_batch([assignment("editor-task", path)], responses)
+        self.assertEqual(result["status"], "worker_rejected")
+        self.assertEqual(result["applied_files"], [])
 
     def test_failed_apply_rolls_back_prior_success_and_reports_empty_applied_set(self):
         first = "src/features/ide/editor/first.ts"
@@ -275,12 +277,12 @@ class WorkerRuntimeTests(unittest.TestCase):
             [assignment("empty-task", path)],
             lambda *args: {"role": "assistant", "content": ""},
         )
-        self.assertEqual(result["status"], "worker_failed")
-        self.assertEqual(result["tasks"][0]["status"], "failed")
+        self.assertEqual(result["status"], "worker_rejected")
+        self.assertEqual(result["tasks"][0]["status"], "rejected")
         self.assertIn("empty or oversized", result["tasks"][0]["error"])
         self.assertEqual(applied, [])
         self.assertEqual(rollbacks, [])
-        self.assertEqual(report["worker_execution"]["status"], "worker_failed")
+        self.assertEqual(report["worker_execution"]["status"], "worker_rejected")
 
     def test_truncated_worker_response_is_recorded_without_applying_patch(self):
         path = "src/features/ide/editor.ts"
@@ -290,7 +292,7 @@ class WorkerRuntimeTests(unittest.TestCase):
             [assignment("truncated-task", path)],
             lambda *args: message,
         )
-        self.assertEqual(result["status"], "worker_failed")
+        self.assertEqual(result["status"], "worker_rejected")
         self.assertIn("truncated", result["tasks"][0]["error"])
         self.assertEqual(applied, [])
         self.assertEqual(rollbacks, [])
