@@ -1095,5 +1095,13 @@ class DurableAutopilotStateTests(unittest.TestCase):
         self.assertIn("finish", names)
         self.assertIn("run_check", names)
 
+    def test_request_composition_reports_extra_field_names_without_values(self) -> None:
+        result = agent.request_composition([
+            {"role": "assistant", "content": "ok", "reasoning": "private chain",
+             "tool_calls": [{"function": {"arguments": '{"x":1}'}}]},
+        ])
+        self.assertEqual(result["assistant_extra_fields"], {"reasoning": len('"private chain"')})
+        self.assertEqual(result["tool_call_argument_chars"], len('{"x":1}'))
+
 if __name__ == "__main__":
     unittest.main()
