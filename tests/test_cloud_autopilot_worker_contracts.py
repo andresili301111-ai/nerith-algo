@@ -24,8 +24,8 @@ class WorkerContractTests(unittest.TestCase):
         self.assertTrue(any("unknown dependency" in e for e in errors))
 
     def test_rejects_dependency_cycle(self):
-        tasks = [WorkerTask("a", "a", "A", ("a/**",), ("b",)),
-                 WorkerTask("b", "b", "B", ("b/**",), ("a",))]
+        tasks = [WorkerTask("a", "a", "A", ("src/a/**",), ("b",)),
+                 WorkerTask("b", "b", "B", ("src/b/**",), ("a",))]
         self.assertTrue(any("dependency cycle" in e for e in validate_task_graph(tasks)))
 
     def test_patch_must_stay_inside_owned_paths(self):
