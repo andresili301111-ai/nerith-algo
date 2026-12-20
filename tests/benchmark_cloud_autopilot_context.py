@@ -140,7 +140,7 @@ def _quality_checks(
                 break
 
     latest_file_bodies_preserved = True
-    latest_by_key: dict[tuple[str, str], str] = {}
+    latest_by_path: dict[str, str] = {}
     for message in original:
         if not isinstance(message, dict) or message.get("role") != "tool":
             continue
@@ -157,8 +157,8 @@ def _quality_checks(
                 if isinstance(row, dict) and isinstance(row.get("path"), str) and isinstance(row.get("content"), str)
             )
         for row in records:
-            latest_by_key[(row["path"], row["content"])] = row["content"]
-    for path, body in latest_by_key.items():
+            latest_by_path[row["path"]] = row["content"]
+    for path, body in latest_by_path.items():
         found = False
         for message in optimized_tools.values():
             try:
@@ -170,7 +170,7 @@ def _quality_checks(
                 candidates.append(payload)
                 if isinstance(payload.get("files"), list):
                     candidates.extend(payload["files"])
-            if any(row.get("path") == path[0] and row.get("content") == body
+            if any(row.get("path") == path and row.get("content") == body
                    for row in candidates if isinstance(row, dict)):
                 found = True
                 break
@@ -200,7 +200,10 @@ def benchmark_scenarios() -> dict[str, Any]:
             "estimated_tokens_after_bytes_div_3": (after + 2) // 3,
             "estimated_tokens_saved": max(0, before - after) // 3,
             "optimizer": stats,
-            "quality": _quality_checks(name, original_snapshot, compacted),
+            "quality": {
+                **_quality_checks(name, original_snapshot, compacted),
+                "original_messages_unchanged": messages == original_snapshot,
+            },
         }
     totals = {
         key: sum(item[key] for item in reports.values())
