@@ -16,6 +16,17 @@ class CloudAutopilotWorkflowContractTests(unittest.TestCase):
     def test_no_progress_loop_is_terminal_not_resumable(self) -> None:
         self.assertEqual(agent.workflow_exit_code("no_progress_loop"), 75)
 
+    def test_pre_plan_file_reads_are_capped_to_three(self) -> None:
+        from unittest.mock import patch
+
+        with patch.object(agent, "FILE_READ_CALLS", agent.MAX_DISCOVERY_FILE_READS):
+            names = {item["function"]["name"] for item in agent.active_tools({})}
+        self.assertNotIn("read_file", names)
+        self.assertNotIn("read_files", names)
+
+        with self.assertRaisesRegex(ValueError, "one and three"):
+            agent.read_files({"paths": ["src/a.ts", "src/b.ts", "src/c.ts", "src/d.ts"]})
+
     def test_plan_creation_transitions_phase_to_implementation(self) -> None:
         state = {"phase": "discovery", "sequence": 1}
         self.assertEqual(
