@@ -101,15 +101,45 @@ jobs:
                   failures.append(index)
                   continue
 
-              status, payload = request(f"/accounts/{account_id}/tokens/verify", token)
-              token_valid = status == 200 and payload.get("success") is True
+              # Account-owned tokens must be checked against the matching account.
+              # If that endpoint rejects the token, try the user-token endpoint.
+              # A token is accepted only when Cloudflare explicitly reports status=active.
+              verify_status, verify_payload = request(
+                  f"/accounts/{account_id}/tokens/verify", token
+              )
+              verify_kind = "account"
+              token_result = verify_payload.get("result") or {}
+              token_valid = (
+                  verify_status == 200
+                  and verify_payload.get("success") is True
+                  and token_result.get("status") == "active"
+              )
 
-              if not token_valid and status not in (0, 429) and status < 500:
+              if not token_valid and not (
+                  verify_status == 200 and verify_payload.get("success") is True
+              ):
                   user_status, user_payload = request("/user/tokens/verify", token)
-                  token_valid = user_status == 200 and user_payload.get("success") is True
+                  user_result = user_payload.get("result") or {}
+                  user_valid = (
+                      user_status == 200
+                      and user_payload.get("success") is True
+                      and user_result.get("status") == "active"
+                  )
+                  if user_valid:
+                      verify_status = user_status
+                      verify_payload = user_payload
+                      verify_kind = "user"
+                      token_valid = True
 
               if not token_valid:
-                  print(f"Account {index}: FAIL — token invalid, inactive, or not verifiable (HTTP {status or 'network error'})")
+                  reported_status = (
+                      (verify_payload.get("result") or {}).get("status")
+                      or "not active / not verifiable"
+                  )
+                  print(
+                      f"Account {index}: FAIL — token is not active or could not be verified "
+                      f"(HTTP {verify_status or 'network error'}; status: {reported_status})"
+                  )
                   failures.append(index)
                   continue
 
