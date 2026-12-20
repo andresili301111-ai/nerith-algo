@@ -152,7 +152,7 @@ export class BybitPublicMarketData implements MarketDataProvider {
       }
 
       pages += 1;
-      if (!Number.isFinite(oldest) || oldest >= cursor) {
+      if (!Number.isFinite(oldest) || oldest > cursor) {
         throw new Error("Bybit candle pagination did not advance.");
       }
       if (rows.length < pageLimit || oldest <= since) break;
