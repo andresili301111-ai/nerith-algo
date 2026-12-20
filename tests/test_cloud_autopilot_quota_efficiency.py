@@ -101,7 +101,11 @@ class CloudAutopilotQuotaEfficiencyTests(unittest.TestCase):
     def test_known_daily_quota_lock_stops_before_network_request(self) -> None:
         from unittest import mock
         original_usage = dict(agent.TOKEN_USAGE)
+        original_accounts = agent.PROVIDER_ACCOUNTS
+        original_account, original_token = agent.ACCOUNT, agent.TOKEN
         try:
+            agent.PROVIDER_ACCOUNTS = [agent.ProviderAccount("test-account", "test-token")]
+            agent.ACCOUNT, agent.TOKEN = "test-account", "test-token"
             agent.TOKEN_USAGE["provider_quota_exhausted"] = True
             with mock.patch.object(agent, "load_usage_ledger"), \
                  mock.patch.object(agent.urllib.request, "urlopen") as urlopen:
@@ -110,6 +114,8 @@ class CloudAutopilotQuotaEfficiencyTests(unittest.TestCase):
                                       {"role": "user", "content": "task"}], {})
                 urlopen.assert_not_called()
         finally:
+            agent.PROVIDER_ACCOUNTS = original_accounts
+            agent.ACCOUNT, agent.TOKEN = original_account, original_token
             agent.TOKEN_USAGE.clear()
             agent.TOKEN_USAGE.update(original_usage)
 
