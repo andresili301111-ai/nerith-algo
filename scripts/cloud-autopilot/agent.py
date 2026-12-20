@@ -826,6 +826,20 @@ def estimate_neurons(prompt_tokens: int, completion_tokens: int) -> float:
     return (prompt_tokens * MODEL_INPUT_NEURONS_PER_MILLION
             + completion_tokens * MODEL_OUTPUT_NEURONS_PER_MILLION) / 1_000_000
 
+def estimate_prompt_tokens(payload: bytes) -> int:
+    """Conservative preflight estimate from UTF-8 bytes, including tool schemas."""
+    if not isinstance(payload, bytes) or not payload:
+        raise ValueError("Serialized model request must be non-empty bytes")
+    # Character-count / 4 underestimates non-ASCII prompts (notably Russian).
+    # Three UTF-8 bytes per token is deliberately conservative for budget gating.
+    return max(1, math.ceil(len(payload) / 3))
+
+
+def estimate_completion_tokens(message: dict) -> int:
+    """Conservative fallback when the provider omits token usage metadata."""
+    encoded = json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return max(1, math.ceil(len(encoded) / 3))
+
 
 def load_usage_ledger() -> None:
     """Restore same-UTC-day usage accumulated by earlier iterations in this job."""
@@ -1116,7 +1130,7 @@ def call_model(messages: list, report: dict) -> dict:
                     "tool_choice": "auto", "parallel_tool_calls": False,
                     "max_completion_tokens": MAX_COMPLETION_TOKENS, "temperature": 0.12}
     preliminary = json.dumps(payload_body, separators=(",", ":"), ensure_ascii=False).encode()
-    prompt_estimate = max(1, len(preliminary) // 4)
+    prompt_estimate = estimate_prompt_tokens(preliminary)
     payload_body["max_completion_tokens"] = completion_budget(prompt_estimate)
     encoded = json.dumps(payload_body, separators=(",", ":"), ensure_ascii=False).encode()
     TOKEN_USAGE["estimated_prompt_tokens"] += prompt_estimate
@@ -1237,7 +1251,7 @@ def call_model(messages: list, report: dict) -> dict:
                 TOKEN_USAGE["usage_source"] = "provider_token_usage"
             else:
                 billed_prompt = prompt_estimate
-                billed_completion = max(1, len(json.dumps(message, ensure_ascii=False)) // 4)
+                billed_completion = estimate_completion_tokens(message)
                 TOKEN_USAGE["usage_source"] = "byte_estimate_fallback"
             TOKEN_USAGE["estimated_neurons"] = round(
                 float(TOKEN_USAGE.get("estimated_neurons", 0.0))
