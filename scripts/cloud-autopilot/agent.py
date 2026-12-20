@@ -2500,7 +2500,7 @@ def main() -> int:
                              "inspect_open_source", "read_open_source_file"}
                         and report.get("plan") and WRITE_COUNT == session_start_writes):
                     consecutive_read_only_tools += 1
-                elif name in {"set_plan", "update_plan", "write_file", "edit_file", "run_workers"} and not failed:
+                elif name in {"write_file", "edit_file"} and not failed:
                     consecutive_read_only_tools = 0
                 report["consecutive_read_only_tools"] = consecutive_read_only_tools
                 save_checkpoint(messages, report, event_kind=("tool_failed" if failed else "tool_succeeded"))
