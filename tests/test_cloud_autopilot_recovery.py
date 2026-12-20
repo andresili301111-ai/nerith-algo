@@ -69,6 +69,28 @@ class CloudAutopilotRecoveryTests(unittest.TestCase):
         self.assertIn("different safe text file", hint)
 
 
+
+    def test_finish_requires_a_completed_plan_even_without_file_changes(self) -> None:
+        with self.assertRaisesRegex(ValueError, "engineering plan tasks remain unfinished"):
+            agent.finish({"summary": "Nothing changed."}, {"changed": [], "plan": []})
+
+    def test_finish_requires_an_explicit_reason_when_no_files_changed(self) -> None:
+        report = {"changed": [], "plan": [{"id": "audit", "status": "done"}]}
+        with self.assertRaisesRegex(ValueError, "no_change_reason"):
+            agent.finish({"summary": "No changes."}, report)
+        reason = (
+            "The inspected target already satisfies the requested behavior; "
+            "no safe change can be justified without altering correct functionality."
+        )
+        result = agent.finish({"summary": "Audit completed.", "no_change_reason": reason}, report)
+        self.assertTrue(result["finished"])
+        self.assertEqual(report["no_change_reason"], reason)
+
+    def test_successful_checks_alone_are_not_session_progress(self) -> None:
+        self.assertFalse(agent.session_has_source_write_progress(0, 0))
+        self.assertTrue(agent.session_has_source_write_progress(1, 0))
+        self.assertFalse(agent.session_has_source_write_progress(2, 2))
+
     def test_edit_file_internal_read_does_not_consume_model_read_budget(self) -> None:
         path = agent.ROOT / "src" / "sample.ts"
         path.write_text("const value = 1;\\n", encoding="utf-8")
