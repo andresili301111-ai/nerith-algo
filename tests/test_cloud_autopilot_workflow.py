@@ -96,5 +96,24 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn('ORIGINAL_TASK="${NERITH_TASK:-}"', workflow)
         self.assertNotIn('ORIGINAL_TASK="$NERITH_TASK_INPUT"', workflow)
 
+
+    def test_no_progress_guard_is_reported_as_workflow_failure(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        branch = workflow.split('if [ "$AGENT_STATUS" = "no_progress_loop" ]; then', 1)[1].split("elif [", 1)[0]
+        self.assertIn("AGENT_ERROR=true", branch)
+        self.assertNotIn("AGENT_ERROR=false", branch)
+
+    def test_external_research_is_gated_until_a_plan_exists(self):
+        agent = (WORKFLOW.parents[2] / "scripts" / "cloud-autopilot" / "agent.py").read_text(encoding="utf-8")
+        self.assertIn('if not has_plan:', agent)
+        self.assertIn('unavailable.update({"search_open_source", "inspect_open_source", "read_open_source_file"})', agent)
+        self.assertIn('if not has_plan and FILE_READ_CALLS >= MAX_DISCOVERY_FILE_READS:', agent)
+        self.assertIn('unavailable.update(READ_ONLY_PROGRESS_TOOLS)', agent)
+
+    def test_github_research_http_errors_are_actionable_not_bare_http_errors(self):
+        agent = (WORKFLOW.parents[2] / "scripts" / "cloud-autopilot" / "agent.py").read_text(encoding="utf-8")
+        self.assertIn("GitHub API request failed with HTTP", agent)
+        self.assertIn("Stop external research", agent)
+
 if __name__ == "__main__":
     unittest.main()
