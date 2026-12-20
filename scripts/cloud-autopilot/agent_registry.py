@@ -21,7 +21,7 @@ class AgentRole:
 
 AGENT_ROLES: tuple[AgentRole, ...] = (
     AgentRole("product", "Product & Requirements", "Turn product goals into measurable user workflows and acceptance criteria.", ("product scope", "user journeys"), ("docs/**",), ("architecture", "design_system", "qa"), ("Every task has a user outcome, non-goals, and measurable acceptance criteria.",)),
-    AgentRole("architecture", "Application Architect", "Own module boundaries, dependency direction, contracts, and technical decisions.", ("cross-module architecture",), ("docs/**", "src/**"), ("all implementation agents", "security", "qa", "integration"), ("No circular dependencies; decisions and migration risks are documented.",)),
+    AgentRole("architecture", "Application Architect", "Own module boundaries, dependency direction, contracts, and technical decisions.", ("cross-module architecture",), ("docs/**", "src/**"), ("all implementation agents", "security", "qa", "coordinator"), ("No circular dependencies; decisions and migration risks are documented.",)),
     AgentRole("frontend", "Frontend Application", "Deliver application screens, navigation, and complete React user flows.", ("src/app/**", "src/pages/**"), ("src/app/**", "src/pages/**"), ("design_system", "state_data", "qa"), ("Loading, empty, error, and success states work; existing routes remain intact.",)),
     AgentRole("design_system", "Design System & UX", "Maintain visual tokens, reusable components, interaction consistency, and accessibility.", ("design tokens and shared UI"), ("src/components/**", "src/styles/**", "docs/**"), ("frontend", "ide", "qa"), ("No competing design system; keyboard and focus states are tested.",)),
     AgentRole("ide", "IDE & Editor", "Own Monaco editor integration, editing lifecycle, tabs, diagnostics, and editor ergonomics.", ("editor workspace"), ("src/features/ide/**", "src/components/editor/**"), ("project_explorer", "terminal", "persistence", "qa"), ("Open/edit/save/reopen flows preserve content and report actionable errors.",)),
@@ -37,7 +37,7 @@ AGENT_ROLES: tuple[AgentRole, ...] = (
     AgentRole("persistence", "Persistence & Workspace Storage", "Own local persistence, schema evolution, import/export, backups, and recovery.", ("local persistence"), ("src/core/storage/**", "src/features/persistence/**"), ("state_data", "ide", "project_explorer", "security", "qa"), ("Migrations are reversible or safely recoverable; corruption and quota errors are handled.",)),
     AgentRole("performance", "Performance & Bundle", "Own profiling, rendering performance, memory, startup, and bundle budgets.", ("performance budgets"), ("src/**", "scripts/**", "docs/**"), ("architecture", "frontend", "ide", "qa"), ("Claims include reproducible measurements; no optimization without a baseline.",)),
     AgentRole("security", "Security & Threat Modeling", "Independently audit trust boundaries, secrets, filesystem access, dependencies, and supply chain.", ("security review across modules",), ("docs/security/**", "tests/security/**"), ("all implementation agents", "rust_tauri", "qa"), ("Threats and mitigations are documented; security tests are not weakened.",)),
-    AgentRole("qa", "Quality Engineering", "Design independent tests, regression coverage, failure injection, and release gates.", ("test strategy and quality gates"), ("tests/**", "docs/quality/**"), ("all implementation agents", "security", "integration"), ("Tests verify user-visible behavior and failure paths; never alter production code to hide failures.",)),
+    AgentRole("qa", "Quality Engineering", "Design independent tests, regression coverage, failure injection, and release gates.", ("test strategy and quality gates"), ("tests/**", "docs/quality/**"), ("all implementation agents", "security", "coordinator"), ("Tests verify user-visible behavior and failure paths; never alter production code to hide failures.",)),
     AgentRole("research", "Open-source Research & Reuse", "Find mature compatible repositories, inspect licenses and maintenance, and recommend reuse or rejection.", ("third-party research and reuse records"), ("docs/THIRD_PARTY_NOTICES.md", "docs/research/**"), ("architecture", "security", "relevant module owner"), ("Every reuse decision includes license, activity, fit, integration cost, and attribution.",)),
     AgentRole("legal_scope", "Product Safety & Legal Scope", "Flag features that may require licensing, registration, exchange authorization, or regulated advice.", ("product capability boundaries"), ("docs/**"), ("product", "exchange_readonly", "backtesting", "security"), ("Potentially regulated execution, recommendations, or custody remain disabled pending qualified review.",)),
     AgentRole("integration", "Integration & Release Manager", "Integrate isolated work, resolve API conflicts, run full validation, and prepare reviewable PRs.", ("cross-agent integration"), ("src/**", "tests/**", "docs/**"), ("all agents", "qa", "security", "architecture"), ("No overlapping writes without coordination; full required checks pass; no automatic merge.",)),
@@ -46,11 +46,11 @@ AGENT_ROLES: tuple[AgentRole, ...] = (
 COORDINATOR = AgentRole(
     "coordinator",
     "Chief Engineering Coordinator",
-    "Decompose one user command into dependency-aware tasks, assign one owner per task, manage shared contracts, and stop unsafe or low-value work.",
-    ("global planning and dispatch",),
-    ("planning metadata only",),
+    "Decompose one user command into dependency-aware tasks, assign one owner per task, manage shared contracts, integrate isolated work, resolve cross-agent conflicts, run full validation, and prepare reviewable PRs while stopping unsafe or low-value work.",
+    ("global planning, dispatch, integration, and release coordination",),
+    ("planning metadata and integration changes after independent review",),
     ("all agents",),
-    ("Every task has one accountable owner, dependencies, scope, budget, and acceptance criteria; integration is gated by independent review.",),
+    ("Every task has one accountable owner, dependencies, scope, budget, and acceptance criteria; integration is gated by independent QA/security review and full required checks; no automatic merge.",),
 )
 
 ROLE_BY_ID = {role.id: role for role in AGENT_ROLES}
