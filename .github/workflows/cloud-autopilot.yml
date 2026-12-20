@@ -62,6 +62,26 @@ jobs:
       - name: Run Cloud Autopilot regression tests
         run: python3 -B -m unittest discover -s tests -p 'test_cloud_autopilot_*.py' -v
 
+      - name: Restore daily Neuron usage ledger
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          PREVIOUS_RUN_ID="$(gh run list --workflow cloud-autopilot.yml --repo "$GITHUB_REPOSITORY" --status completed --limit 20 --json databaseId --jq ".[] | select(.databaseId != $GITHUB_RUN_ID) | .databaseId" | head -n 1)"
+          if [ -z "$PREVIOUS_RUN_ID" ]; then
+            echo "No previous completed Autopilot run; starting a fresh daily usage ledger."
+            exit 0
+          fi
+          mkdir -p "$RUNNER_TEMP/nerith-daily-usage"
+          if gh run download "$PREVIOUS_RUN_ID" --repo "$GITHUB_REPOSITORY" --name nerith-autopilot-usage-ledger --dir "$RUNNER_TEMP/nerith-daily-usage"; then
+            if [ -s "$RUNNER_TEMP/nerith-daily-usage/usage-ledger.json" ]; then
+              cp "$RUNNER_TEMP/nerith-daily-usage/usage-ledger.json" "$RUNNER_TEMP/nerith-autopilot-usage.json"
+              echo "Restored the previous usage ledger; the agent validates its UTC date and model before use."
+            fi
+          else
+            echo "No prior usage ledger artifact was available; the agent will initialize a new ledger."
+          fi
+
       - name: Restore a previous quota checkpoint
         id: restore
         if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
@@ -175,7 +195,7 @@ jobs:
           fi
           echo "restored=true" >> "$GITHUB_OUTPUT"
 
-      - name: Run Cloud Autopilot until daily quota is exhausted
+      - name: Run Cloud Autopilot within the daily Neuron budget
         id: agent
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -184,6 +204,7 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           NERITH_CHECKPOINT_PATH: ${{ runner.temp }}/nerith-autopilot-checkpoint.json
           NERITH_USAGE_LEDGER_PATH: ${{ runner.temp }}/nerith-autopilot-usage.json
+          NERITH_DAILY_NEURON_BUDGET: "1000"
           NERITH_EVENT_LOG_PATH: ${{ runner.temp }}/nerith-autopilot-checkpoint.events.jsonl
           NERITH_TIME_RESERVE_SECONDS: "1200"
           NERITH_RESUME_BRANCH: ${{ steps.restore.outputs.branch }}
@@ -266,7 +287,7 @@ jobs:
           ITERATION=0
           MAX_TOTAL_FILES=80
           MAX_TOTAL_DIFF_BYTES=3000000
-          MAX_ITERATIONS=12
+          MAX_ITERATIONS=3
           COMPLETED=0
           QUOTA_EXHAUSTED=false
           CHECKPOINT_SAVED=false
@@ -539,6 +560,23 @@ jobs:
           else
             echo "checkpoint_saved=false" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Prepare daily Neuron usage ledger artifact
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/nerith-usage-artifact"
+          if [ -s "$RUNNER_TEMP/nerith-autopilot-usage.json" ]; then
+            cp "$RUNNER_TEMP/nerith-autopilot-usage.json" "$RUNNER_TEMP/nerith-usage-artifact/usage-ledger.json"
+          fi
+
+      - name: Upload daily Neuron usage ledger
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nerith-autopilot-usage-ledger
+          path: ${{ runner.temp }}/nerith-usage-artifact/
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Validate completed iteration reports
         if: success()
