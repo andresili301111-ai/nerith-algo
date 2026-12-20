@@ -35,7 +35,7 @@ CHECKPOINT = pathlib.Path(os.environ.get("NERITH_CHECKPOINT_PATH", "/tmp/nerith-
 EVENT_LOG = pathlib.Path(os.environ.get("NERITH_EVENT_LOG_PATH", str(CHECKPOINT.with_suffix(".events.jsonl"))))
 CHECKPOINT_VERSION = 1
 TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0, "estimated_prompt_tokens": 0,
-               "estimated_neurons": 0.0, "requests": 0, "usage_source": "pending", "provider_quota_exhausted": False,
+               "estimated_neurons": 0.0, "provider_reported_neurons": 0.0, "requests": 0, "usage_source": "pending", "provider_quota_exhausted": False,
                "request_accounting": [], "provider_quota_exhausted_accounts": [],
                        "active_provider_account_id": None}
 MAX_PROMPT_TOOL_CYCLES = 3
@@ -1765,6 +1765,7 @@ def _call_model_single(messages: list, report: dict, *, allow_tools: bool = True
             "actual_completion_tokens": None,
             "finish_reason": None,
             "provider_usage_numeric_fields": {},
+            "provider_reported_neurons": None,
             "usage_source": "pending",
         }
         history = TOKEN_USAGE.setdefault("request_accounting", [])
@@ -1908,6 +1909,16 @@ def _call_model_single(messages: list, report: dict, *, allow_tools: bool = True
             accounting["computed_neurons"] = round(estimate_neurons(billed_prompt, billed_completion), 4)
             accounting["billing_measurement"] = "computed_estimate_not_provider_invoice"
             accounting["usage_source"] = TOKEN_USAGE["usage_source"]
+            provider_neurons = usage.get("neurons")
+            if (isinstance(provider_neurons, (int, float)) and not isinstance(provider_neurons, bool)
+                    and math.isfinite(float(provider_neurons)) and 0 <= float(provider_neurons) <= 1_000_000_000):
+                accounting["provider_reported_neurons"] = round(float(provider_neurons), 6)
+                TOKEN_USAGE["provider_reported_neurons"] = round(
+                    float(TOKEN_USAGE.get("provider_reported_neurons", 0.0) or 0.0)
+                    + float(provider_neurons), 6
+                )
+            else:
+                accounting["provider_reported_neurons"] = None
             if valid_usage:
                 accounting["provider_cached_prompt_tokens"] = provider_cached_tokens(usage)
             report["request_accounting"] = TOKEN_USAGE.get("request_accounting", [])[-100:]
@@ -2579,6 +2590,8 @@ def main() -> int:
         report["neuron_budget"] = {
             "daily_target": DAILY_NEURON_BUDGET or None,
             "estimated_spent": TOKEN_USAGE.get("estimated_neurons", 0.0),
+            "provider_reported_neurons": TOKEN_USAGE.get("provider_reported_neurons"),
+            "provider_reported_neurons_note": "sum of the provider usage.neurons response field when present; not an account invoice",
             "remaining_to_target": (
                 max(0.0, DAILY_NEURON_BUDGET - float(TOKEN_USAGE.get("estimated_neurons", 0.0)))
                 if DAILY_NEURON_BUDGET else None
