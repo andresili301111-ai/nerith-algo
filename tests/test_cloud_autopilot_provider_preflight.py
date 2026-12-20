@@ -70,7 +70,7 @@ class ProviderPreflightTests(unittest.TestCase):
         self.assertEqual(calls, [
             f"/accounts/{ACCOUNT_ID}/tokens/verify",
             "/user/tokens/verify",
-            f"/accounts/{ACCOUNT_ID}/ai/models/{MODEL}",
+            f"/accounts/{ACCOUNT_ID}/ai/models?search=glm-4.7-flash&per_page=100",
         ])
 
     def test_rejects_inactive_token_without_model_request(self):
@@ -101,7 +101,7 @@ class ProviderPreflightTests(unittest.TestCase):
             return 200, {"success": True, "result": [{"model_id": "@cf/other/model"}]}
         self.assertEqual(
             verify_account(account, model_id=MODEL, request=wrong_model),
-            (False, "model_catalog_returned_a_different_model"),
+            (False, "configured_model_not_available_in_account_catalog"),
         )
 
 
