@@ -1194,7 +1194,13 @@ def call_model(messages: list, report: dict) -> dict:
         )
     url = f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}/ai/v1/chat/completions"
     request_messages = compact_messages(messages, report)
-    request_messages, context_stats = optimize_tool_results(request_messages)
+    request_messages, context_stats = optimize_tool_results(
+        request_messages,
+        dedupe_files=os.environ.get("NERITH_CONTEXT_DEDUPE_FILES", "true").strip().lower()
+            not in {"0", "false", "no", "off"},
+        collapse_checks=os.environ.get("NERITH_CONTEXT_COLLAPSE_CHECKS", "true").strip().lower()
+            not in {"0", "false", "no", "off"},
+    )
     report["context_optimization"] = context_stats
     prompt_profile = {
         "message_count": len(request_messages),
