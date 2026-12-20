@@ -47,6 +47,26 @@ PROVIDER_RETRY_MAX_SECONDS = 300.0
 MODEL_INPUT_NEURONS_PER_MILLION = 5500
 MODEL_OUTPUT_NEURONS_PER_MILLION = 36400
 MAX_CONSECUTIVE_READ_ONLY_TOOLS = 8
+MAX_POST_PLAN_READ_ONLY_TOOLS = 1
+MAX_DISCOVERY_FILE_READS = 3
+
+def workflow_exit_code(status: str) -> int:
+    """Map agent outcomes to the workflow's terminal/recovery contract.
+
+    no_progress_loop is terminal: resuming its checkpoint repeats the exact
+    discovery strategy that just exhausted the read-only guard.
+    """
+    if status in {
+        "quota_exhausted", "budget_target_reached", "time_budget_reached",
+        "provider_backoff_deferred", "no_progress_loop",
+    }:
+        return 75
+    if status in {"turn_limit", "tool_budget_exhausted"}:
+        return 76
+    if status == "finished":
+        return 0
+    return 1
+
 
 READ_ONLY_PROGRESS_TOOLS = frozenset({
     "read_file", "read_files", "list_files", "search_open_source",
@@ -162,7 +182,7 @@ MISSION AND DISCOVERY
 
 PLAN AND IMPLEMENTATION
 - Create a durable set_plan with 1–20 stable, measurable tasks and dependencies. Use update_plan for later status changes; never rewrite the plan.
-- Keep discovery short: after the initial repository map and a small focused read batch, create the plan and move to implementation. Never repeat cached reads to postpone planning or editing; read-only tool calls are bounded even before a plan exists.
+- Keep discovery short: read at most three project files before creating the plan. After planning, at most one additional focused read batch of up to three files is available; then implement with edit_file, write_file or run_workers. Never repeat cached reads to postpone planning or editing.
 - After inspection, split one active milestone into up to four file-disjoint run_workers sub-tasks when useful. Workers return diffs only; both QA and Security must approve before application. Workers have no shell, filesystem, GitHub or credential tools.
 - Deliver one complete vertical slice: UX, logic, state/data, validation, errors, accessibility and tests as relevant. Avoid stubs or disconnected demos.
 - Never remove, hide, stub or silently degrade working features, user data, design, navigation or compatibility.
@@ -338,8 +358,8 @@ def read_file(args: dict) -> dict:
 def read_files(args: dict) -> dict:
     """Read a small set of related files in one tool round trip."""
     paths = args.get("paths")
-    if not isinstance(paths, list) or not 1 <= len(paths) <= 8:
-        raise ValueError("Provide between one and eight project paths")
+    if not isinstance(paths, list) or not 1 <= len(paths) <= 3:
+        raise ValueError("Provide between one and three focused project paths")
     if any(not isinstance(item, str) for item in paths):
         raise ValueError("Every project path must be a string")
     if len(set(paths)) != len(paths):
@@ -1191,8 +1211,12 @@ TOOLS = [
 ]
 
 
-def active_tools() -> list[dict]:
-    """Send only tools that still have usable session capacity; keep finish always available."""
+def active_tools(report: dict | None = None) -> list[dict]:
+    """Send only tools that still have usable session capacity; keep finish always available.
+
+    Once a plan exists, permit one focused follow-up read batch, then require
+    implementation or an explicit blocker instead of allowing discovery to loop.
+    """
     unavailable = set()
     if LIST_FILES_CALLED:
         unavailable.add("list_files")
@@ -1206,6 +1230,15 @@ def active_tools() -> list[dict]:
     if (FILE_READ_CALLS >= MAX_FILE_READ_CALLS
             or FILE_READ_ATTEMPTS >= MAX_FILE_READ_ATTEMPTS):
         unavailable.update({"read_file", "read_files"})
+    if (not (isinstance(report, dict) and isinstance(report.get("plan"), list) and report["plan"])
+            and FILE_READ_CALLS >= MAX_DISCOVERY_FILE_READS):
+        # Enforce the prompt's small pre-plan inspection budget in the tool schema.
+        unavailable.update({"read_file", "read_files"})
+    if isinstance(report, dict) and isinstance(report.get("plan"), list) and report["plan"]:
+        post_plan_reads = report.get("post_plan_read_only_tools", 0)
+        if (isinstance(post_plan_reads, int) and not isinstance(post_plan_reads, bool)
+                and post_plan_reads >= MAX_POST_PLAN_READ_ONLY_TOOLS):
+            unavailable.update(READ_ONLY_PROGRESS_TOOLS)
     if WRITE_FILE_DISABLED:
         unavailable.add("write_file")
     if WRITE_COUNT >= MAX_WRITES or WRITTEN_BYTES >= MAX_TOTAL_WRITTEN:
@@ -1768,7 +1801,7 @@ def _call_model_single(messages: list, report: dict, *, allow_tools: bool = True
             not in {"0", "false", "no", "off"},
     )
     report["context_optimization"] = context_stats
-    available_tools = active_tools() if allow_tools else []
+    available_tools = active_tools(report) if allow_tools else []
     prompt_profile = {
         "message_count": len(request_messages),
         "system_chars": sum(len(str(item.get("content", ""))) for item in request_messages
@@ -2563,6 +2596,14 @@ def main() -> int:
                     consecutive_read_only_tools, name, failed, WRITE_COUNT, session_start_writes,
                 )
                 report["consecutive_read_only_tools"] = consecutive_read_only_tools
+                if isinstance(report.get("plan"), list) and report["plan"]:
+                    if name in READ_ONLY_PROGRESS_TOOLS:
+                        report["post_plan_read_only_tools"] = int(
+                            report.get("post_plan_read_only_tools", 0) or 0
+                        ) + 1
+                    elif (name in WRITE_PROGRESS_TOOLS and not failed
+                          and WRITE_COUNT > session_start_writes):
+                        report["post_plan_read_only_tools"] = 0
                 save_checkpoint(messages, report, event_kind=("tool_failed" if failed else "tool_succeeded"))
                 emit_progress(report, "tool_completed", tool=name,
                               status="failed" if failed else "succeeded",
@@ -2671,14 +2712,16 @@ def main() -> int:
         REPORT.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_json(REPORT, report)
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    if report["status"] in ("quota_exhausted", "budget_target_reached", "time_budget_reached", "provider_backoff_deferred"):
-        return 75
-    if report["status"] in ("turn_limit", "tool_budget_exhausted", "no_progress_loop", "tool_error_loop"):
+    if report["status"] in (
+        "quota_exhausted", "budget_target_reached", "time_budget_reached",
+        "provider_backoff_deferred", "turn_limit", "tool_budget_exhausted",
+        "no_progress_loop", "tool_error_loop",
+    ):
         report["checkpoint_saved"] = True
         save_checkpoint(messages, report)
-        return 76 if report["status"] in ("turn_limit", "tool_budget_exhausted", "no_progress_loop") else 1
+        return workflow_exit_code(report["status"])
     if report["status"] != "finished":
-        return 1
+        return workflow_exit_code(report["status"])
     if report["changed"]:
         required = {item.get("check") for item in CURRENT_CHANGE_CHECKS
                     if isinstance(item, dict) and item.get("success") is True}

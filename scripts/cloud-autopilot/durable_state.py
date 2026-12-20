@@ -318,6 +318,10 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
     tool_calls = report.get("tool_calls", 0)
     if isinstance(tool_calls, bool) or not isinstance(tool_calls, int) or not 0 <= tool_calls <= 1_000_000:
         raise ValueError("Autopilot checkpoint tool-call counter is invalid")
+    post_plan_reads = report.get("post_plan_read_only_tools", 0)
+    if (isinstance(post_plan_reads, bool) or not isinstance(post_plan_reads, int)
+            or not 0 <= post_plan_reads <= 1_000):
+        raise ValueError("Autopilot checkpoint post-plan read counter is invalid")
     status = report.get("status")
     if status is not None and (not isinstance(status, str) or len(status) > 64):
         raise ValueError("Autopilot checkpoint status is invalid")
@@ -483,6 +487,9 @@ def phase_for_tool(current_state: dict[str, Any] | None, tool: str,
     current = (current_state or {}).get("phase", "planning")
     if not isinstance(current, str) or current not in PHASE_TRANSITIONS or not isinstance(output, dict):
         return None
+    if tool in {"set_plan", "update_plan"} and succeeded:
+        # A durable plan is the explicit boundary between discovery and delivery.
+        return "implementation" if current in {"planning", "discovery"} else None
     if tool in {"list_files", "read_file", "read_files", "search_open_source",
                 "inspect_open_source", "read_open_source_file"}:
         return "discovery" if current in {"planning", "discovery"} else None
