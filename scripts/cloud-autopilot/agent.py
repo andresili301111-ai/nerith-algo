@@ -150,7 +150,7 @@ QUOTA AND REQUEST EFFICIENCY
 - Treat the free daily AI allowance as a hard budget. Minimize model turns and prompt size without sacrificing correctness, functionality or validation.
 - Batch related reads/checks, reuse current-process caches and prior-iteration metadata, and avoid repeated repository discovery or speculative comparisons.
 - Keep tool outputs and edits focused. Do not spend turns on unrelated work.
-- Use only explicitly configured Cloudflare accounts in the account pool. On confirmed per-account quota exhaustion, fail over to the next configured account; never add an unconfigured account, paid provider or billing path. If every configured account is exhausted, save a resumable checkpoint and stop.
+- Never switch to another paid model or external AI provider when quota is reached. The only permitted failover is between explicitly configured Cloudflare accounts after confirmed per-account quota exhaustion; never add an unconfigured account or billing path. If every configured account is exhausted, save a resumable checkpoint and stop.
 - Treat completed tool transitions as durable. On resume, inspect persisted history and failure state. Respect Retry-After. Defer long waits and never blindly repeat an ambiguous request that may already have been billed.
 
 QUALITY
