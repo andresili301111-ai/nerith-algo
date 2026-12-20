@@ -1,6 +1,6 @@
 import { ema, rsi, sma } from "./indicators";
 import type { Candle, StrategyDefinition, StrategyRule, StrategySignal } from "./types";
-import { validateCandles } from "./market-data";
+import { normalizeMarketSymbol, validateCandles } from "./market-data";
 type RuleEvaluator=(index:number)=>boolean;
 function compileRule(rule:StrategyRule,candles:Candle[]):RuleEvaluator{
  const closes=candles.map(c=>c.close);
@@ -29,6 +29,7 @@ function compileRule(rule:StrategyRule,candles:Candle[]):RuleEvaluator{
 }
 export function validateStrategy(strategy:StrategyDefinition):void{
  if(!strategy.id.trim()||!strategy.name.trim()||!strategy.market.trim())throw new Error("Strategy id, name and market are required.");
+ normalizeMarketSymbol(strategy.market);
  if(!strategy.rules.length)throw new Error("Strategy must contain at least one rule.");
  const directions=strategy.rules.flatMap(rule=>{
   if(rule.kind==="sma_cross"||rule.kind==="price_vs_ema")return [rule.direction==="above"?"buy":"sell"];
