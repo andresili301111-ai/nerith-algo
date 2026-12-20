@@ -13,6 +13,7 @@ export class LocalBotRuntime{
   if(!config.id.trim()||!config.name.trim()||!config.market.trim())throw new Error("Bot id, name and market are required.");
   if(this.bots.has(config.id))throw new Error("A bot with this id already exists.");
   if(!Number.isFinite(config.startingQuoteBalance)||config.startingQuoteBalance<=0)throw new Error("Starting quote balance must be positive.");
+  if(normalizeMarketSymbol(config.strategy.market)!==normalizeMarketSymbol(config.market))throw new Error("Bot market must match the strategy market.");
   const quote=config.market.toUpperCase().split(/[/-]/).at(-1);if(!quote||!/^[A-Z0-9]{2,12}$/.test(quote))throw new Error("Bot market must contain a valid quote asset.");
   const runtime:Runtime={config:{...config},state:"stopped",exchange:new PaperExchange({startingBalances:{[quote]:config.startingQuoteBalance},feePct:config.feePct,slippagePct:config.slippagePct}),history:[],lastCandleTime:null,lastSignalTime:null,logs:[]};
   this.bots.set(config.id,runtime);this.log(runtime,"info","Bot created in local paper mode.");return this.snapshot(config.id);
