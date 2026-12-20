@@ -411,6 +411,26 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             agent.run_check({"name": "diff"})
 
+    def test_doctor_is_not_exposed_until_a_source_edit_exists(self) -> None:
+        tools = {item["function"]["name"]: item for item in agent.active_tools()}
+        run_check = tools["run_check"]["function"]["parameters"]["properties"]["name"]["enum"]
+        run_checks = tools["run_checks"]["function"]["parameters"]["properties"]["names"]["items"]["enum"]
+        self.assertEqual(run_check, ["build", "e2e", "bundle"])
+        self.assertEqual(run_checks, ["build", "e2e", "bundle"])
+
+        agent.WRITE_COUNT = 1
+        tools_after_write = {item["function"]["name"]: item for item in agent.active_tools()}
+        run_check_after_write = tools_after_write["run_check"]["function"]["parameters"]["properties"]["name"]["enum"]
+        run_checks_after_write = tools_after_write["run_checks"]["function"]["parameters"]["properties"]["names"]["items"]["enum"]
+        self.assertEqual(run_check_after_write, ["doctor", "build", "e2e", "bundle", "diff"])
+        self.assertEqual(run_checks_after_write, ["doctor", "build", "e2e", "bundle", "diff"])
+
+    def test_resumed_source_changes_unlock_doctor_without_session_writes(self) -> None:
+        tools = {item["function"]["name"]: item for item in agent.active_tools({"changed": ["src/fix.ts"]})}
+        run_check = tools["run_check"]["function"]["parameters"]["properties"]["name"]["enum"]
+        self.assertIn("doctor", run_check)
+        self.assertIn("diff", run_check)
+
     def test_only_fixed_validation_commands_are_available(self) -> None:
         with self.assertRaises(ValueError):
             agent.run_check({"name": "bash -c 'echo unsafe'"})
