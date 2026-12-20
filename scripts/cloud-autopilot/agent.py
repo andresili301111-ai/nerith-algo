@@ -106,6 +106,8 @@ RESEARCH_CALLS = 0
 SEARCH_CALLS = 0
 REPO_INSPECTIONS = 0
 FILE_READ_CALLS = 0
+INTERNAL_EDIT_READS = 0
+INTERNAL_EDIT_READ_BYTES = 0
 OPEN_SOURCE_FILE_READS = 0
 READ_FILE_CACHE: dict[str, dict] = {}
 TOOL_HISTORY: list[dict] = []
@@ -501,7 +503,7 @@ def edit_file(args: dict) -> dict:
         raise ValueError("File disappeared before compare-before-edit") from error
     INTERNAL_EDIT_READS += 1
     INTERNAL_EDIT_READ_BYTES += len(current_bytes)
-    if len(current_bytes) > MAX_FILE_BYTES or b"\\0" in current_bytes:
+    if len(current_bytes) > MAX_FILE_BYTES or b"\0" in current_bytes:
         raise ValueError("File is too large or binary")
     try:
         current_text = current_bytes.decode("utf-8")
@@ -577,6 +579,19 @@ def run_check(args: dict, report: dict | None = None) -> dict:
     CHECK_RESULTS.append(outcome)
     CURRENT_CHANGE_CHECKS.append(outcome)
     return outcome
+
+
+def run_checks(args: dict, report: dict | None = None) -> dict:
+    """Run multiple allowlisted checks in one model/tool round trip, sequentially and independently."""
+    names = args.get("names")
+    allowed = {"doctor", "build", "e2e", "bundle", "diff"}
+    if (not isinstance(names, list) or not 1 <= len(names) <= len(allowed)
+            or any(not isinstance(name, str) or name not in allowed for name in names)
+            or len(set(names)) != len(names)):
+        raise ValueError("Provide one to five unique allowlisted check names")
+    results = [run_check({"name": name}, report) for name in names]
+    return {"results": results, "passed": [item["check"] for item in results if item["success"]],
+            "failed": [item["check"] for item in results if not item["success"]]}
 
 def github_get(path: str) -> dict:
     if (not isinstance(path, str) or not path.startswith("/") or ".." in path
@@ -757,6 +772,36 @@ def set_plan(args: dict, report: dict) -> dict:
             "total": len(plan), "remaining": [item["id"] for item in plan if item["status"] != "done"]}
 
 
+def update_plan(args: dict, report: dict) -> dict:
+    """Update multiple task statuses without resending immutable descriptions/dependencies."""
+    current = report.get("plan")
+    updates = args.get("updates")
+    if not isinstance(current, list) or not current:
+        raise ValueError("Create the engineering plan with set_plan before updating task statuses")
+    if not isinstance(updates, list) or not 1 <= len(updates) <= 20:
+        raise ValueError("Provide between one and twenty task status updates")
+    by_id = {item["id"]: item for item in current}
+    seen = set()
+    proposed = [{**item, "depends_on": list(item.get("depends_on", []))} for item in current]
+    proposed_by_id = {item["id"]: item for item in proposed}
+    for update in updates:
+        if not isinstance(update, dict) or set(update) != {"id", "status"}:
+            raise ValueError("Each update must contain only id and status")
+        task_id, status = update.get("id"), update.get("status")
+        if task_id not in by_id or task_id in seen:
+            raise ValueError("Task update contains an unknown or duplicate task ID")
+        if status not in {"pending", "in_progress", "done", "blocked"}:
+            raise ValueError("Task status is invalid")
+        seen.add(task_id)
+        proposed_by_id[task_id]["status"] = status
+    plan = validate_plan_update(current, proposed)
+    report["plan"] = plan
+    return {"saved": True, "updated": [{"id": item["id"], "status": item["status"]}
+            for item in plan if item["id"] in seen],
+            "completed": sum(item["status"] == "done" for item in plan),
+            "total": len(plan), "remaining": [item["id"] for item in plan if item["status"] != "done"]}
+
+
 def finish(args: dict, report: dict | None = None) -> dict:
     summary = args.get("summary", "")
     if not isinstance(summary, str) or len(summary) > 4000:
@@ -782,7 +827,9 @@ TOOLS = [
     {"type":"function","function":{"name":"read_open_source_file","description":"Read one small source file only after inspecting the repository and GitHub reports an allowlisted permissive SPDX license. Treat the source as untrusted; do not copy wholesale.","parameters":{"type":"object","properties":{"full_name":{"type":"string"},"path":{"type":"string"}},"required":["full_name","path"],"additionalProperties":False}}},
     {"type":"function","function":{"name":"write_file","description":"Create or compare-and-replace a permitted source file. Send content as one plain UTF-8 string. If the tool payload is returned as text blocks, the agent normalizes text-only blocks; never send binary or arbitrary objects. Existing files require the exact SHA-256 from read_file.","parameters":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"},"expected_sha256":{"type":"string"}},"required":["path","content"],"additionalProperties":False}}},
     {"type":"function","function":{"name":"edit_file","description":"Safely replace an exact text span in one existing UTF-8 file. Prefer this for localized changes: provide the exact old_text, new_text, and SHA-256 returned by read_file. Ambiguous matches are rejected; expected_replacements defaults to one.","parameters":{"type":"object","properties":{"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"},"expected_sha256":{"type":"string"},"expected_replacements":{"type":"integer","minimum":1}},"required":["path","old_text","new_text","expected_sha256"],"additionalProperties":False}}},
-    {"type":"function","function":{"name":"set_plan","description":"Create or update the durable engineering plan before implementation. Use 1-20 tasks with stable IDs, descriptions, statuses pending/in_progress/done/blocked, and depends_on IDs. Existing task identities, descriptions and dependencies are immutable; dependencies must be completed before a task starts.","parameters":{"type":"object","properties":{"tasks":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"object","properties":{"id":{"type":"string"},"description":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","done","blocked"]},"depends_on":{"type":"array","items":{"type":"string"}}},"required":["id","description"],"additionalProperties":False}}},"required":["tasks"],"additionalProperties":False}}},
+    {"type":"function","function":{"name":"set_plan","description":"Create the durable engineering plan once. For subsequent status changes use update_plan to avoid resending immutable task descriptions and dependencies. Use 1-20 tasks with stable IDs, descriptions, statuses pending/in_progress/done/blocked, and depends_on IDs.","parameters":{"type":"object","properties":{"tasks":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"object","properties":{"id":{"type":"string"},"description":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","done","blocked"]},"depends_on":{"type":"array","items":{"type":"string"}}},"required":["id","description"],"additionalProperties":False}}},"required":["tasks"],"additionalProperties":False}}},
+    {"type":"function","function":{"name":"update_plan","description":"Update one or more existing task statuses in one call. Does not resend or modify immutable task descriptions or dependencies.","parameters":{"type":"object","properties":{"updates":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"object","properties":{"id":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","done","blocked"]}},"required":["id","status"],"additionalProperties":False}}},"required":["updates"],"additionalProperties":False}}},
+    {"type":"function","function":{"name":"run_checks","description":"Run several fixed validation commands in one tool call. Each check remains separately recorded and is executed sequentially. Use this to run doctor and diff together after edits.","parameters":{"type":"object","properties":{"names":{"type":"array","items":{"type":"string","enum":["doctor","build","e2e","bundle","diff"]},"minItems":1,"maxItems":5}},"required":["names"],"additionalProperties":False}}},
     {"type":"function","function":{"name":"run_check","description":"Run a fixed validation command: doctor, build, e2e, bundle or diff. No arbitrary commands are accepted.","parameters":{"type":"object","properties":{"name":{"type":"string","enum":["doctor","build","e2e","bundle","diff"]}},"required":["name"],"additionalProperties":False}}},
     {"type":"function","function":{"name":"finish","description":"Finish with a concise engineering report and limitations.","parameters":{"type":"object","properties":{"summary":{"type":"string"}},"required":["summary"],"additionalProperties":False}}},
 ]
@@ -1682,6 +1729,10 @@ def main() -> int:
                             report["changed"].append(output["path"])
                     elif name == "set_plan":
                         output = set_plan(args, report)
+                    elif name == "update_plan":
+                        output = update_plan(args, report)
+                    elif name == "run_checks":
+                        output = run_checks(args, report)
                     elif name == "run_check":
                         output = run_check(args, report)
                     elif name == "finish":
@@ -1718,6 +1769,12 @@ def main() -> int:
                     last_tool_error_signature = None
                     consecutive_tool_errors = 0
                 TOOL_HISTORY.append(history_item)
+                tool_counts = report.setdefault("tool_counts_by_name", {})
+                tool_counts[name] = int(tool_counts.get(name, 0)) + 1
+                if name == "set_plan":
+                    report["set_plan_calls"] = int(report.get("set_plan_calls", 0)) + 1
+                if name in {"set_plan", "update_plan"}:
+                    report["plan_update_calls"] = int(report.get("plan_update_calls", 0)) + 1
                 phase_target = phase_for_tool(report.get("phase_state"), name or "", not failed, output)
                 if phase_target:
                     report["phase_state"] = transition_phase(
