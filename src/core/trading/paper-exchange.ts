@@ -9,6 +9,7 @@ export class PaperExchange {
  private lastPrices=new Map<string,number>();private peakEquity=0;
  constructor(options:PaperExchangeOptions){
   this.feePct=options.feePct??0.1;this.slippagePct=options.slippagePct??0.02;this.limits=validateRiskLimits(options.limits??DEFAULT_RISK_LIMITS);
+  if(this.limits.allowShort)throw new Error("Short selling is not supported by paper exchange accounting yet. Disable allowShort to protect portfolio balances.");
   if(!Number.isFinite(this.feePct)||this.feePct<0||this.feePct>=100||!Number.isFinite(this.slippagePct)||this.slippagePct<0||this.slippagePct>=100)throw new Error("Invalid paper trading fee or slippage.");
   for(const [asset,amount] of Object.entries(options.startingBalances)){if(!/^[A-Z0-9]{2,12}$/.test(asset.toUpperCase())||!Number.isFinite(amount)||amount<0)throw new Error("Invalid starting balance.");this.balances.set(asset.toUpperCase(),{asset:asset.toUpperCase(),free:amount,locked:0});}
   this.peakEquity=this.totalCash();
@@ -27,12 +28,22 @@ export class PaperExchange {
   if(!Number.isFinite(request.quantity)||request.quantity<=0)throw new Error("Order quantity must be greater than zero.");
   if(request.type==="limit"&&(!Number.isFinite(request.limitPrice)||request.limitPrice!<=0))throw new Error("Limit orders require a positive limit price.");
   if(request.type==="stop"&&(!Number.isFinite(request.stopPrice)||request.stopPrice!<=0))throw new Error("Stop orders require a positive stop price.");
-  if(request.side==="sell"&&!this.limits.allowShort&&(this.getBalance(base).free+1e-12<request.quantity))throw new Error("Insufficient base asset for sell order.");
+  if(request.side==="sell"&&!this.limits.allowShort&&(this.getBalance(base).free-this.reservedBalance(base,"sell")+1e-12<request.quantity))throw new Error("Insufficient unreserved base asset for sell order.");
   const reference=request.type==="limit"?request.limitPrice!:request.type==="stop"?request.stopPrice!:this.lastPrices.get(market);
   if(reference===undefined)throw new Error("A market price is not available yet. Feed a candle before submitting a market order.");
-  const portfolio=this.snapshot(now),reason=checkOrderRisk({quantity:request.quantity,market,side:request.side},reference,this.openOrders(),portfolio,this.limits);
+  const portfolio=this.snapshot(now);
+  const projectedPositions={...portfolio.positions};
+  for(const pending of this.orders.values()){
+   if(pending.market!==market||!["open","partially_filled"].includes(pending.status))continue;
+   const remaining=pending.quantity-pending.filledQuantity;
+   projectedPositions[market]=(projectedPositions[market]??0)+(pending.side==="buy"?remaining:-remaining);
+  }
+  const reason=checkOrderRisk({quantity:request.quantity,market,side:request.side},reference,this.openOrders(),{...portfolio,positions:projectedPositions},this.limits);
   if(reason)throw new Error(reason);
-  if(request.side==="buy"&&this.getBalance(quote).free<request.quantity*reference*(1+this.feePct/100))throw new Error("Insufficient quote balance.");
+  if(request.side==="buy"){
+   const required=request.quantity*reference*(1+this.feePct/100)*(1+this.slippagePct/100);
+   if(this.getBalance(quote).free-this.reservedBalance(quote,"buy")+1e-10<required)throw new Error("Insufficient unreserved quote balance.");
+  }
   const order:PaperOrder={...request,market,id:request.clientOrderId?.trim()||id(),status:"open",createdAt:now,updatedAt:now,filledQuantity:0,averageFillPrice:0,fills:[]};
   if(this.orders.has(order.id))throw new Error("Duplicate order id.");
   this.orders.set(order.id,order);return {...order,fills:[]};
@@ -72,6 +83,19 @@ export class PaperExchange {
   if(order.side==="buy"){position.averageEntry=(position.averageEntry*position.quantity+price*quantity)/(position.quantity+quantity);position.quantity+=quantity;}
   else{const closed=Math.min(position.quantity,quantity);position.realizedPnl+=(price-position.averageEntry)*closed-fee;position.quantity=Math.max(0,position.quantity-quantity);if(position.quantity===0)position.averageEntry=0;}
   position.fees+=fee;this.positions.set(order.market,position);
+ }
+ private reservedBalance(asset:string,side:"buy"|"sell"):number{
+  let reserved=0;
+  for(const order of this.orders.values()){
+   if(order.side!==side||!["open","partially_filled"].includes(order.status))continue;
+   const {base,quote}=this.splitMarket(order.market);
+   if((side==="buy"?quote:base)!==asset.toUpperCase())continue;
+   const remaining=Math.max(0,order.quantity-order.filledQuantity);
+   if(side==="sell"){reserved+=remaining;continue;}
+   const reference=order.type==="limit"?order.limitPrice!:order.type==="stop"?order.stopPrice!:this.lastPrices.get(order.market);
+   if(reference!==undefined)reserved+=remaining*reference*(1+this.feePct/100)*(1+this.slippagePct/100);
+  }
+  return reserved;
  }
  private openOrders(){return [...this.orders.values()].filter(o=>["open","partially_filled"].includes(o.status)).length;}
  snapshot(time=Date.now()):PortfolioSnapshot{
