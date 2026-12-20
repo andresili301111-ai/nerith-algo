@@ -960,5 +960,32 @@ class DurableAutopilotStateTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     agent.safe_path(raw)
 
+
+    def test_update_plan_batches_status_changes_without_repeating_plan_payload(self) -> None:
+        report = {"plan": []}
+        agent.set_plan({"tasks": [
+            {"id": "T1", "description": "Inspect architecture", "status": "in_progress", "depends_on": []},
+            {"id": "T2", "description": "Implement change", "status": "pending", "depends_on": ["T1"]},
+        ]}, report)
+        result = agent.update_plan({"updates": [
+            {"id": "T1", "status": "done"},
+            {"id": "T2", "status": "in_progress"},
+        ]}, report)
+        self.assertEqual(result["completed"], 1)
+        self.assertEqual(result["remaining"], ["T2"])
+        self.assertEqual([item["status"] for item in report["plan"]], ["done", "in_progress"])
+
+    def test_run_checks_batches_allowlisted_checks_and_records_each_result(self) -> None:
+        completed = [
+            __import__("types").SimpleNamespace(returncode=0, stdout="doctor passed"),
+            __import__("types").SimpleNamespace(returncode=0, stdout="diff passed"),
+        ]
+        with mock.patch.object(agent.subprocess, "run", side_effect=completed) as run:
+            result = agent.run_checks({"names": ["doctor", "diff"]}, {"changed": ["src/a.ts"]})
+        self.assertEqual(result["passed"], ["doctor", "diff"])
+        self.assertEqual(result["failed"], [])
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual([item["check"] for item in agent.CURRENT_CHANGE_CHECKS[-2:]], ["doctor", "diff"])
+
 if __name__ == "__main__":
     unittest.main()
