@@ -1718,6 +1718,11 @@ def call_model(messages: list, report: dict) -> dict:
     global ACCOUNT, TOKEN
     load_usage_ledger()
     accounts = list(PROVIDER_ACCOUNTS)
+    # Preserve isolated unit-test/legacy caller credential overrides without mutating
+    # the configured production pool.
+    if (accounts and ACCOUNT and TOKEN and not TOKEN_USAGE.get("active_provider_account_id")
+            and (ACCOUNT != accounts[0].account_id or TOKEN != accounts[0].api_token)):
+        accounts = [ProviderAccount(account_id=ACCOUNT, api_token=TOKEN)]
     if not accounts and ACCOUNT and TOKEN:
         accounts = [ProviderAccount(account_id=ACCOUNT, api_token=TOKEN)]
     if not accounts:
