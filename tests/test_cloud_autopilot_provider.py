@@ -30,6 +30,25 @@ class ProviderClassificationTests(unittest.TestCase):
             durable_state.classify_provider_error(429, "Daily Workers AI neuron quota exceeded"),
             "daily_quota",
         )
+        # Cloudflare's Workers AI free-tier response uses "daily free allocation",
+        # not the word "quota". It must trigger account failover, not transient
+        # same-account retries.
+        cloudflare_daily_allocation = (
+            "you have used up your daily free allocation of 10,000 neurons"
+        )
+        self.assertEqual(
+            durable_state.classify_provider_error(429, cloudflare_daily_allocation),
+            "daily_quota",
+        )
+        nested_error = json.dumps({
+            "success": False,
+            "errors": [{"code": 429, "message": cloudflare_daily_allocation}],
+        })
+        extracted = durable_state.extract_provider_error_detail(nested_error)
+        self.assertEqual(
+            durable_state.classify_provider_error(429, extracted),
+            "daily_quota",
+        )
         self.assertEqual(
             durable_state.classify_provider_error(403, "insufficient credits"),
             "account_quota",
