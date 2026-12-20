@@ -89,7 +89,7 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
 
     def test_manual_task_input_uses_the_environment_variable_read_by_agent(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
-        agent = (WORKFLOW.parents[2] / "scripts" / "cloud-autopilot" / "agent.py").read_text(encoding="utf-8")
+        agent = (WORKFLOW.parents[1] / "scripts" / "cloud-autopilot" / "agent.py").read_text(encoding="utf-8")
         self.assertIn("NERITH_TASK: ${{ github.event.inputs.task || '' }}", workflow)
         self.assertIn('os.environ.get("NERITH_TASK", "")', agent)
         self.assertNotIn("NERITH_TASK_INPUT:", workflow)
@@ -104,14 +104,14 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertNotIn("AGENT_ERROR=false", branch)
 
     def test_external_research_is_gated_until_a_plan_exists(self):
-        agent = (WORKFLOW.parents[2] / "scripts" / "cloud-autopilot" / "agent.py").read_text(encoding="utf-8")
+        agent = (WORKFLOW.parents[1] / "scripts" / "cloud-autopilot" / "agent.py").read_text(encoding="utf-8")
         self.assertIn('if not has_plan:', agent)
         self.assertIn('unavailable.update({"search_open_source", "inspect_open_source", "read_open_source_file"})', agent)
         self.assertIn('if not has_plan and FILE_READ_CALLS >= MAX_DISCOVERY_FILE_READS:', agent)
         self.assertIn('unavailable.update(READ_ONLY_PROGRESS_TOOLS)', agent)
 
     def test_github_research_http_errors_are_actionable_not_bare_http_errors(self):
-        agent = (WORKFLOW.parents[2] / "scripts" / "cloud-autopilot" / "agent.py").read_text(encoding="utf-8")
+        agent = (WORKFLOW.parents[1] / "scripts" / "cloud-autopilot" / "agent.py").read_text(encoding="utf-8")
         self.assertIn("GitHub API request failed with HTTP", agent)
         self.assertIn("Stop external research", agent)
 
