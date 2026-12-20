@@ -355,6 +355,8 @@ def normalize_write_content(value) -> str:
         "or sent blank text. Do not repeat write_file. Reconstruct the complete text from "
         "the inspected file or use edit_file for a precise localized change."
     )
+    if value is None:
+        raise ValueError(missing)
     if isinstance(value, str):
         content = value
     elif isinstance(value, dict):
