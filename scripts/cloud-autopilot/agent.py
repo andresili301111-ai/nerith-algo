@@ -2356,7 +2356,6 @@ def main() -> int:
                 name = call["function"].get("name")
                 if not isinstance(name, str) or not name:
                     raise RuntimeError("Cloudflare AI returned a tool call without a function name")
-                emit_progress(report, "tool_started", tool=name)
                 args = {}
                 error_type = None
                 error_message = None
@@ -2364,6 +2363,12 @@ def main() -> int:
                     args = _strict_json_loads(call["function"].get("arguments") or "{}")
                     if not isinstance(args, dict):
                         raise ValueError("Tool arguments must decode to a JSON object")
+                    safe_args = {
+                        key: (str(value)[:180] if isinstance(value, str) else value)
+                        for key, value in args.items()
+                        if key in {"path", "query", "full_name", "name"}
+                    }
+                    emit_progress(report, "tool_started", tool=name, **safe_args)
                     if name == "list_files":
                         output = list_files(args)
                     elif name == "read_files":
