@@ -80,7 +80,7 @@ NERITH also has a bounded AI coding cycle that runs on GitHub's `ubuntu-latest` 
 - Runs once daily; manual dispatch from **Actions → NERITH Cloud Autopilot → Run workflow** accepts an optional engineering task. The repository owner can also open an issue titled exactly `[NERITH AUTOPILOT RUN]` and put the requested task in its body.
 - The agent inspects the codebase, searches and compares relevant public GitHub projects, checks declared licences and activity, and can inspect small source files only from repositories with a GitHub-reported allowlisted permissive license before adapting a pattern.
 - It can edit only `src/`, `tests/` and `docs/`. It cannot change workflows, dependencies, lockfiles, Rust/Tauri code, scripts, secrets, or run arbitrary shell commands.
-- Each run is bounded to 18 model turns, 36 tool calls, eight project-file reads, one open-source search, two repository inspections, three open-source source-file reads, five file writes and 300 KiB of total writes.
+- Each run is bounded to 40 model turns, 72 tool calls, 24 project-file read calls (48 attempts), one open-source search, two repository inspections, three open-source source-file reads, eight file writes and 450,000 bytes of total writes.
 - Changed code must pass the agent's `npm run doctor` and diff checks, followed by an independent full doctor run in the workflow.
 - Successful changes are published as a reviewable pull request. The agent never merges its own PR; repository checks and the established review/merge process remain in force.
 
