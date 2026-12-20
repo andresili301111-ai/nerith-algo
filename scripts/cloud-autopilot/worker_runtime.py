@@ -22,7 +22,7 @@ from worker_contracts import (
 MAX_CONTEXT_FILES = 6
 MAX_CONTEXT_CHARS = 24_000
 MAX_REVIEW_CHARS = 16_000
-MAX_WORKER_RESPONSE_CHARS = 7_000
+MAX_WORKER_RESPONSE_CHARS = 12_000
 MAX_WORKER_BATCH = 4
 
 
@@ -106,6 +106,8 @@ def _review_messages(reviewer: AgentRole, proposals: list[tuple[WorkerTask, Patc
 def _parse_worker_response(message: Any, task: WorkerTask) -> PatchProposal:
     if not isinstance(message, dict) or message.get("tool_calls"):
         raise ValueError(f"{task.task_id}: implementation worker attempted tools or returned a malformed response")
+    if message.get("_nerith_finish_reason") == "length":
+        raise ValueError(f"{task.task_id}: worker response was truncated by the provider completion limit")
     content = message.get("content")
     if not isinstance(content, str) or not content.strip() or len(content) > MAX_WORKER_RESPONSE_CHARS:
         raise ValueError(f"{task.task_id}: worker response is empty or oversized")
@@ -129,6 +131,10 @@ def _parse_worker_response(message: Any, task: WorkerTask) -> PatchProposal:
 
 
 def _parse_review(message: Any, reviewer_id: str) -> dict[str, Any]:
+    # A provider-truncated review is never valid approval, even if the partial
+    # text happens to form syntactically valid JSON. Keep the review fail-closed.
+    if isinstance(message, dict) and message.get("_nerith_finish_reason") == "length":
+        return {"agent_id": reviewer_id, "verdict": "reject", "summary": "Reviewer response was truncated by the provider.", "findings": ["truncated reviewer response"]}
     if not isinstance(message, dict) or message.get("tool_calls"):
         return {"agent_id": reviewer_id, "verdict": "reject", "summary": "Reviewer returned an invalid response.", "findings": ["tool calls or malformed reviewer message"]}
     content = message.get("content")
@@ -292,8 +298,22 @@ def run_worker_batch(
             task_state["error"] = "no usable source context"
             state["status"] = "rejected"
             return state
+        # Provider exceptions (including quota exhaustion and deferred backoff) must
+        # propagate to the coordinator so it can checkpoint and stop safely.
         message = invoke(role, _implementation_messages(role, task, context[:MAX_CONTEXT_CHARS]), "implementation")
-        proposal = _parse_worker_response(message, task)
+        try:
+            proposal = _parse_worker_response(message, task)
+        except ValueError as error:
+            # Any invalid worker proposal is a task-level rejection, not a reason
+            # to crash the parent agent. No patch has been applied at this stage.
+            task_state["status"] = "rejected"
+            task_state["error"] = str(error)[:500]
+            state["status"] = "worker_rejected"
+            state["summary"] = (
+                "The implementation worker returned an invalid or unsafe proposal. "
+                "No worker patches were applied; the rejection is recorded for the coordinator."
+            )
+            return state
         task_state.update({
             "status": "proposal_validated",
             "files": list(proposal.files),
@@ -317,7 +337,12 @@ def run_worker_batch(
     for reviewer_id in ("qa", "security"):
         reviewer = ROLE_BY_ID[reviewer_id]
         review_message = invoke(reviewer, _review_messages(reviewer, proposals), "review")
-        review_results.append(_parse_review(review_message, reviewer_id))
+        verdict = _parse_review(review_message, reviewer_id)
+        review_results.append(verdict)
+        # A rejection is already decisive. Do not spend another paid inference
+        # on a second reviewer when the patch bundle cannot be applied regardless.
+        if verdict["verdict"] != "approve":
+            break
     state["reviews"] = review_results
     rejected = [item for item in review_results if item["verdict"] != "approve"]
     if rejected:

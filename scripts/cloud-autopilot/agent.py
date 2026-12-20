@@ -1028,8 +1028,8 @@ def run_implementation_workers(args: dict, report: dict) -> dict:
         global MAX_COMPLETION_TOKENS
         enforce_time_budget()
         previous_limit = MAX_COMPLETION_TOKENS
-        stage_limit = 1600 if stage == "implementation" else 700
-        MAX_COMPLETION_TOKENS = min(previous_limit, stage_limit)
+        stage_limit = 2000 if stage == "implementation" else 700
+        MAX_COMPLETION_TOKENS = stage_limit
         try:
             return call_model(messages, report, allow_tools=False)
         finally:
@@ -1964,6 +1964,8 @@ def _call_model_single(messages: list, report: dict, *, allow_tools: bool = True
             report["token_usage"] = TOKEN_USAGE
             report.pop("provider_not_before_epoch", None)
             report.pop("provider_retry", None)
+            if isinstance(finish_reason, str):
+                message["_nerith_finish_reason"] = finish_reason[:80]
             return message
 
         except QuotaExhausted:
