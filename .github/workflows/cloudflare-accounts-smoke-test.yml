@@ -107,7 +107,6 @@ jobs:
               verify_status, verify_payload = request(
                   f"/accounts/{account_id}/tokens/verify", token
               )
-              verify_kind = "account"
               token_result = verify_payload.get("result") or {}
               token_valid = (
                   verify_status == 200
@@ -119,6 +118,8 @@ jobs:
                   verify_status == 200 and verify_payload.get("success") is True
               ):
                   user_status, user_payload = request("/user/tokens/verify", token)
+                  verify_status = user_status
+                  verify_payload = user_payload
                   user_result = user_payload.get("result") or {}
                   user_valid = (
                       user_status == 200
@@ -128,7 +129,6 @@ jobs:
                   if user_valid:
                       verify_status = user_status
                       verify_payload = user_payload
-                      verify_kind = "user"
                       token_valid = True
 
               if not token_valid:
