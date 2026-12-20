@@ -25,6 +25,7 @@ from durable_state import (
 )
 from context_optimizer import optimize_tool_results
 from provider_accounts import ProviderAccount, load_provider_accounts
+from agent_registry import ROLE_BY_ID
 from worker_contracts import PatchProposal, WorkerTask, parse_unified_diff_paths
 from worker_runtime import run_worker_batch
 
@@ -949,6 +950,13 @@ def run_implementation_workers(args: dict, report: dict) -> dict:
             raise ValueError(f"Plan task {plan_id} has no usable description.")
         if not isinstance(agent_id, str) or agent_id not in ROLE_BY_ID:
             raise ValueError(f"Unknown worker role for plan task {plan_id}.")
+        allowed_paths = item.get("allowed_paths")
+        context_paths = item.get("context_paths")
+        if (not isinstance(allowed_paths, list) or not 1 <= len(allowed_paths) <= 6
+                or any(not isinstance(path, str) for path in allowed_paths)
+                or not isinstance(context_paths, list) or not 1 <= len(context_paths) <= 6
+                or any(not isinstance(path, str) for path in context_paths)):
+            raise ValueError(f"Worker task {plan_id} must provide one to six string allowed_paths and context_paths.")
         assignments.append({
             # Multiple specialists are sub-workers of the same active plan task.
             # The durable plan keeps its one-in-progress invariant while worker
@@ -958,7 +966,7 @@ def run_implementation_workers(args: dict, report: dict) -> dict:
             "objective": (
                 f"Parent milestone: {objective[:3000]}\n"
                 f"Specialist subtask: implement only within the assigned file scope "
-                f"({', '.join(item.get('allowed_paths', []))})."
+                f"({', '.join(allowed_paths)})."
             )[:4000],
             "allowed_paths": item.get("allowed_paths"),
             "context_paths": item.get("context_paths"),
