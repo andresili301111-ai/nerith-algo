@@ -1414,7 +1414,7 @@ def _call_model_single(messages: list, report: dict, *, allow_tools: bool = True
         "tool_result_chars": sum(len(str(item.get("content", ""))) for item in request_messages
                                  if item.get("role") == "tool"),
         "tool_schema_bytes": len(json.dumps(available_tools, ensure_ascii=False, separators=(",", ":")).encode("utf-8")),
-        "active_tool_count": len(active_tools()),
+        "active_tool_count": len(available_tools),
         "system_prompt_sha256": hashlib.sha256(
             str(request_messages[0].get("content", "")).encode("utf-8")
         ).hexdigest() if request_messages and isinstance(request_messages[0], dict) else None,
