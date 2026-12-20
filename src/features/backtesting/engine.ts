@@ -15,20 +15,20 @@ export function runSmaCrossoverBacktest(candles:Candle[],o:{startingCapital:numb
  if(!Number.isFinite(startingCapital)||startingCapital<=0)throw new Error("Starting capital must be greater than zero.");
  if(!Number.isInteger(fastPeriod)||!Number.isInteger(slowPeriod)||fastPeriod<1||slowPeriod<=fastPeriod)throw new Error("Slow period must be greater than fast period.");
  if(!Number.isFinite(feePct)||!Number.isFinite(slippagePct)||feePct<0||feePct>=100||slippagePct<0||slippagePct>=100)throw new Error("Fees must be finite and between 0% and 100%; slippage must be finite and between 0% and 100%.");
- if(!Array.isArray(candles)||candles.length<=slowPeriod+1)throw new Error(`At least ${slowPeriod+2} candles are required.`);
+ if(!Array.isArray(candles)||validatedCandles.length<=slowPeriod+1)throw new Error(`At least ${slowPeriod+2} candles are required.`);
  const validatedCandles=validateCandles(candles);
  const closes=validatedCandles.map(c=>c.close),trades:BacktestTrade[]=[],equity:BacktestPoint[]=[];
  let cash=startingCapital,qty=0,cost=0,entryPrice=0,entryTime=0,peak=startingCapital,maxDD=0;
  equity.push({time:new Date(validatedCandles[0].time).toISOString(),equity:startingCapital});
 
- for(let i=1;i<candles.length;i++){
+ for(let i=1;i<validatedCandles.length;i++){
   const s=i-1;
   if(s>=slowPeriod){
    const previousFast=sma(closes,s-1,fastPeriod),previousSlow=sma(closes,s-1,slowPeriod);
    const currentFast=sma(closes,s,fastPeriod),currentSlow=sma(closes,s,slowPeriod);
    const crossedUp=previousFast<=previousSlow&&currentFast>currentSlow;
    const crossedDown=previousFast>=previousSlow&&currentFast<currentSlow;
-   const nextOpen=candles[i].open;
+   const nextOpen=validatedCandles[i].open;
 
    if(crossedUp&&qty===0){
     const fill=nextOpen*(1+slippagePct/100),budget=cash*.95;
@@ -37,26 +37,26 @@ export function runSmaCrossoverBacktest(candles:Candle[],o:{startingCapital:numb
     cost=gross+entryFee;
     cash-=cost;
     entryPrice=fill;
-    entryTime=candles[i].time;
+    entryTime=validatedCandles[i].time;
    }else if(crossedDown&&qty>0){
     const fill=nextOpen*(1-slippagePct/100),gross=qty*fill,exitFee=gross*feePct/100;
     const proceeds=gross-exitFee,pnl=proceeds-cost;
-    trades.push({entryTime,exitTime:candles[i].time,entryPrice,exitPrice:fill,quantity:qty,pnl,pnlPercent:cost?pnl/cost*100:0});
+    trades.push({entryTime,exitTime:validatedCandles[i].time,entryPrice,exitPrice:fill,quantity:qty,pnl,pnlPercent:cost?pnl/cost*100:0});
     cash+=proceeds;
     qty=0;
     cost=0;
    }
   }
 
-  const liquidationPrice=candles[i].close*(1-slippagePct/100);
+  const liquidationPrice=validatedCandles[i].close*(1-slippagePct/100);
   const markedEquity=cash+qty*liquidationPrice*(1-feePct/100);
   peak=Math.max(peak,markedEquity);
   if(peak>0)maxDD=Math.max(maxDD,(peak-markedEquity)/peak*100);
-  equity.push({time:new Date(candles[i].time).toISOString(),equity:markedEquity});
+  equity.push({time:new Date(validatedCandles[i].time).toISOString(),equity:markedEquity});
  }
 
  if(qty>0){
-  const last=candles[candles.length-1],fill=last.close*(1-slippagePct/100);
+  const last=validatedCandles[validatedCandles.length-1],fill=last.close*(1-slippagePct/100);
   const gross=qty*fill,exitFee=gross*feePct/100,proceeds=gross-exitFee,pnl=proceeds-cost;
   trades.push({entryTime,exitTime:last.time,entryPrice,exitPrice:fill,quantity:qty,pnl,pnlPercent:cost?pnl/cost*100:0});
   cash+=proceeds;
