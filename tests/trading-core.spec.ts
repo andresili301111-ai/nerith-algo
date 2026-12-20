@@ -8,7 +8,7 @@ import { runStrategyBacktest } from "../src/core/trading/backtest";
 import { LocalBotRuntime } from "../src/core/trading/bot-runtime";
 import type { Candle, StrategyDefinition } from "../src/core/trading/types";
 
-const candles=(closes:number[]):Candle[]=>closes.map((close,i)=>({time:Date.UTC(2024,0,1,0,i),open:i?closes[i-1]:close,high:Math.max(close,i?closes[i-1]:close)+1,low:Math.min(close,i?closes[i-1]:close)-1,close,volume:100+i}));
+const candles=(closes:number[]):Candle[]=>closes.map((close,i)=>({time:Date.UTC(2024,0,1,0,i),open:i?closes[i-1]:close,high:Math.max(close,i?closes[i-1]:close)+1,low:Math.max(0.000001,Math.min(close,i?closes[i-1]:close)-1),close,volume:100+i}));
 const cross:StrategyDefinition={id:"s1",name:"Cross",market:"BTC/USDT",timeframe:"1m",enabled:true,rules:[{kind:"sma_cross",fast:2,slow:4,direction:"above"}]};
 test("SMA and EMA return null warmup and deterministic values",()=>{expect(sma([1,2,3,4],2)).toEqual([null,1.5,2.5,3.5]);expect(ema([1,2,3,4],2)).toEqual([null,1.5,2.5,3.5]);});
 test("RSI, ATR, Bollinger and MACD return aligned series",()=>{const data=candles([1,2,3,2,4,5,4,6,7,8,7,9,10,11,10,12]);expect(rsi(data.map(c=>c.close),5)).toHaveLength(data.length);expect(atr(data,5)).toHaveLength(data.length);const bands=bollinger(data.map(c=>c.close),5,2);expect(bands.upper[4]).not.toBeNull();expect(bands.lower[4]).not.toBeNull();expect(macd(data.map(c=>c.close),3,6,2).histogram).toHaveLength(data.length);});
