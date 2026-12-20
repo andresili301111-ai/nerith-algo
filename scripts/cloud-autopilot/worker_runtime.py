@@ -25,6 +25,22 @@ MAX_WORKER_RESPONSE_CHARS = 7_000
 MAX_WORKER_BATCH = 4
 
 
+def _unique_json_object(pairs):
+    """Reject duplicate JSON keys instead of silently accepting the last value."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key: {key}")
+        result[key] = value
+    return result
+
+
+def _strict_json_loads(content: str):
+    def reject_constant(value: str):
+        raise ValueError(f"non-standard JSON constant: {value}")
+    return json.loads(content, object_pairs_hook=_unique_json_object, parse_constant=reject_constant)
+
+
 def _implementation_messages(role: AgentRole, task: WorkerTask, context: str) -> list[dict[str, str]]:
     system = (
         "You are a delegated NERITH software implementation worker. You do not have a "
@@ -93,7 +109,7 @@ def _parse_worker_response(message: Any, task: WorkerTask) -> PatchProposal:
     if not isinstance(content, str) or not content.strip() or len(content) > MAX_WORKER_RESPONSE_CHARS:
         raise ValueError(f"{task.task_id}: worker response is empty or oversized")
     try:
-        payload = json.loads(content)
+        payload = _strict_json_loads(content)
     except (TypeError, ValueError, RecursionError) as error:
         raise ValueError(f"{task.task_id}: worker response is not strict JSON") from error
     if not isinstance(payload, dict) or set(payload) != {"task_id", "files", "patch_text"}:
@@ -200,14 +216,21 @@ def run_worker_batch(
     for item in raw_assignments:
         if not isinstance(item, dict) or set(item) != {"task_id", "agent_id", "objective", "allowed_paths", "context_paths", "depends_on"}:
             raise ValueError("each worker assignment must match the exact worker task schema")
+        if (not isinstance(item["task_id"], str) or not item["task_id"].strip()
+                or len(item["task_id"]) > 120
+                or not isinstance(item["agent_id"], str) or not item["agent_id"].strip()
+                or len(item["agent_id"]) > 80
+                or not isinstance(item["objective"], str) or not item["objective"].strip()
+                or len(item["objective"]) > 4_000):
+            raise ValueError("worker assignment requires bounded non-empty task_id, agent_id, and objective strings")
         if (not isinstance(item["allowed_paths"], list)
                 or not all(isinstance(value, str) for value in item["allowed_paths"])
                 or not isinstance(item["context_paths"], list)
                 or not 1 <= len(item["context_paths"]) <= MAX_CONTEXT_FILES
-                or not all(isinstance(value, str) for value in item["context_paths"])
+                or not all(isinstance(value, str) and value.strip() for value in item["context_paths"])
                 or len(set(item["context_paths"])) != len(item["context_paths"])
                 or not isinstance(item["depends_on"], list)
-                or not all(isinstance(value, str) for value in item["depends_on"])):
+                or not all(isinstance(value, str) and value.strip() for value in item["depends_on"])):
             raise ValueError("worker assignment contains invalid paths or dependencies")
         task = WorkerTask(
             task_id=item["task_id"],
