@@ -33,7 +33,8 @@ EVENT_LOG = pathlib.Path(os.environ.get("NERITH_EVENT_LOG_PATH", str(CHECKPOINT.
 CHECKPOINT_VERSION = 1
 TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0, "estimated_prompt_tokens": 0,
                "estimated_neurons": 0.0, "requests": 0, "usage_source": "pending", "provider_quota_exhausted": False,
-               "request_accounting": []}
+               "request_accounting": [], "provider_quota_exhausted_accounts": [],
+                       "active_provider_account_id": None}
 MAX_PROMPT_TOOL_CYCLES = 3
 MAX_COMPLETION_TOKENS = 1200
 MAX_PROVIDER_ATTEMPTS = 5
@@ -985,7 +986,8 @@ def load_usage_ledger() -> None:
         TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0,
                        "estimated_prompt_tokens": 0, "estimated_neurons": 0.0,
                        "requests": 0, "usage_source": "pending", "provider_quota_exhausted": False,
-                       "request_accounting": []}
+                       "request_accounting": [], "provider_quota_exhausted_accounts": [],
+                       "active_provider_account_id": None}
         save_usage_ledger()
         return
     if USAGE_LEDGER.is_file():
@@ -1022,6 +1024,18 @@ def load_usage_ledger() -> None:
                 restored["request_accounting"] = [
                     item for item in history if isinstance(item, dict)
                 ][-100:]
+                exhausted_accounts = saved.get("provider_quota_exhausted_accounts", [])
+                if (not isinstance(exhausted_accounts, list) or len(exhausted_accounts) > 10
+                        or any(not isinstance(item, str) or not item or len(item) > 256
+                               for item in exhausted_accounts)
+                        or len(set(exhausted_accounts)) != len(exhausted_accounts)):
+                    raise ValueError("Invalid per-account quota ledger")
+                restored["provider_quota_exhausted_accounts"] = exhausted_accounts
+                active_account = saved.get("active_provider_account_id")
+                if active_account is not None and (
+                        not isinstance(active_account, str) or not active_account or len(active_account) > 256):
+                    raise ValueError("Invalid active provider account in usage ledger")
+                restored["active_provider_account_id"] = active_account
                 TOKEN_USAGE.update(restored)
                 return
         except (OSError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
@@ -1029,7 +1043,8 @@ def load_usage_ledger() -> None:
     TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0,
                    "estimated_prompt_tokens": 0, "estimated_neurons": 0.0,
                    "requests": 0, "usage_source": "pending", "provider_quota_exhausted": False,
-                   "request_accounting": []}
+                   "request_accounting": [], "provider_quota_exhausted_accounts": [],
+                       "active_provider_account_id": None}
     save_usage_ledger()
 
 
