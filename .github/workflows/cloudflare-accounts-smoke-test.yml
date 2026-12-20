@@ -1,0 +1,182 @@
+name: Cloudflare Accounts Smoke Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_inference_probe:
+        description: "Also send ONE tiny Workers AI inference request (uses Neurons)"
+        required: true
+        type: choice
+        options:
+          - "false"
+          - "true"
+        default: "false"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-accounts-smoke-test
+  cancel-in-progress: false
+
+jobs:
+  verify-accounts:
+    name: Verify Cloudflare accounts 1-9
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      RUN_INFERENCE_PROBE: ${{ inputs.run_inference_probe }}
+      CF_ACCOUNT_1_ID: ${{ secrets.CF_ACCOUNT_1_ID }}
+      CF_ACCOUNT_1_TOKEN: ${{ secrets.CF_ACCOUNT_1_TOKEN }}
+      CF_ACCOUNT_2_ID: ${{ secrets.CF_ACCOUNT_2_ID }}
+      CF_ACCOUNT_2_TOKEN: ${{ secrets.CF_ACCOUNT_2_TOKEN }}
+      CF_ACCOUNT_3_ID: ${{ secrets.CF_ACCOUNT_3_ID }}
+      CF_ACCOUNT_3_TOKEN: ${{ secrets.CF_ACCOUNT_3_TOKEN }}
+      CF_ACCOUNT_4_ID: ${{ secrets.CF_ACCOUNT_4_ID }}
+      CF_ACCOUNT_4_TOKEN: ${{ secrets.CF_ACCOUNT_4_TOKEN }}
+      CF_ACCOUNT_5_ID: ${{ secrets.CF_ACCOUNT_5_ID }}
+      CF_ACCOUNT_5_TOKEN: ${{ secrets.CF_ACCOUNT_5_TOKEN }}
+      CF_ACCOUNT_6_ID: ${{ secrets.CF_ACCOUNT_6_ID }}
+      CF_ACCOUNT_6_TOKEN: ${{ secrets.CF_ACCOUNT_6_TOKEN }}
+      CF_ACCOUNT_7_ID: ${{ secrets.CF_ACCOUNT_7_ID }}
+      CF_ACCOUNT_7_TOKEN: ${{ secrets.CF_ACCOUNT_7_TOKEN }}
+      CF_ACCOUNT_8_ID: ${{ secrets.CF_ACCOUNT_8_ID }}
+      CF_ACCOUNT_8_TOKEN: ${{ secrets.CF_ACCOUNT_8_TOKEN }}
+      CF_ACCOUNT_9_ID: ${{ secrets.CF_ACCOUNT_9_ID }}
+      CF_ACCOUNT_9_TOKEN: ${{ secrets.CF_ACCOUNT_9_TOKEN }}
+    steps:
+      - name: Check credentials and Workers AI access
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          python3 <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.request
+
+          BASE = "https://api.cloudflare.com/client/v4"
+          MODEL_PATH = "/ai/models/@cf/meta/llama-3.1-8b-instruct"
+
+          def request(path, token, method="GET", body=None):
+              data = None if body is None else json.dumps(body).encode()
+              req = urllib.request.Request(
+                  BASE + path,
+                  data=data,
+                  method=method,
+                  headers={
+                      "Authorization": "Bearer " + token,
+                      "Content-Type": "application/json",
+                      "User-Agent": "NERITH-Cloudflare-Smoke-Test",
+                  },
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as response:
+                      raw = response.read()
+                      try:
+                          payload = json.loads(raw)
+                      except (ValueError, UnicodeDecodeError):
+                          payload = {}
+                      return response.status, payload
+              except urllib.error.HTTPError as exc:
+                  return exc.code, {}
+              except Exception:
+                  return 0, {}
+
+          accounts = []
+          for i in range(1, 10):
+              account_id = os.getenv(f"CF_ACCOUNT_{i}_ID", "").strip()
+              token = os.getenv(f"CF_ACCOUNT_{i}_TOKEN", "").strip()
+              accounts.append((i, account_id, token))
+
+          failures = []
+          verified = []
+          print("Checking 9 configured Cloudflare account pairs; secret values are never printed.")
+          for index, account_id, token in accounts:
+              if not account_id or not token:
+                  missing = "account ID" if not account_id else "API token"
+                  print(f"Account {index}: FAIL — missing {missing} secret")
+                  failures.append(index)
+                  continue
+
+              # Account-owned tokens must be checked against the matching account.
+              # If that endpoint rejects the token, try the user-token endpoint.
+              # A token is accepted only when Cloudflare explicitly reports status=active.
+              verify_status, verify_payload = request(
+                  f"/accounts/{account_id}/tokens/verify", token
+              )
+              token_result = verify_payload.get("result") or {}
+              token_valid = (
+                  verify_status == 200
+                  and verify_payload.get("success") is True
+                  and token_result.get("status") == "active"
+              )
+
+              if not token_valid and not (
+                  verify_status == 200 and verify_payload.get("success") is True
+              ):
+                  user_status, user_payload = request("/user/tokens/verify", token)
+                  verify_status = user_status
+                  verify_payload = user_payload
+                  user_result = user_payload.get("result") or {}
+                  user_valid = (
+                      user_status == 200
+                      and user_payload.get("success") is True
+                      and user_result.get("status") == "active"
+                  )
+                  if user_valid:
+                      verify_status = user_status
+                      verify_payload = user_payload
+                      token_valid = True
+
+              if not token_valid:
+                  reported_status = (
+                      (verify_payload.get("result") or {}).get("status")
+                      or "not active / not verifiable"
+                  )
+                  print(
+                      f"Account {index}: FAIL — token is not active or could not be verified "
+                      f"(HTTP {verify_status or 'network error'}; status: {reported_status})"
+                  )
+                  failures.append(index)
+                  continue
+
+              ai_status, ai_payload = request(f"/accounts/{account_id}{MODEL_PATH}", token)
+              if ai_status == 200 and ai_payload.get("success") is True:
+                  print(f"Account {index}: PASS — token valid; Workers AI account access confirmed")
+                  verified.append((index, account_id, token))
+              elif ai_status == 403:
+                  print(f"Account {index}: FAIL — token valid, but Workers AI permission is missing (HTTP 403)")
+                  failures.append(index)
+              else:
+                  print(f"Account {index}: FAIL — token valid, but Workers AI access check failed (HTTP {ai_status or 'network error'})")
+                  failures.append(index)
+
+          print(f"\nVerified accounts: {len(verified)}/9")
+          if os.getenv("RUN_INFERENCE_PROBE", "false").lower() == "true":
+              if not verified:
+                  print("Inference probe: SKIPPED — no account passed the access check.")
+                  failures.append("inference")
+              else:
+                  index, account_id, token = verified[0]
+                  status, payload = request(
+                      f"/accounts/{account_id}/ai/run/@cf/meta/llama-3.1-8b-instruct",
+                      token,
+                      method="POST",
+                      body={"prompt": "Reply with OK.", "max_tokens": 8},
+                  )
+                  if status == 200 and payload.get("success") is True:
+                      print(f"Inference probe: PASS — one small request succeeded on account {index}. Neurons were used.")
+                  else:
+                      print(f"Inference probe: FAIL — request on account {index} returned HTTP {status or 'network error'}. Neurons may have been used.")
+                      failures.append("inference")
+          else:
+              print("Inference probe: not requested; this run made no model-inference requests and used no Neurons.")
+
+          if failures:
+              print("\nRESULT: FAIL — inspect the account-specific statuses above.")
+              sys.exit(1)
+          print("\nRESULT: PASS — all 9 account/token pairs passed the configured checks.")
+          PY
