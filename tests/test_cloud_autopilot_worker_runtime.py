@@ -269,5 +269,31 @@ class WorkerRuntimeTests(unittest.TestCase):
             parse_unified_diff_paths(executable)
 
 
+    def test_empty_worker_response_is_recorded_without_aborting_agent(self):
+        path = "src/features/ide/editor.ts"
+        result, calls, applied, rollbacks, report = self.run_batch(
+            [assignment("empty-task", path)],
+            lambda *args: {"role": "assistant", "content": ""},
+        )
+        self.assertEqual(result["status"], "worker_failed")
+        self.assertEqual(result["tasks"][0]["status"], "failed")
+        self.assertIn("empty or oversized", result["tasks"][0]["error"])
+        self.assertEqual(applied, [])
+        self.assertEqual(rollbacks, [])
+        self.assertEqual(report["worker_execution"]["status"], "worker_failed")
+
+    def test_truncated_worker_response_is_recorded_without_applying_patch(self):
+        path = "src/features/ide/editor.ts"
+        message = worker_response("truncated-task", path)
+        message["_nerith_finish_reason"] = "length"
+        result, calls, applied, rollbacks, report = self.run_batch(
+            [assignment("truncated-task", path)],
+            lambda *args: message,
+        )
+        self.assertEqual(result["status"], "worker_failed")
+        self.assertIn("truncated", result["tasks"][0]["error"])
+        self.assertEqual(applied, [])
+        self.assertEqual(rollbacks, [])
+
 if __name__ == "__main__":
     unittest.main()
