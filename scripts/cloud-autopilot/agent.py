@@ -1379,7 +1379,7 @@ def provider_cached_tokens(usage: dict) -> int | None:
     return value
 
 
-def _call_model_single(messages: list, report: dict) -> dict:
+def _call_model_single(messages: list, report: dict, *, allow_tools: bool = True) -> dict:
     # A long run may cross 00:00 UTC; refresh the ledger before every inference.
     load_usage_ledger()
     report["token_usage"] = TOKEN_USAGE
@@ -1404,6 +1404,7 @@ def _call_model_single(messages: list, report: dict) -> dict:
             not in {"0", "false", "no", "off"},
     )
     report["context_optimization"] = context_stats
+    available_tools = active_tools() if allow_tools else []
     prompt_profile = {
         "message_count": len(request_messages),
         "system_chars": sum(len(str(item.get("content", ""))) for item in request_messages
@@ -1426,10 +1427,18 @@ def _call_model_single(messages: list, report: dict) -> dict:
         "superseded_check_outputs": int(context_stats.get("superseded_check_outputs", 0)),
         **request_composition(request_messages),
     }
-    available_tools = active_tools()
-    payload_body = {"model": MODEL, "messages": request_messages, "tools": available_tools,
-                    "tool_choice": "auto", "parallel_tool_calls": False,
-                    "max_completion_tokens": MAX_COMPLETION_TOKENS, "temperature": 0.12}
+    payload_body = {
+        "model": MODEL,
+        "messages": request_messages,
+        "max_completion_tokens": MAX_COMPLETION_TOKENS,
+        "temperature": 0.12,
+    }
+    if allow_tools:
+        payload_body.update({
+            "tools": available_tools,
+            "tool_choice": "auto",
+            "parallel_tool_calls": False,
+        })
     preliminary = json.dumps(payload_body, separators=(",", ":"), ensure_ascii=False).encode()
     prompt_estimate = estimate_prompt_tokens(preliminary)
 
@@ -1754,7 +1763,7 @@ def mark_provider_account_quota_exhausted(account_id: str) -> None:
     TOKEN_USAGE["provider_quota_exhausted"] = bool(configured_ids) and configured_ids.issubset(set(exhausted))
 
 
-def call_model(messages: list, report: dict) -> dict:
+def call_model(messages: list, report: dict, *, allow_tools: bool = True) -> dict:
     """Run inference using configured accounts, failing over only on confirmed quota exhaustion."""
     global ACCOUNT, TOKEN
     load_usage_ledger()
@@ -1784,7 +1793,8 @@ def call_model(messages: list, report: dict) -> dict:
         ACCOUNT, TOKEN = account.account_id, account.api_token
         attempted.append(account.account_id)
         try:
-            result = _call_model_single(messages, report)
+            result = (_call_model_single(messages, report, allow_tools=False)
+                      if not allow_tools else _call_model_single(messages, report))
             TOKEN_USAGE["active_provider_account_id"] = account.account_id
             TOKEN_USAGE["provider_quota_exhausted"] = False
             report["provider_account"] = {
@@ -2015,7 +2025,7 @@ def main() -> int:
                 enforce_time_budget()
                 MAX_COMPLETION_TOKENS = min(previous_completion_limit, 500)
                 try:
-                    return call_model(specialist_messages, report)
+                    return call_model(specialist_messages, report, allow_tools=False)
                 finally:
                     MAX_COMPLETION_TOKENS = previous_completion_limit
 
