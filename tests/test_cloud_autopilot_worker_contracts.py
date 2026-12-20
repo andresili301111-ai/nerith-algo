@@ -24,8 +24,8 @@ class WorkerContractTests(unittest.TestCase):
         self.assertTrue(any("unknown dependency" in e for e in errors))
 
     def test_rejects_dependency_cycle(self):
-        tasks = [WorkerTask("a", "a", "A", ("a/**",), ("b",)),
-                 WorkerTask("b", "b", "B", ("b/**",), ("a",))]
+        tasks = [WorkerTask("a", "a", "A", ("src/a/**",), ("b",)),
+                 WorkerTask("b", "b", "B", ("src/b/**",), ("a",))]
         self.assertTrue(any("dependency cycle" in e for e in validate_task_graph(tasks)))
 
     def test_patch_must_stay_inside_owned_paths(self):
@@ -44,6 +44,27 @@ class WorkerContractTests(unittest.TestCase):
         proposals = [PatchProposal("a", ("src/shared.ts",), "patch-a"),
                      PatchProposal("b", ("src/shared.ts",), "patch-b")]
         self.assertEqual(len(find_patch_conflicts(proposals)), 1)
+
+    def test_malformed_task_identifiers_fail_closed_without_type_errors(self):
+        tasks = [WorkerTask([], "ide", "task", ("src/**",))]
+        errors = validate_task_graph(tasks)
+        self.assertTrue(any("task id" in error for error in errors))
+
+    def test_unhashable_dependency_fails_closed_without_type_errors(self):
+        tasks = [WorkerTask("ide", "ide", "task", ("src/**",), ([ "other" ],))]
+        errors = validate_task_graph(tasks)
+        self.assertTrue(any("dependencies" in error for error in errors))
+
+    def test_non_string_scope_pattern_fails_closed_without_fnmatch_error(self):
+        tasks = [WorkerTask("ide", "ide", "task", ("src/**", None))]
+        errors = validate_task_graph(tasks)
+        self.assertTrue(any("invalid allowed-path pattern" in error for error in errors))
+
+    def test_duplicate_task_identifiers_are_reported(self):
+        tasks = [WorkerTask("same", "ide", "one", ("src/a/**",)),
+                 WorkerTask("same", "ide", "two", ("src/b/**",))]
+        errors = validate_task_graph(tasks)
+        self.assertIn("duplicate task_id", errors)
 
 if __name__ == "__main__":
     unittest.main()

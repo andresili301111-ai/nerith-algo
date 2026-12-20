@@ -57,7 +57,7 @@ jobs:
       - name: Run Cloud Autopilot regression tests
         run: python3 -B -m unittest discover -s tests -p 'test_cloud_autopilot_*.py' -v
 
-      - name: Validate all nine Cloudflare account secrets
+      - name: Validate configured Cloudflare account secrets
         env:
           CF_ACCOUNT_1_ID: ${{ secrets.CF_ACCOUNT_1_ID }}
           CF_ACCOUNT_1_TOKEN: ${{ secrets.CF_ACCOUNT_1_TOKEN }}
@@ -79,16 +79,25 @@ jobs:
           CF_ACCOUNT_9_TOKEN: ${{ secrets.CF_ACCOUNT_9_TOKEN }}
         run: |
           set -euo pipefail
+          configured=0
           for index in {1..9}; do
             id_var="CF_ACCOUNT_${index}_ID"
             token_var="CF_ACCOUNT_${index}_TOKEN"
-            if [ -z "${!id_var:-}" ] || [ -z "${!token_var:-}" ]; then
-              echo "::error::Cloudflare account slot ${index} is missing its ID or API token secret."
+            account_id="${!id_var:-}"
+            api_token="${!token_var:-}"
+            if { [ -n "$account_id" ] && [ -z "$api_token" ]; } || { [ -z "$account_id" ] && [ -n "$api_token" ]; }; then
+              echo "::error::Cloudflare account slot ${index} is incomplete; both ID and API token are required."
               exit 1
             fi
+            if [ -n "$account_id" ] && [ -n "$api_token" ]; then
+              configured=$((configured + 1))
+            fi
           done
-          echo "All nine Cloudflare account secret pairs are configured."
-
+          if [ "$configured" -lt 1 ]; then
+            echo "::error::Configure at least one complete CF_ACCOUNT_n_ID/CF_ACCOUNT_n_TOKEN pair."
+            exit 1
+          fi
+          echo "Validated $configured configured Cloudflare account pair(s)."
       - name: Restore daily Neuron usage ledger
         env:
           GH_TOKEN: ${{ github.token }}

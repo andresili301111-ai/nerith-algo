@@ -1318,7 +1318,14 @@ def load_usage_ledger() -> None:
                 quota_exhausted = saved.get("provider_quota_exhausted", False)
                 if not isinstance(quota_exhausted, bool):
                     raise ValueError("Invalid provider quota lock")
+                provider_neurons = saved.get("provider_reported_neurons", 0.0)
+                if (isinstance(provider_neurons, bool)
+                        or not isinstance(provider_neurons, (int, float))
+                        or not math.isfinite(provider_neurons)
+                        or not 0 <= provider_neurons <= 1_000_000_000_000):
+                    raise ValueError("Invalid provider-reported Neuron counter")
                 restored["estimated_neurons"] = float(neurons)
+                restored["provider_reported_neurons"] = float(provider_neurons)
                 restored["usage_source"] = source
                 restored["provider_quota_exhausted"] = quota_exhausted
                 history = saved.get("request_accounting", [])
@@ -1346,7 +1353,8 @@ def load_usage_ledger() -> None:
 
     TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0,
                    "estimated_prompt_tokens": 0, "estimated_neurons": 0.0,
-                   "requests": 0, "usage_source": "pending", "provider_quota_exhausted": False,
+                   "requests": 0, "provider_reported_neurons": 0.0,
+                   "usage_source": "pending", "provider_quota_exhausted": False,
                    "request_accounting": [], "provider_quota_exhausted_accounts": [],
                    "active_provider_account_id": None}
     save_usage_ledger()
@@ -2121,7 +2129,7 @@ def call_model(messages: list, report: dict, *, allow_tools: bool = True) -> dic
         accounts = [ProviderAccount(account_id=ACCOUNT, api_token=TOKEN)]
     if not accounts:
         raise RuntimeError(
-            "No Cloudflare AI credentials configured. Set all nine secret pairs "
+            "No Cloudflare AI credentials configured. Set at least one complete secret pair "
             "CF_ACCOUNT_1_ID/CF_ACCOUNT_1_TOKEN through CF_ACCOUNT_9_ID/CF_ACCOUNT_9_TOKEN."
         )
     exhausted = TOKEN_USAGE.get("provider_quota_exhausted_accounts", [])
