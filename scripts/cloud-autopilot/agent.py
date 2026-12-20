@@ -1085,6 +1085,15 @@ def tool_error_metadata(output: dict, error_type: str | None = None,
             error_message or str(output.get("error", "Unknown tool error"))[:500])
 
 
+def session_has_source_write_progress(current_write_count: int, starting_write_count: int) -> bool:
+    """Passing checks or research alone must not reset the no-progress guard."""
+    return (
+        isinstance(current_write_count, int) and not isinstance(current_write_count, bool)
+        and isinstance(starting_write_count, int) and not isinstance(starting_write_count, bool)
+        and current_write_count > starting_write_count
+    )
+
+
 def mark_turn_limit(report: dict) -> None:
     """Mark both fresh and resumed sessions consistently when their turn slice ends."""
     if report.get("status") in ("started", "resumed"):
@@ -1801,7 +1810,6 @@ def main() -> int:
         TOOL_HISTORY.extend(resumed_report.get("tool_history", [])[-36:])
     report["token_usage"] = TOKEN_USAGE
     session_start_writes = WRITE_COUNT
-    session_start_checks = len(CHECK_RESULTS)
     tool_call_count = 0
     last_tool_error_signature = (resumed_report or {}).get("last_tool_error_signature")
     consecutive_tool_errors = int((resumed_report or {}).get("consecutive_tool_errors", 0) or 0)
