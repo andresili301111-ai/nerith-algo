@@ -1,8 +1,7 @@
 import { useMemo, useState } from "react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { BybitPublicMarketData, type BybitMarketCategory } from "../../core/trading/providers/bybit";
-import { timeframeMilliseconds } from "../../core/trading/market-data";
-import { loadCandles } from "../../core/trading/market-data";
+import { loadCandles, timeframeMilliseconds } from "../../core/trading/market-data";
 import type { Candle, Timeframe } from "../../core/trading/types";
 
 const TIMEFRAMES: Timeframe[] = ["1m", "5m", "15m", "30m", "1h", "4h", "1d"];
@@ -87,7 +86,7 @@ export default function MarketsPage() {
     anchor.href = url;
     anchor.download = `nerith-${loadedSymbol.replace("/", "-")}-${loadedFrame}.csv`;
     anchor.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (
@@ -108,7 +107,7 @@ export default function MarketsPage() {
             <input aria-label="Market symbol" value={symbol} onChange={(event) => setSymbol(event.target.value.toUpperCase())} placeholder="BTC/USDT" />
           </label>
           <label>Market
-            <select aria-label="Market category" value={category} onChange={(event) => setCategory(event.target.value as BybitMarketCategory)}>
+            <select aria-label="Market category" value={category} onChange={(event) => { setCategory(event.target.value as BybitMarketCategory); setCandles([]); setLoadedSymbol(""); }}>
               <option value="spot">Spot</option>
               <option value="linear">USDT perpetual</option>
             </select>
