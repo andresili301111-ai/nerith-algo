@@ -78,7 +78,7 @@ jobs:
   web-doctor:
     name: Doctor validation suite
     needs: detect-changes
-    if: needs.detect-changes.outputs.web_app == 'true'
+    if: needs.detect-changes.outputs.web_app == 'true' || needs.detect-changes.outputs.cloud_agent == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
