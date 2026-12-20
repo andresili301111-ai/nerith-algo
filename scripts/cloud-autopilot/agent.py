@@ -769,7 +769,8 @@ def set_plan(args: dict, report: dict) -> dict:
     proposed = args.get("tasks")
     plan = validate_plan_update(report.get("plan"), proposed)
     report["plan"] = plan
-    return {"tasks": plan, "completed": sum(item["status"] == "done" for item in plan),
+    return {"saved": True, "task_statuses": [{"id": item["id"], "status": item["status"]} for item in plan],
+            "completed": sum(item["status"] == "done" for item in plan),
             "total": len(plan), "remaining": [item["id"] for item in plan if item["status"] != "done"]}
 
 
@@ -1118,6 +1119,11 @@ def checkpoint_message_snapshot(messages: list) -> list:
 def save_checkpoint(messages: list, report: dict, *, event_kind: str = "checkpoint_saved") -> None:
     """Persist a bounded, API-valid conversation and append a durable audit event."""
     snapshot = checkpoint_message_snapshot(messages)
+    snapshot_size = len(json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    if len(snapshot) > 480 or snapshot_size > 4_000_000:
+        # Keep the live conversation untouched; persist a compact, API-valid snapshot
+        # before the hard 512-message / 5 MiB checkpoint limits are reached.
+        snapshot = compact_messages(snapshot, report)
     payload = {"version": CHECKPOINT_VERSION, "messages": snapshot, "report": report}
     encoded = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
     if len(encoded) > 5_000_000:
@@ -1554,12 +1560,17 @@ def call_model(messages: list, report: dict) -> dict:
                 record_provider_failure(report, diagnostic)
                 save_checkpoint(messages, report, event_kind="provider_transport_configuration_error")
                 raise RuntimeError("Cloudflare AI transport configuration failed: " + detail[:500]) from error
+            ambiguous_outcome = isinstance(reason, (TimeoutError, ConnectionResetError, BrokenPipeError))
             diagnostic = {
-                "category": "network_transient",
+                "category": "network_outcome_unknown" if ambiguous_outcome else "network_transient",
                 "http_status": None,
                 "detail": detail,
                 "attempt": attempt + 1,
             }
+            if ambiguous_outcome:
+                record_provider_failure(report, diagnostic, 60.0)
+                save_checkpoint(messages, report, event_kind="provider_outcome_unknown")
+                raise ProviderBackoffDeferred(60.0, diagnostic) from error
             delay = min(PROVIDER_RETRY_BASE_SECONDS * (2 ** attempt), 60.0)
             if attempt == MAX_PROVIDER_ATTEMPTS - 1 or should_defer_provider_retry(delay):
                 delay = max(60.0, delay) if attempt == MAX_PROVIDER_ATTEMPTS - 1 else delay
@@ -1572,11 +1583,17 @@ def call_model(messages: list, report: dict) -> dict:
 
         except (TimeoutError, ConnectionError) as error:
             diagnostic = {
-                "category": "network_transient",
+                "category": "network_outcome_unknown" if isinstance(error, (TimeoutError, ConnectionResetError, BrokenPipeError)) else "network_transient",
                 "http_status": None,
                 "detail": str(error)[:500],
                 "attempt": attempt + 1,
             }
+            if diagnostic["category"] == "network_outcome_unknown":
+                # The provider may have accepted and billed this request. Do not
+                # immediately send a duplicate inference without idempotency support.
+                record_provider_failure(report, diagnostic, 60.0)
+                save_checkpoint(messages, report, event_kind="provider_outcome_unknown")
+                raise ProviderBackoffDeferred(60.0, diagnostic) from error
             delay = min(PROVIDER_RETRY_BASE_SECONDS * (2 ** attempt), 60.0)
             if attempt == MAX_PROVIDER_ATTEMPTS - 1 or should_defer_provider_retry(delay):
                 delay = max(60.0, delay) if attempt == MAX_PROVIDER_ATTEMPTS - 1 else delay
