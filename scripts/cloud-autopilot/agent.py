@@ -1525,7 +1525,7 @@ def emit_progress(report: dict, event_kind: str, **details) -> None:
     for key, value in details.items():
         if key in {"tool", "elapsed_seconds", "status", "error_type",
                    "consecutive_read_only_tools", "provider_reported_neurons",
-                   "finish_reason", "iteration"}:
+                   "finish_reason", "iteration", "path", "query", "full_name", "name"}:
             safe[key] = value
     try:
         append_jsonl(EVENT_LOG, safe)
