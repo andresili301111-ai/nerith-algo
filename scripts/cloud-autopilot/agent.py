@@ -407,8 +407,6 @@ def write_file(args: dict) -> dict:
         raise ValueError("File exceeds the 120 KiB write limit")
     if looks_secret(content):
         raise ValueError("Potential secret in proposed content; write refused")
-    if WRITE_COUNT >= MAX_WRITES or WRITTEN_BYTES + len(encoded) > MAX_TOTAL_WRITTEN:
-        raise ValueError("Agent write budget exhausted")
     path = safe_path(raw, writing=True)
     old = None
     old_mode = None
@@ -432,6 +430,17 @@ def write_file(args: dict) -> dict:
             raise ValueError("Compare-before-write failed: file changed; read it again")
         if b"\0" in old or looks_secret(old.decode("utf-8", errors="replace")):
             raise ValueError("Potential secret or binary file; write refused")
+    digest = hashlib.sha256(encoded).hexdigest()
+    if old is not None and old == encoded:
+        return {
+            "path": raw,
+            "sha256": digest,
+            "created": False,
+            "bytes_written": 0,
+            "unchanged": True,
+        }
+    if WRITE_COUNT >= MAX_WRITES or WRITTEN_BYTES + len(encoded) > MAX_TOTAL_WRITTEN:
+        raise ValueError("Agent write budget exhausted")
     import tempfile
     fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".nerith-tmp", dir=str(path.parent))
     temp = pathlib.Path(temp_name)
@@ -458,7 +467,6 @@ def write_file(args: dict) -> dict:
             pass
         raise
     READ_FILE_CACHE.pop(path.relative_to(ROOT).as_posix(), None)
-    digest = hashlib.sha256(encoded).hexdigest()
     WRITE_COUNT += 1
     WRITTEN_BYTES += len(encoded)
     CURRENT_CHANGE_CHECKS.clear()
@@ -1875,11 +1883,11 @@ def main() -> int:
                         output = read_open_source_file(args)
                     elif name == "write_file":
                         output = write_file(args)
-                        if output["path"] not in report["changed"]:
+                        if not output.get("unchanged") and output["path"] not in report["changed"]:
                             report["changed"].append(output["path"])
                     elif name == "edit_file":
                         output = edit_file(args)
-                        if output["path"] not in report["changed"]:
+                        if not output.get("unchanged") and output["path"] not in report["changed"]:
                             report["changed"].append(output["path"])
                     elif name == "set_plan":
                         output = set_plan(args, report)
