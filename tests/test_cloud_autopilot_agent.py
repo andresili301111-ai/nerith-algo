@@ -658,6 +658,23 @@ class DurableAutopilotStateTests(unittest.TestCase):
             {"check": "diff", "success": True},
         ])
         self.assertTrue(agent.finish({"summary": "done"}, report)["finished"])
+    def test_finish_blocks_when_worker_rollback_is_unverified(self) -> None:
+        report = {"changed": [], "worker_execution": {"status": "rollback_failed"}}
+        with self.assertRaisesRegex(ValueError, "rollback"):
+            agent.finish({"summary": "done"}, report)
+
+    def test_worker_tool_is_available_on_demand_and_can_be_disabled(self) -> None:
+        def tool_names():
+            return {
+                item["function"]["name"] for item in agent.active_tools()
+                if isinstance(item, dict) and isinstance(item.get("function"), dict)
+            }
+
+        with mock.patch.dict(os.environ, {"NERITH_SWARM_ENABLED": "true"}):
+            self.assertIn("run_workers", tool_names())
+        with mock.patch.dict(os.environ, {"NERITH_SWARM_ENABLED": "false"}):
+            self.assertNotIn("run_workers", tool_names())
+
     def test_plan_requires_dependencies_to_finish_before_task_starts(self) -> None:
         initial = [
             {"id": "T1", "description": "Inspect current architecture", "status": "pending", "depends_on": []},
