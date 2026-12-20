@@ -1508,6 +1508,32 @@ def checkpoint_message_snapshot(messages: list) -> list:
     return snapshot
 
 
+def emit_progress(report: dict, event_kind: str, **details) -> None:
+    """Emit credential-free live progress to Actions logs and the durable journal."""
+    safe = {
+        "kind": str(event_kind)[:48],
+        "model": MODEL,
+        "phase": (report.get("phase_state") or {}).get("phase", "planning"),
+        "turn": int(report.get("turn", 0) or 0),
+        "tool_calls": int(report.get("tool_calls", 0) or 0),
+        "changed_files": len(report.get("changed", [])),
+        "requests": int(TOKEN_USAGE.get("requests", 0) or 0),
+        "prompt_tokens": int(TOKEN_USAGE.get("prompt_tokens", 0) or 0),
+        "completion_tokens": int(TOKEN_USAGE.get("completion_tokens", 0) or 0),
+        "estimated_neurons": round(float(TOKEN_USAGE.get("estimated_neurons", 0.0) or 0.0), 4),
+    }
+    for key, value in details.items():
+        if key in {"tool", "elapsed_seconds", "status", "error_type",
+                   "consecutive_read_only_tools", "provider_reported_neurons",
+                   "finish_reason", "iteration"}:
+            safe[key] = value
+    try:
+        append_jsonl(EVENT_LOG, safe)
+    except (OSError, ValueError, TypeError):
+        pass
+    print("AUTOPILOT_PROGRESS " + json.dumps(safe, ensure_ascii=False, separators=(",", ":")), flush=True)
+
+
 def save_checkpoint(messages: list, report: dict, *, event_kind: str = "checkpoint_saved") -> None:
     """Persist a bounded, API-valid conversation and append a durable audit event."""
     snapshot = checkpoint_message_snapshot(messages)
