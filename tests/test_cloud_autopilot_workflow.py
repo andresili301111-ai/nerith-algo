@@ -32,6 +32,14 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         )
 
 
+    def test_cloud_autopilot_requires_manual_workflow_dispatch(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("workflow_dispatch:", workflow)
+        self.assertNotIn("  schedule:", workflow)
+        self.assertNotIn("  issues:", workflow)
+        self.assertNotIn("github.event_name == 'schedule'", workflow)
+        self.assertNotIn("github.event_name == 'issues'", workflow)
+
     def test_usage_ledger_is_persisted_without_a_fixed_neuron_budget(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertNotIn('NERITH_DAILY_NEURON_BUDGET: "1000"', workflow)
