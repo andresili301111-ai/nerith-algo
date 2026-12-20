@@ -48,6 +48,7 @@ MODEL_INPUT_NEURONS_PER_MILLION = 5500
 MODEL_OUTPUT_NEURONS_PER_MILLION = 36400
 MAX_CONSECUTIVE_READ_ONLY_TOOLS = 8
 MAX_POST_PLAN_READ_ONLY_TOOLS = 1
+MAX_DISCOVERY_FILE_READS = 3
 
 def workflow_exit_code(status: str) -> int:
     """Map agent outcomes to the workflow's terminal/recovery contract.
@@ -357,8 +358,8 @@ def read_file(args: dict) -> dict:
 def read_files(args: dict) -> dict:
     """Read a small set of related files in one tool round trip."""
     paths = args.get("paths")
-    if not isinstance(paths, list) or not 1 <= len(paths) <= 8:
-        raise ValueError("Provide between one and eight project paths")
+    if not isinstance(paths, list) or not 1 <= len(paths) <= 3:
+        raise ValueError("Provide between one and three focused project paths")
     if any(not isinstance(item, str) for item in paths):
         raise ValueError("Every project path must be a string")
     if len(set(paths)) != len(paths):
@@ -1228,6 +1229,10 @@ def active_tools(report: dict | None = None) -> list[dict]:
         unavailable.add("read_open_source_file")
     if (FILE_READ_CALLS >= MAX_FILE_READ_CALLS
             or FILE_READ_ATTEMPTS >= MAX_FILE_READ_ATTEMPTS):
+        unavailable.update({"read_file", "read_files"})
+    if (not (isinstance(report, dict) and isinstance(report.get("plan"), list) and report["plan"])
+            and FILE_READ_CALLS >= MAX_DISCOVERY_FILE_READS):
+        # Enforce the prompt's small pre-plan inspection budget in the tool schema.
         unavailable.update({"read_file", "read_files"})
     if isinstance(report, dict) and isinstance(report.get("plan"), list) and report["plan"]:
         post_plan_reads = report.get("post_plan_read_only_tools", 0)
