@@ -1,8 +1,6 @@
 name: NERITH Cloud Autopilot
 
 on:
-  schedule:
-    - cron: "17 0 * * *"
   workflow_dispatch:
     inputs:
       task:
@@ -13,8 +11,6 @@ on:
         description: "Prior workflow run ID containing a saved quota checkpoint"
         required: false
         type: string
-  issues:
-    types: [opened]
 
 permissions:
   actions: read
@@ -29,7 +25,6 @@ concurrency:
 jobs:
   autonomous-engineering:
     name: Cloud AI engineering cycle
-    if: github.event_name != 'issues' || (github.event.issue.title == '[NERITH AUTOPILOT RUN]' && github.event.issue.user.login == github.repository_owner)
     runs-on: ubuntu-latest
     timeout-minutes: 330
     steps:
@@ -120,7 +115,7 @@ jobs:
 
       - name: Restore a previous quota checkpoint
         id: restore
-        if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+        if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           RESUME_RUN_ID: ${{ github.event.inputs.resume_run_id || '' }}
@@ -128,7 +123,7 @@ jobs:
         run: |
           set -euo pipefail
           EXPLICIT_RESUME_RUN_ID="$RESUME_RUN_ID"
-          if [ -z "$RESUME_RUN_ID" ] && { [ "$GITHUB_EVENT_NAME" = "schedule" ] || [ -z "$TASK_INPUT" ]; }; then
+          if [ -z "$RESUME_RUN_ID" ] && [ -z "$TASK_INPUT" ]; then
             # Only resume a checkpoint produced by the immediately preceding
             # Cloud Autopilot run. An old artifact must never resurrect a stale task
             # after a newer run completed without saving a checkpoint.
@@ -264,7 +259,7 @@ jobs:
           NERITH_RESUME_BRANCH: ${{ steps.restore.outputs.branch }}
           NERITH_RESUME_HEAD_SHA: ${{ steps.restore.outputs.head_sha }}
           NERITH_CHECKPOINT_RESTORED: ${{ steps.restore.outputs.restored || 'false' }}
-          NERITH_TASK_INPUT: ${{ github.event_name == 'issues' && github.event.issue.body || github.event.inputs.task || '' }}
+          NERITH_TASK_INPUT: ${{ github.event.inputs.task || '' }}
         run: |
           set -euo pipefail
 
