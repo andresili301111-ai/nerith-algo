@@ -131,6 +131,10 @@ def _parse_worker_response(message: Any, task: WorkerTask) -> PatchProposal:
 
 
 def _parse_review(message: Any, reviewer_id: str) -> dict[str, Any]:
+    # A provider-truncated review is never valid approval, even if the partial
+    # text happens to form syntactically valid JSON. Keep the review fail-closed.
+    if isinstance(message, dict) and message.get("_nerith_finish_reason") == "length":
+        return {"agent_id": reviewer_id, "verdict": "reject", "summary": "Reviewer response was truncated by the provider.", "findings": ["truncated reviewer response"]}
     if not isinstance(message, dict) or message.get("tool_calls"):
         return {"agent_id": reviewer_id, "verdict": "reject", "summary": "Reviewer returned an invalid response.", "findings": ["tool calls or malformed reviewer message"]}
     content = message.get("content")
