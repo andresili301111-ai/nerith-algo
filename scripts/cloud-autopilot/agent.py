@@ -1100,6 +1100,8 @@ def compact_messages(messages: list, report: dict) -> list:
     start = starts[max(0, len(starts) - MAX_PROMPT_TOOL_CYCLES)] if starts else max(2, len(messages) - 8)
     progress = {"completed_tools": TOOL_HISTORY[-12:],
                 "changed_files": report.get("changed", []),
+                "previously_read_files": report.get("file_read_history", [])[-30:],
+                "prior_research": report.get("research_history", [])[-8:],
                 "successful_checks": [x.get("check") for x in CHECK_RESULTS if x.get("success")],
                 "phase_state": report.get("phase_state", {"phase": "planning", "sequence": 0}),
                 "engineering_plan": report.get("plan", []),
