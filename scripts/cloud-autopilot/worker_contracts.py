@@ -35,14 +35,14 @@ def normalize_repo_path(value: str) -> str:
             or "\\" in value or value.startswith("/")
             or re.match(r"^[A-Za-z]:", value)
             or any(ord(char) < 32 or ord(char) == 127 for char in value)):
-        raise ValueError(f"unsafe repository path: {value!r}")
+        raise ValueError(f"unsafe path: {value!r} (repository paths must be relative POSIX paths)")
     parts = value.split("/")
     if any(part in {"", ".", ".."} for part in parts):
-        raise ValueError(f"unsafe repository path: {value!r}")
+        raise ValueError(f"unsafe path: {value!r} (repository paths must be relative POSIX paths)")
     if parts[0] not in ALLOWED_REPOSITORY_ROOTS:
         raise ValueError(f"repository path is outside approved roots: {value!r}")
     if ":" in parts[0]:
-        raise ValueError(f"unsafe repository path: {value!r}")
+        raise ValueError(f"unsafe path: {value!r} (repository paths must be relative POSIX paths)")
     return PurePosixPath(*parts).as_posix()
 
 
