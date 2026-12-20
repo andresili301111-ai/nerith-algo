@@ -47,9 +47,15 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         agent.CHECK_RESULTS.clear()
         agent.CURRENT_CHANGE_CHECKS.clear()
         self.original_usage_ledger = agent.USAGE_LEDGER
+        self.original_checkpoint = agent.CHECKPOINT
+        self.original_event_log = agent.EVENT_LOG
         self.original_token_usage = agent.TOKEN_USAGE
         self.original_daily_budget = agent.DAILY_NEURON_BUDGET
         agent.USAGE_LEDGER = Path(self.temp_dir.name) / "usage-ledger.json"
+        agent.CHECKPOINT = Path(self.temp_dir.name) / "checkpoint.json"
+        agent.EVENT_LOG = Path(self.temp_dir.name) / "events.jsonl"
+        agent.INTERNAL_EDIT_READS = 0
+        agent.INTERNAL_EDIT_READ_BYTES = 0
         agent.TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0,
                              "estimated_prompt_tokens": 0, "estimated_neurons": 0.0,
                              "requests": 0, "usage_source": "pending"}
@@ -57,6 +63,8 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
     def tearDown(self) -> None:
         agent.ROOT = self.original_root
         agent.USAGE_LEDGER = self.original_usage_ledger
+        agent.CHECKPOINT = self.original_checkpoint
+        agent.EVENT_LOG = self.original_event_log
         agent.TOKEN_USAGE = self.original_token_usage
         agent.DAILY_NEURON_BUDGET = self.original_daily_budget
         self.temp_dir.cleanup()
@@ -1009,6 +1017,39 @@ class DurableAutopilotStateTests(unittest.TestCase):
         compacted = __import__("json").loads(optimized[1]["content"])["output"]
         self.assertTrue(compacted.startswith("HEAD-"))
         self.assertTrue(compacted.endswith("TAIL"))
+
+
+    def test_checkpoint_compacts_history_before_hard_message_limit(self) -> None:
+        messages = [
+            {"role": "system", "content": "system"},
+            {"role": "user", "content": "task"},
+        ]
+        for index in range(241):
+            call_id = f"read-{index}"
+            messages.append({"role": "assistant", "tool_calls": [
+                {"id": call_id, "type": "function",
+                 "function": {"name": "read_file", "arguments": '{"path":"src/a.ts"}'}}
+            ]})
+            messages.append({"role": "tool", "tool_call_id": call_id,
+                             "content": '{"path":"src/a.ts","content":"source"}'})
+        report = {"status": "started", "changed": [], "plan": []}
+        agent.save_checkpoint(messages, report)
+        saved = json.loads(agent.CHECKPOINT.read_text(encoding="utf-8"))
+        self.assertLess(len(saved["messages"]), 512)
+        durable_state.validate_checkpoint(saved, agent.CHECKPOINT_VERSION)
+
+    def test_ambiguous_provider_timeout_is_deferred_without_duplicate_retry(self) -> None:
+        report = {}
+        messages = [{"role": "system", "content": "system"},
+                    {"role": "user", "content": "task"}]
+        with mock.patch.object(agent, "ACCOUNT", "test-account"), \
+             mock.patch.object(agent, "TOKEN", "test-token"), \
+             mock.patch.object(agent.urllib.request, "urlopen", side_effect=TimeoutError("request timed out")) as request:
+            with self.assertRaises(agent.ProviderBackoffDeferred) as caught:
+                agent.call_model(messages, report)
+        self.assertEqual(request.call_count, 1)
+        self.assertEqual(caught.exception.diagnostic["category"], "network_outcome_unknown")
+        self.assertEqual(report["provider_diagnostics"][-1]["category"], "network_outcome_unknown")
 
 if __name__ == "__main__":
     unittest.main()
