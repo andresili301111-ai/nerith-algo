@@ -178,6 +178,22 @@ class WorkerRuntimeTests(unittest.TestCase):
             self.run_batch([invalid], lambda *args: calls.append(args))
         self.assertEqual(calls, [])
 
+    def test_rejects_context_reads_outside_approved_repository_roots(self):
+        invalid = assignment("editor-task", "src/features/ide/editor.ts",
+                             context_path=".github/workflows/cloud-autopilot.yml")
+        calls = []
+        with self.assertRaisesRegex(ValueError, "approved src/tests/docs roots"):
+            self.run_batch([invalid], lambda *args: calls.append(args))
+        self.assertEqual(calls, [])
+
+    def test_rejects_context_path_traversal_before_any_model_call(self):
+        invalid = assignment("editor-task", "src/features/ide/editor.ts",
+                             context_path="src/../../.env")
+        calls = []
+        with self.assertRaisesRegex(ValueError, "approved src/tests/docs roots"):
+            self.run_batch([invalid], lambda *args: calls.append(args))
+        self.assertEqual(calls, [])
+
     def test_rejects_declared_diff_path_mismatch(self):
         path = "src/features/ide/editor.ts"
         def responses(role, stage, index):
