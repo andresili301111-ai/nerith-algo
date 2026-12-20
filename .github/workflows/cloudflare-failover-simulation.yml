@@ -1,0 +1,26 @@
+name: Cloudflare Failover Simulation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-failover-simulation
+  cancel-in-progress: false
+
+jobs:
+  simulate-failover:
+    name: Simulate quota failover without Cloudflare requests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate agent Python syntax
+        run: python3 -B -c "import ast, pathlib; ast.parse(pathlib.Path('scripts/cloud-autopilot/agent.py').read_text(encoding='utf-8'))"
+
+      - name: Run mocked account failover simulations
+        run: python3 -B -m unittest discover -s tests -p 'test_cloud_autopilot_failover.py' -v
