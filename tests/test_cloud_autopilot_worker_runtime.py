@@ -1,0 +1,212 @@
+import json
+import pathlib
+import sys
+import unittest
+
+ROOT = pathlib.Path(__file__).parents[1]
+SCRIPT_DIR = ROOT / "scripts" / "cloud-autopilot"
+sys.path.insert(0, str(SCRIPT_DIR))
+
+from worker_contracts import PatchProposal, WorkerTask, parse_unified_diff_paths, validate_patch
+from worker_runtime import run_worker_batch
+
+
+def unified_diff(path: str, old: str = "old", new: str = "new") -> str:
+    return (
+        f"diff --git a/{path} b/{path}\n"
+        f"index 1234567..89abcde 100644\n"
+        f"--- a/{path}\n"
+        f"+++ b/{path}\n"
+        "@@ -1 +1 @@\n"
+        f"-{old}\n"
+        f"+{new}\n"
+    )
+
+
+def worker_response(task_id: str, path: str) -> dict:
+    return {"role": "assistant", "content": json.dumps({
+        "task_id": task_id,
+        "files": [path],
+        "patch_text": unified_diff(path),
+    })}
+
+
+def review_response(verdict: str = "approve", findings=None) -> dict:
+    return {"role": "assistant", "content": json.dumps({
+        "verdict": verdict,
+        "summary": "Independent review complete.",
+        "findings": [] if findings is None else findings,
+    })}
+
+
+def assignment(task_id: str, path: str, context_path: str | None = None) -> dict:
+    return {
+        "task_id": task_id,
+        "agent_id": "ide",
+        "objective": f"Implement {task_id}.",
+        "allowed_paths": ["src/features/ide/**"],
+        "context_paths": [context_path or path],
+        "depends_on": [],
+    }
+
+
+class WorkerRuntimeTests(unittest.TestCase):
+    def run_batch(self, assignments, responses, apply_patch=None, rollback_patch=None, max_workers=2):
+        calls = []
+        applied = []
+        rollbacks = []
+
+        def invoke(role, messages, stage):
+            calls.append((role.id, stage, messages))
+            return responses(role, stage, len(calls))
+
+        def read_context(paths):
+            return "\n".join(f"FILE: {path}\nconst source = true;" for path in paths)
+
+        def apply(proposal, task):
+            applied.append((task.task_id, proposal.files))
+            if apply_patch:
+                return apply_patch(proposal, task, len(applied))
+            return {"success": True}
+
+        def rollback(proposal, task):
+            rollbacks.append(task.task_id)
+            if rollback_patch:
+                return rollback_patch(proposal, task)
+            return {"success": True}
+
+        report = {}
+        result = run_worker_batch(
+            assignments,
+            invoke=invoke,
+            read_context=read_context,
+            apply_patch=apply,
+            rollback_patch=rollback,
+            report=report,
+            max_workers=max_workers,
+        )
+        return result, calls, applied, rollbacks, report
+
+    def test_patch_only_worker_requires_both_independent_reviewers(self):
+        path = "src/features/ide/editor.ts"
+        def responses(role, stage, index):
+            if stage == "implementation":
+                return worker_response("editor-task", path)
+            return review_response()
+
+        result, calls, applied, rollbacks, report = self.run_batch(
+            [assignment("editor-task", path)], responses
+        )
+        self.assertEqual(result["status"], "applied_pending_checks")
+        self.assertEqual([item[:2] for item in calls], [
+            ("ide", "implementation"), ("qa", "review"), ("security", "review")
+        ])
+        self.assertEqual(applied, [("editor-task", (path,))])
+        self.assertEqual(rollbacks, [])
+        self.assertEqual(report["worker_execution"]["applied_files"], [path])
+
+    def test_rejects_patch_when_qa_or_security_does_not_approve(self):
+        path = "src/features/ide/editor.ts"
+        def responses(role, stage, index):
+            if stage == "implementation":
+                return worker_response("editor-task", path)
+            return review_response("reject", ["A required regression test is missing."]) if role.id == "qa" else review_response()
+
+        result, calls, applied, rollbacks, report = self.run_batch(
+            [assignment("editor-task", path)], responses
+        )
+        self.assertEqual(result["status"], "review_rejected")
+        self.assertEqual(applied, [])
+        self.assertEqual(rollbacks, [])
+        self.assertEqual({item[0] for item in calls}, {"ide", "qa", "security"})
+
+    def test_rejects_worker_tool_calls_and_malformed_json(self):
+        path = "src/features/ide/editor.ts"
+        def responses(role, stage, index):
+            return {"role": "assistant", "tool_calls": [{"id": "x"}], "content": "{}"}
+
+        with self.assertRaisesRegex(ValueError, "attempted tools"):
+            self.run_batch([assignment("editor-task", path)], responses)
+
+    def test_rejects_scope_violation_before_any_model_call(self):
+        invalid = assignment("editor-task", "src/features/backtesting/engine.ts")
+        invalid["allowed_paths"] = ["src/features/backtesting/**"]
+        calls = []
+
+        with self.assertRaisesRegex(ValueError, "cannot write scope"):
+            self.run_batch([invalid], lambda *args: calls.append(args))
+        self.assertEqual(calls, [])
+
+    def test_rejects_declared_diff_path_mismatch(self):
+        path = "src/features/ide/editor.ts"
+        def responses(role, stage, index):
+            if stage == "implementation":
+                payload = {
+                    "task_id": "editor-task",
+                    "files": [path],
+                    "patch_text": unified_diff("src/features/ide/other.ts"),
+                }
+                return {"role": "assistant", "content": json.dumps(payload)}
+            return review_response()
+
+        with self.assertRaisesRegex(ValueError, "declared files"):
+            self.run_batch([assignment("editor-task", path)], responses)
+
+    def test_failed_apply_rolls_back_prior_success_and_reports_empty_applied_set(self):
+        first = "src/features/ide/first.ts"
+        second = "src/features/ide/second.ts"
+        def responses(role, stage, index):
+            if stage == "implementation":
+                return worker_response("task-1" if index == 1 else "task-2", first if index == 1 else second)
+            return review_response()
+
+        tasks = [assignment("task-1", first), assignment("task-2", second)]
+        result, calls, applied, rollbacks, report = self.run_batch(
+            tasks,
+            responses,
+            apply_patch=lambda proposal, task, count: {"success": count == 1},
+        )
+        self.assertEqual(result["status"], "apply_failed")
+        self.assertEqual(rollbacks, ["task-1"])
+        self.assertEqual(result["applied_files"], [])
+        self.assertEqual(result["tasks"][0]["status"], "rolled_back")
+
+    def test_patch_parser_rejects_windows_paths_and_renames(self):
+        for path in ("C:/src/features/ide/editor.ts", "../src/features/ide/editor.ts"):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                parse_unified_diff_paths(unified_diff(path))
+
+        rename = (
+            "diff --git a/src/features/ide/old.ts b/src/features/ide/new.ts\n"
+            "--- a/src/features/ide/old.ts\n"
+            "+++ b/src/features/ide/new.ts\n"
+            "@@ -1 +1 @@\n-old\n+new\n"
+        )
+        with self.assertRaisesRegex(ValueError, "renames"):
+            parse_unified_diff_paths(rename)
+
+    def test_patch_parser_rejects_deletions_and_executable_file_modes(self):
+        deleted = (
+            "diff --git a/src/features/ide/editor.ts b/src/features/ide/editor.ts\n"
+            "deleted file mode 100644\n"
+            "--- a/src/features/ide/editor.ts\n"
+            "+++ /dev/null\n"
+            "@@ -1 +0,0 @@\n-old\n"
+        )
+        with self.assertRaisesRegex(ValueError, "deletions"):
+            parse_unified_diff_paths(deleted)
+
+        executable = (
+            "diff --git a/src/features/ide/run.sh b/src/features/ide/run.sh\n"
+            "new file mode 100755\n"
+            "--- /dev/null\n"
+            "+++ b/src/features/ide/run.sh\n"
+            "@@ -0,0 +1 @@\n"
+            "+echo unsafe\n"
+        )
+        with self.assertRaises(ValueError):
+            parse_unified_diff_paths(executable)
+
+
+if __name__ == "__main__":
+    unittest.main()
