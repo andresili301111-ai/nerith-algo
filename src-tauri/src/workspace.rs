@@ -382,7 +382,11 @@ pub fn search_workspace(
         .filter_map(Result::ok)
     {
         visited_entries += 1;
-        if visited_entries > MAX_SEARCH_ENTRIES || results.len() >= MAX_SEARCH_RESULTS || scanned >= 5_000 || scanned_bytes >= MAX_SEARCH_TOTAL_BYTES {
+        if visited_entries > MAX_SEARCH_ENTRIES
+            || results.len() >= MAX_SEARCH_RESULTS
+            || scanned >= 5_000
+            || scanned_bytes >= MAX_SEARCH_TOTAL_BYTES
+        {
             break;
         }
         if !entry.file_type().is_file() {
