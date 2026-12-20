@@ -207,6 +207,26 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT_1_ID: ${{ secrets.CF_ACCOUNT_1_ID }}
+          CF_ACCOUNT_1_TOKEN: ${{ secrets.CF_ACCOUNT_1_TOKEN }}
+          CF_ACCOUNT_2_ID: ${{ secrets.CF_ACCOUNT_2_ID }}
+          CF_ACCOUNT_2_TOKEN: ${{ secrets.CF_ACCOUNT_2_TOKEN }}
+          CF_ACCOUNT_3_ID: ${{ secrets.CF_ACCOUNT_3_ID }}
+          CF_ACCOUNT_3_TOKEN: ${{ secrets.CF_ACCOUNT_3_TOKEN }}
+          CF_ACCOUNT_4_ID: ${{ secrets.CF_ACCOUNT_4_ID }}
+          CF_ACCOUNT_4_TOKEN: ${{ secrets.CF_ACCOUNT_4_TOKEN }}
+          CF_ACCOUNT_5_ID: ${{ secrets.CF_ACCOUNT_5_ID }}
+          CF_ACCOUNT_5_TOKEN: ${{ secrets.CF_ACCOUNT_5_TOKEN }}
+          CF_ACCOUNT_6_ID: ${{ secrets.CF_ACCOUNT_6_ID }}
+          CF_ACCOUNT_6_TOKEN: ${{ secrets.CF_ACCOUNT_6_TOKEN }}
+          CF_ACCOUNT_7_ID: ${{ secrets.CF_ACCOUNT_7_ID }}
+          CF_ACCOUNT_7_TOKEN: ${{ secrets.CF_ACCOUNT_7_TOKEN }}
+          CF_ACCOUNT_8_ID: ${{ secrets.CF_ACCOUNT_8_ID }}
+          CF_ACCOUNT_8_TOKEN: ${{ secrets.CF_ACCOUNT_8_TOKEN }}
+          CF_ACCOUNT_9_ID: ${{ secrets.CF_ACCOUNT_9_ID }}
+          CF_ACCOUNT_9_TOKEN: ${{ secrets.CF_ACCOUNT_9_TOKEN }}
+          CF_ACCOUNT_10_ID: ${{ secrets.CF_ACCOUNT_10_ID }}
+          CF_ACCOUNT_10_TOKEN: ${{ secrets.CF_ACCOUNT_10_TOKEN }}
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           NERITH_CHECKPOINT_PATH: ${{ runner.temp }}/nerith-autopilot-checkpoint.json

@@ -16,6 +16,11 @@ sys.path.insert(0, str(AGENT_DIR))
 import durable_state
 import agent
 
+# Provider calls are mocked in this suite; use an inert test-only credential pair.
+if not agent.PROVIDER_ACCOUNTS:
+    agent.PROVIDER_ACCOUNTS = [agent.ProviderAccount("test-account", "test-token")]
+    agent.ACCOUNT, agent.TOKEN = "test-account", "test-token"
+
 
 class ProviderClassificationTests(unittest.TestCase):
     def test_http_429_is_transient_unless_body_proves_daily_quota(self) -> None:

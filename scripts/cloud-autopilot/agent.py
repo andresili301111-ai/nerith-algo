@@ -24,6 +24,7 @@ from durable_state import (
     extract_provider_error_detail, selected_provider_headers, provider_retry_after,
 )
 from context_optimizer import optimize_tool_results
+from provider_accounts import ProviderAccount, load_provider_accounts
 
 ROOT = pathlib.Path.cwd().resolve()
 REPORT = pathlib.Path(os.environ.get("NERITH_REPORT_PATH", "/tmp/nerith-autopilot-report.json"))
@@ -32,7 +33,8 @@ EVENT_LOG = pathlib.Path(os.environ.get("NERITH_EVENT_LOG_PATH", str(CHECKPOINT.
 CHECKPOINT_VERSION = 1
 TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0, "estimated_prompt_tokens": 0,
                "estimated_neurons": 0.0, "requests": 0, "usage_source": "pending", "provider_quota_exhausted": False,
-               "request_accounting": []}
+               "request_accounting": [], "provider_quota_exhausted_accounts": [],
+                       "active_provider_account_id": None}
 MAX_PROMPT_TOOL_CYCLES = 3
 MAX_COMPLETION_TOKENS = 1200
 MAX_PROVIDER_ATTEMPTS = 5
@@ -61,8 +63,9 @@ def _read_daily_neuron_budget() -> int:
 
 DAILY_NEURON_BUDGET = _read_daily_neuron_budget()
 USAGE_LEDGER = pathlib.Path(os.environ.get("NERITH_USAGE_LEDGER_PATH", "/tmp/nerith-autopilot-usage.json"))
-ACCOUNT = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
-TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
+PROVIDER_ACCOUNTS = load_provider_accounts(os.environ)
+ACCOUNT = PROVIDER_ACCOUNTS[0].account_id if PROVIDER_ACCOUNTS else os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+TOKEN = PROVIDER_ACCOUNTS[0].api_token if PROVIDER_ACCOUNTS else os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
 MODEL = "@cf/zai-org/glm-4.7-flash"
 
 # Hard bounds keep the daily run predictable and prevent an open-ended agent loop.
@@ -147,7 +150,7 @@ QUOTA AND REQUEST EFFICIENCY
 - Treat the free daily AI allowance as a hard budget. Minimize model turns and prompt size without sacrificing correctness, functionality or validation.
 - Batch related reads/checks, reuse current-process caches and prior-iteration metadata, and avoid repeated repository discovery or speculative comparisons.
 - Keep tool outputs and edits focused. Do not spend turns on unrelated work.
-- Never switch to another paid model, provider, account or billing path when quota is reached. Save a resumable checkpoint and stop.
+- Never switch to another paid model or external AI provider when quota is reached. The only permitted failover is between explicitly configured Cloudflare accounts after confirmed per-account quota exhaustion; never add an unconfigured account or billing path. If every configured account is exhausted, save a resumable checkpoint and stop.
 - Treat completed tool transitions as durable. On resume, inspect persisted history and failure state. Respect Retry-After. Defer long waits and never blindly repeat an ambiguous request that may already have been billed.
 
 QUALITY
@@ -983,7 +986,8 @@ def load_usage_ledger() -> None:
         TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0,
                        "estimated_prompt_tokens": 0, "estimated_neurons": 0.0,
                        "requests": 0, "usage_source": "pending", "provider_quota_exhausted": False,
-                       "request_accounting": []}
+                       "request_accounting": [], "provider_quota_exhausted_accounts": [],
+                       "active_provider_account_id": None}
         save_usage_ledger()
         return
     if USAGE_LEDGER.is_file():
@@ -1020,6 +1024,18 @@ def load_usage_ledger() -> None:
                 restored["request_accounting"] = [
                     item for item in history if isinstance(item, dict)
                 ][-100:]
+                exhausted_accounts = saved.get("provider_quota_exhausted_accounts", [])
+                if (not isinstance(exhausted_accounts, list) or len(exhausted_accounts) > 10
+                        or any(not isinstance(item, str) or not item or len(item) > 256
+                               for item in exhausted_accounts)
+                        or len(set(exhausted_accounts)) != len(exhausted_accounts)):
+                    raise ValueError("Invalid per-account quota ledger")
+                restored["provider_quota_exhausted_accounts"] = exhausted_accounts
+                active_account = saved.get("active_provider_account_id")
+                if active_account is not None and (
+                        not isinstance(active_account, str) or not active_account or len(active_account) > 256):
+                    raise ValueError("Invalid active provider account in usage ledger")
+                restored["active_provider_account_id"] = active_account
                 TOKEN_USAGE.update(restored)
                 return
         except (OSError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
@@ -1027,7 +1043,8 @@ def load_usage_ledger() -> None:
     TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0,
                    "estimated_prompt_tokens": 0, "estimated_neurons": 0.0,
                    "requests": 0, "usage_source": "pending", "provider_quota_exhausted": False,
-                   "request_accounting": []}
+                   "request_accounting": [], "provider_quota_exhausted_accounts": [],
+                       "active_provider_account_id": None}
     save_usage_ledger()
 
 
@@ -1336,14 +1353,20 @@ def provider_cached_tokens(usage: dict) -> int | None:
     return value
 
 
-def call_model(messages: list, report: dict) -> dict:
+def _call_model_single(messages: list, report: dict) -> dict:
     # A long run may cross 00:00 UTC; refresh the ledger before every inference.
     load_usage_ledger()
     report["token_usage"] = TOKEN_USAGE
-    if TOKEN_USAGE.get("provider_quota_exhausted") is True:
+    exhausted_accounts = TOKEN_USAGE.setdefault("provider_quota_exhausted_accounts", [])
+    if not isinstance(exhausted_accounts, list):
+        exhausted_accounts = []
+        TOKEN_USAGE["provider_quota_exhausted_accounts"] = exhausted_accounts
+    if TOKEN_USAGE.get("provider_quota_exhausted") is True and not exhausted_accounts and ACCOUNT:
+        exhausted_accounts.append(ACCOUNT)
+    if ACCOUNT in exhausted_accounts:
         raise QuotaExhausted(
-            "Cloudflare already rejected this account's inference quota earlier today; "
-            "Autopilot will not send another request until the UTC day resets."
+            "Cloudflare account quota was already exhausted for this UTC day; "
+            "the account pool will select another configured account."
         )
     url = f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}/ai/v1/chat/completions"
     request_messages = compact_messages(messages, report)
@@ -1440,7 +1463,7 @@ def call_model(messages: list, report: dict) -> dict:
                 }
                 if category in ("daily_quota", "account_quota"):
                     release_neuron_reservation(reservation)
-                    TOKEN_USAGE["provider_quota_exhausted"] = True
+                    mark_provider_account_quota_exhausted(ACCOUNT)
                     save_usage_ledger()
                     record_provider_failure(report, diagnostic)
                     save_checkpoint(messages, report, event_kind="provider_quota_rejected")
@@ -1577,7 +1600,7 @@ def call_model(messages: list, report: dict) -> dict:
             }
             if category in ("daily_quota", "account_quota"):
                 release_neuron_reservation(reservation)
-                TOKEN_USAGE["provider_quota_exhausted"] = True
+                mark_provider_account_quota_exhausted(ACCOUNT)
                 save_usage_ledger()
                 record_provider_failure(report, diagnostic)
                 save_checkpoint(messages, report, event_kind="provider_quota_rejected")
@@ -1689,6 +1712,80 @@ def call_model(messages: list, report: dict) -> dict:
             time.sleep(delay)
 
     raise RuntimeError("Cloudflare AI retry loop ended without a completion")
+
+
+def mark_provider_account_quota_exhausted(account_id: str) -> None:
+    """Persist quota exhaustion for one account, never poisoning the whole pool."""
+    exhausted = TOKEN_USAGE.setdefault("provider_quota_exhausted_accounts", [])
+    if not isinstance(exhausted, list):
+        exhausted = []
+        TOKEN_USAGE["provider_quota_exhausted_accounts"] = exhausted
+    if account_id and account_id not in exhausted:
+        exhausted.append(account_id)
+    configured_ids = {item.account_id for item in PROVIDER_ACCOUNTS}
+    if not configured_ids and ACCOUNT:
+        configured_ids = {ACCOUNT}
+    TOKEN_USAGE["provider_quota_exhausted"] = bool(configured_ids) and configured_ids.issubset(set(exhausted))
+
+
+def call_model(messages: list, report: dict) -> dict:
+    """Run inference using configured accounts, failing over only on confirmed quota exhaustion."""
+    global ACCOUNT, TOKEN
+    load_usage_ledger()
+    accounts = list(PROVIDER_ACCOUNTS)
+    # Preserve isolated unit-test/legacy caller credential overrides without mutating
+    # the configured production pool.
+    if (accounts and ACCOUNT and TOKEN and not TOKEN_USAGE.get("active_provider_account_id")
+            and (ACCOUNT != accounts[0].account_id or TOKEN != accounts[0].api_token)):
+        accounts = [ProviderAccount(account_id=ACCOUNT, api_token=TOKEN)]
+    if not accounts and ACCOUNT and TOKEN:
+        accounts = [ProviderAccount(account_id=ACCOUNT, api_token=TOKEN)]
+    if not accounts:
+        raise RuntimeError(
+            "No Cloudflare AI credentials configured. Set the legacy credential pair or "
+            "CF_ACCOUNT_1_ID/CF_ACCOUNT_1_TOKEN through CF_ACCOUNT_10_ID/CF_ACCOUNT_10_TOKEN."
+        )
+    exhausted = TOKEN_USAGE.get("provider_quota_exhausted_accounts", [])
+    if not isinstance(exhausted, list):
+        exhausted = []
+    last_account = TOKEN_USAGE.get("active_provider_account_id")
+    start = next((i for i, item in enumerate(accounts) if item.account_id == last_account), 0)
+    ordered = accounts[start:] + accounts[:start]
+    attempted = []
+    for account in ordered:
+        if account.account_id in exhausted:
+            continue
+        ACCOUNT, TOKEN = account.account_id, account.api_token
+        attempted.append(account.account_id)
+        try:
+            result = _call_model_single(messages, report)
+            TOKEN_USAGE["active_provider_account_id"] = account.account_id
+            TOKEN_USAGE["provider_quota_exhausted"] = False
+            report["provider_account"] = {
+                "selected_account": account.account_id,
+                "configured_accounts": len(accounts),
+                "failovers_this_request": max(0, len(attempted) - 1),
+            }
+            report["token_usage"] = TOKEN_USAGE
+            save_usage_ledger()
+            return result
+        except QuotaExhausted:
+            exhausted = TOKEN_USAGE.get("provider_quota_exhausted_accounts", [])
+            continue
+    TOKEN_USAGE["provider_quota_exhausted"] = True
+    save_usage_ledger()
+    report["provider_account"] = {
+        "selected_account": None,
+        "configured_accounts": len(accounts),
+        "exhausted_accounts": len(set(exhausted)),
+        "attempted_accounts": attempted,
+    }
+    report["token_usage"] = TOKEN_USAGE
+    raise QuotaExhausted(
+        f"All {len(accounts)} configured Cloudflare account(s) are quota-exhausted; "
+        "the checkpoint is preserved until the UTC quota reset."
+    )
+
 
 def load_prior_iteration_context() -> str:
     """Load a bounded, content-free summary of earlier iterations in this workflow run."""
