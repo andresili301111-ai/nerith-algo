@@ -6,7 +6,7 @@ powered on.
 
 ## Runtime
 
-- Scheduler: GitHub Actions, once daily, plus manual workflow dispatch.
+- Trigger: manual GitHub Actions workflow dispatch only. No cron schedule or issue-created trigger is enabled; an operator must explicitly start each run.
 - Compute: GitHub-hosted Ubuntu runner.
 - Model: Cloudflare Workers AI @cf/zai-org/glm-4.7-flash.
 - Credentials: up to nine numbered CF_ACCOUNT_1_ID / CF_ACCOUNT_1_TOKEN
