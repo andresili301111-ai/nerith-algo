@@ -48,6 +48,28 @@ MODEL_INPUT_NEURONS_PER_MILLION = 5500
 MODEL_OUTPUT_NEURONS_PER_MILLION = 36400
 MAX_CONSECUTIVE_READ_ONLY_TOOLS = 8
 
+READ_ONLY_PROGRESS_TOOLS = frozenset({
+    "read_file", "read_files", "list_files", "search_open_source",
+    "inspect_open_source", "read_open_source_file",
+})
+WRITE_PROGRESS_TOOLS = frozenset({"write_file", "edit_file", "run_workers"})
+
+
+def update_read_only_progress(
+    current: int, tool_name: str, failed: bool, write_count: int, session_start_writes: int,
+) -> int:
+    """Count discovery actions, including cache hits and reads made before planning.
+
+    Cached reads are cheap locally but still consume a model turn and provider
+    tokens. Progress must therefore be measured independently of plan creation.
+    """
+    if tool_name in READ_ONLY_PROGRESS_TOOLS and write_count == session_start_writes:
+        return current + 1
+    if (tool_name in WRITE_PROGRESS_TOOLS and not failed
+            and write_count > session_start_writes):
+        return 0
+    return current
+
 
 def _reject_nonfinite_json_constant(value: str):
     raise ValueError(f"Non-finite JSON number is not permitted: {value}")
@@ -140,6 +162,7 @@ MISSION AND DISCOVERY
 
 PLAN AND IMPLEMENTATION
 - Create a durable set_plan with 1–20 stable, measurable tasks and dependencies. Use update_plan for later status changes; never rewrite the plan.
+- Keep discovery short: after the initial repository map and a small focused read batch, create the plan and move to implementation. Never repeat cached reads to postpone planning or editing; read-only tool calls are bounded even before a plan exists.
 - After inspection, split one active milestone into up to four file-disjoint run_workers sub-tasks when useful. Workers return diffs only; both QA and Security must approve before application. Workers have no shell, filesystem, GitHub or credential tools.
 - Deliver one complete vertical slice: UX, logic, state/data, validation, errors, accessibility and tests as relevant. Avoid stubs or disconnected demos.
 - Never remove, hide, stub or silently degrade working features, user data, design, navigation or compatibility.
@@ -2536,13 +2559,9 @@ def main() -> int:
                 # for another action. A killed runner resumes after this action.
                 report["tool_calls"] = tool_call_count
                 report["tool_history"] = TOOL_HISTORY[-36:]
-                if (name in {"read_file", "read_files", "list_files", "search_open_source",
-                             "inspect_open_source", "read_open_source_file"}
-                        and report.get("plan") and WRITE_COUNT == session_start_writes):
-                    consecutive_read_only_tools += 1
-                elif (name in {"write_file", "edit_file", "run_workers"} and not failed
-                      and WRITE_COUNT > session_start_writes):
-                    consecutive_read_only_tools = 0
+                consecutive_read_only_tools = update_read_only_progress(
+                    consecutive_read_only_tools, name, failed, WRITE_COUNT, session_start_writes,
+                )
                 report["consecutive_read_only_tools"] = consecutive_read_only_tools
                 save_checkpoint(messages, report, event_kind=("tool_failed" if failed else "tool_succeeded"))
                 emit_progress(report, "tool_completed", tool=name,

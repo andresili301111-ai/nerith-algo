@@ -462,6 +462,24 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         self.assertEqual(second, first)
         self.assertEqual(agent.FILE_READ_CALLS, agent.MAX_FILE_READ_CALLS)
 
+    def test_read_only_progress_guard_counts_cached_reads_before_a_plan_exists(self) -> None:
+        count = 0
+        for _ in range(agent.MAX_CONSECUTIVE_READ_ONLY_TOOLS):
+            count = agent.update_read_only_progress(
+                count, "read_file", False, write_count=0, session_start_writes=0,
+            )
+        self.assertEqual(count, agent.MAX_CONSECUTIVE_READ_ONLY_TOOLS)
+
+    def test_read_only_progress_guard_resets_only_after_a_successful_write(self) -> None:
+        count = agent.update_read_only_progress(
+            5, "edit_file", False, write_count=1, session_start_writes=0,
+        )
+        self.assertEqual(count, 0)
+        count = agent.update_read_only_progress(
+            5, "edit_file", True, write_count=0, session_start_writes=0,
+        )
+        self.assertEqual(count, 5)
+
     def test_write_invalidates_cached_file_content(self) -> None:
         path = agent.ROOT / "src" / "cached.ts"
         path.write_text("export const value = 1;\n", encoding="utf-8")
