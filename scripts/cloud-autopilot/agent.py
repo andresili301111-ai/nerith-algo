@@ -994,8 +994,8 @@ def run_implementation_workers(args: dict, report: dict) -> dict:
                 raise ValueError("Worker context contains an unreadable or protected file.")
             chunk = f"FILE: {item.get('path', '')}\nSHA256: {item.get('sha256', '')}\n{item['content']}"
             total += len(chunk)
-            if total > 48_000:
-                raise ValueError("Worker context exceeds the 48,000-character safety limit.")
+            if total > 24_000:
+                raise ValueError("Worker context exceeds the 24,000-character safety limit.")
             chunks.append(chunk)
         return "\n\n--- SOURCE FILE ---\n\n".join(chunks)
 
