@@ -813,12 +813,12 @@ jobs:
         env:
           REPORT_PATH: ${{ runner.temp }}/nerith-autopilot-report.json
         run: |
-          {
-            echo "## NERITH Cloud Autopilot"
-            echo ""
-            if [ -f "$REPORT_PATH" ]; then
-              python -m json.tool "$REPORT_PATH"
-            else
+          if [ -f "$REPORT_PATH" ]; then
+            python scripts/cloud-autopilot/workflow_report.py "$REPORT_PATH" >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo "## NERITH Cloud Autopilot"
+              echo ""
               echo "No agent report was produced. Check the failed step and configured repository secrets."
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
