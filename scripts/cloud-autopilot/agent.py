@@ -1859,6 +1859,39 @@ def main() -> int:
                               for key, value in args.items()
                               if key in {"path", "name", "query", "full_name"}}
                 history_item = {"tool": name, "input": safe_input, "success": not failed}
+                if not failed and name in {"read_file", "read_files"}:
+                    file_items = [output] if name == "read_file" else output.get("files", [])
+                    if isinstance(file_items, list):
+                        known_reads = report.setdefault("file_read_history", [])
+                        for item in file_items:
+                            if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+                                continue
+                            digest = item.get("sha256")
+                            if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                                continue
+                            record = {"path": item["path"][:240], "sha256": digest,
+                                      "bytes": len(item.get("content", "").encode("utf-8"))
+                                      if isinstance(item.get("content"), str) else 0}
+                            known_reads[:] = [old for old in known_reads
+                                              if not (isinstance(old, dict)
+                                                      and old.get("path") == record["path"])]
+                            known_reads.append(record)
+                        del known_reads[:-100]
+                if not failed and name == "search_open_source":
+                    repositories = output.get("repositories", []) if isinstance(output, dict) else []
+                    report.setdefault("research_history", []).append({
+                        "kind": "search",
+                        "query": str(output.get("query", ""))[:180],
+                        "repositories": [item["full_name"] for item in repositories
+                                         if isinstance(item, dict) and isinstance(item.get("full_name"), str)][:6],
+                    })
+                    del report["research_history"][:-24]
+                elif not failed and name == "inspect_open_source":
+                    report.setdefault("research_history", []).append({
+                        "kind": "inspect", "query": str(output.get("full_name", ""))[:200],
+                        "repositories": [str(output.get("full_name", ""))[:200]],
+                    })
+                    del report["research_history"][:-24]
                 if failed:
                     error_type, error_message = tool_error_metadata(output, error_type, error_message)
                     history_item["error_type"] = error_type
