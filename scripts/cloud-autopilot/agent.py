@@ -996,8 +996,10 @@ def load_usage_ledger() -> None:
             saved = _strict_json_loads(raw.decode("utf-8"))
             if not isinstance(saved, dict):
                 raise ValueError("Usage ledger root must be a JSON object")
+            if not isinstance(saved.get("utc_date"), str) or not isinstance(saved.get("model"), str):
+                raise ValueError("Usage ledger is missing its date or model identity")
             # A well-formed ledger from another UTC day/model is stale, not corrupt.
-            if saved.get("utc_date") != today or saved.get("model") != MODEL:
+            if saved["utc_date"] != today or saved["model"] != MODEL:
                 saved = None
             if saved is not None:
                 restored = {}
