@@ -87,5 +87,12 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         )
 
 
+    def test_manual_task_input_uses_the_environment_variable_read_by_agent(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        agent = (WORKFLOW.parents[2] / "scripts" / "cloud-autopilot" / "agent.py").read_text(encoding="utf-8")
+        self.assertIn("NERITH_TASK: ${{ github.event.inputs.task || '' }}", workflow)
+        self.assertIn('os.environ.get("NERITH_TASK", "")', agent)
+        self.assertNotIn("NERITH_TASK_INPUT:", workflow)
+
 if __name__ == "__main__":
     unittest.main()
