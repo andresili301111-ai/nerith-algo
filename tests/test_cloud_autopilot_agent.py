@@ -127,8 +127,8 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
 
             def read(self, _limit):
                 return __import__("json").dumps({
-                    "choices": [{"message": {"role": "assistant", "content": "ok"}}],
-                    "usage": {"prompt_tokens": 1000, "completion_tokens": 20},
+                    "choices": [{"message": {"role": "assistant", "content": "ok"}, "finish_reason": "length"}],
+                    "usage": {"prompt_tokens": 1000, "completion_tokens": 20, "total_tokens": 1020},
                 }).encode("utf-8")
 
         captured = {}
@@ -153,6 +153,10 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         self.assertEqual(agent.TOKEN_USAGE["completion_tokens"], 20)
         self.assertAlmostEqual(agent.TOKEN_USAGE["estimated_neurons"], 6.228)
         self.assertEqual(agent.TOKEN_USAGE["usage_source"], "provider_token_usage")
+        accounting = agent.TOKEN_USAGE["request_accounting"][-1]
+        self.assertEqual(accounting["finish_reason"], "length")
+        self.assertEqual(accounting["provider_usage_numeric_fields"]["total_tokens"], 1020)
+        self.assertEqual(accounting["billing_measurement"], "computed_estimate_not_provider_invoice")
 
     def test_usage_ledger_round_trip_and_utc_day_reset(self) -> None:
         agent.TOKEN_USAGE["prompt_tokens"] = 1234
@@ -986,6 +990,25 @@ class DurableAutopilotStateTests(unittest.TestCase):
         self.assertEqual(result["failed"], [])
         self.assertEqual(run.call_count, 2)
         self.assertEqual([item["check"] for item in agent.CURRENT_CHANGE_CHECKS[-2:]], ["doctor", "diff"])
+
+
+    def test_successful_check_capture_exceeds_compaction_threshold_before_request_optimization(self) -> None:
+        output = "HEAD-" + ("log-line\\n" * 5000) + "TAIL"
+        fake = __import__("types").SimpleNamespace(returncode=0, stdout=output)
+        with mock.patch.object(agent.subprocess, "run", return_value=fake):
+            result = agent.run_check({"name": "build"}, {"changed": ["src/a.ts"]})
+        self.assertGreater(len(result["output"]), 14_000)
+        messages = [
+            {"role": "assistant", "tool_calls": [
+                {"id": "check-id", "function": {"name": "run_check", "arguments": '{"name":"build"}'}}
+            ]},
+            {"role": "tool", "tool_call_id": "check-id", "content": __import__("json").dumps(result)},
+        ]
+        optimized, stats = agent.optimize_tool_results(messages)
+        self.assertEqual(stats["successful_check_outputs_truncated"], 1)
+        compacted = __import__("json").loads(optimized[1]["content"])["output"]
+        self.assertTrue(compacted.startswith("HEAD-"))
+        self.assertTrue(compacted.endswith("TAIL"))
 
 if __name__ == "__main__":
     unittest.main()
