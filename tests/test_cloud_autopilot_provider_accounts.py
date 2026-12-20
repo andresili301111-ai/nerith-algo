@@ -8,15 +8,22 @@ from provider_accounts import load_provider_accounts
 
 
 class ProviderAccountConfigurationTests(unittest.TestCase):
-    def test_loads_ten_account_pairs_in_order(self):
+    def test_loads_nine_account_pairs_in_order(self):
         env = {}
-        for index in range(1, 11):
+        for index in range(1, 10):
             env[f"CF_ACCOUNT_{index}_ID"] = f"account-{index}"
             env[f"CF_ACCOUNT_{index}_TOKEN"] = f"token-{index}"
         accounts = load_provider_accounts(env)
-        self.assertEqual(len(accounts), 10)
+        self.assertEqual(len(accounts), 9)
         self.assertEqual(accounts[0].account_id, "account-1")
-        self.assertEqual(accounts[-1].api_token, "token-10")
+        self.assertEqual(accounts[-1].api_token, "token-9")
+
+    def test_rejects_a_configured_tenth_account_slot(self):
+        with self.assertRaisesRegex(ValueError, "Only nine"):
+            load_provider_accounts({
+                "CF_ACCOUNT_10_ID": "account-10",
+                "CF_ACCOUNT_10_TOKEN": "token-10",
+            })
 
     def test_ignores_empty_optional_slots(self):
         accounts = load_provider_accounts({
