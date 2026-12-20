@@ -229,8 +229,8 @@ class ProviderClassificationTests(unittest.TestCase):
                     json.dumps({"utc_date": today, "model": agent.MODEL, "requests": -1}),
                 ):
                     agent.USAGE_LEDGER.write_text(payload, encoding="utf-8")
-                    agent.load_usage_ledger()
-                    self.assertEqual(agent.TOKEN_USAGE["requests"], 0)
+                    with self.assertRaisesRegex(ValueError, "refusing to reset"):
+                        agent.load_usage_ledger()
         finally:
             agent.USAGE_LEDGER = original_path
             agent.TOKEN_USAGE.clear()
