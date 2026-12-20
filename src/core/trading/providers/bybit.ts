@@ -36,7 +36,7 @@ export class BybitPublicMarketData implements MarketDataProvider {
 
   constructor(
     private readonly category: BybitMarketCategory = "spot",
-    private readonly fetcher: FetchLike = fetch,
+    private readonly fetcher: FetchLike = globalThis.fetch.bind(globalThis),
     private readonly baseUrl = BASE_URL,
     private readonly clock: () => number = Date.now,
   ) {
