@@ -33,12 +33,10 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
 
 
     def test_cloud_autopilot_requires_manual_workflow_dispatch(self) -> None:
-        workflow = (ROOT / ".github" / "workflows" / "cloud-autopilot.yml").read_text(
-            encoding="utf-8"
-        )
+        workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:", workflow)
-        self.assertNotIn("\\n  schedule:", workflow)
-        self.assertNotIn("\\n  issues:", workflow)
+        self.assertNotIn("  schedule:", workflow)
+        self.assertNotIn("  issues:", workflow)
         self.assertNotIn("github.event_name == 'schedule'", workflow)
         self.assertNotIn("github.event_name == 'issues'", workflow)
 
