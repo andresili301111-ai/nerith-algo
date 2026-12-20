@@ -483,6 +483,9 @@ def phase_for_tool(current_state: dict[str, Any] | None, tool: str,
     current = (current_state or {}).get("phase", "planning")
     if not isinstance(current, str) or current not in PHASE_TRANSITIONS or not isinstance(output, dict):
         return None
+    if tool in {"set_plan", "update_plan"} and succeeded:
+        # A durable plan is the explicit boundary between discovery and delivery.
+        return "implementation" if current in {"planning", "discovery"} else None
     if tool in {"list_files", "read_file", "read_files", "search_open_source",
                 "inspect_open_source", "read_open_source_file"}:
         return "discovery" if current in {"planning", "discovery"} else None
