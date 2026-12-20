@@ -202,7 +202,7 @@ jobs:
           fi
           echo "restored=true" >> "$GITHUB_OUTPUT"
 
-      - name: Run Cloud Autopilot within the daily Neuron budget
+      - name: Run Cloud Autopilot
         id: agent
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -211,7 +211,6 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           NERITH_CHECKPOINT_PATH: ${{ runner.temp }}/nerith-autopilot-checkpoint.json
           NERITH_USAGE_LEDGER_PATH: ${{ runner.temp }}/nerith-autopilot-usage.json
-          NERITH_DAILY_NEURON_BUDGET: "1000"
           NERITH_EVENT_LOG_PATH: ${{ runner.temp }}/nerith-autopilot-checkpoint.events.jsonl
           NERITH_TIME_RESERVE_SECONDS: "1200"
           NERITH_RESUME_BRANCH: ${{ steps.restore.outputs.branch }}
@@ -320,7 +319,7 @@ jobs:
             fi
             ITERATION=$((ITERATION + 1))
             iteration="$ITERATION"
-            echo "Starting autonomous engineering iteration $iteration (runs within the persistent daily Neuron budget)"
+            echo "Starting autonomous engineering iteration $iteration (provider quota and workflow safety limits remain active)"
             export NERITH_REPORT_PATH="$RUNNER_TEMP/nerith-autopilot-report-$iteration.json"
 
             if [ "$iteration" -eq 1 ] && [ -n "$ORIGINAL_TASK" ]; then
