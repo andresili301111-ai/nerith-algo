@@ -3,6 +3,7 @@ import { Activity, Bot, Code2, Info, Database, LayoutDashboard, LineChart, Setti
 import StrategiesPage from "./features/strategies/StrategiesPage";
 import StrategyBuilder from "./features/strategies/StrategyBuilder";
 import BacktestingPage from "./features/backtesting/BacktestingPage";
+import MarketsPage from "./features/markets/MarketsPage";
 
 const CodeEditorPage = lazy(() => import("./features/code-editor/CodeEditorPage"));
 
@@ -72,6 +73,7 @@ function App() {
             page === "Strategies" ? <StrategyWorkspace activeTab={strategyTab} onTabChange={setStrategyTab} /> :
             page === "Builder" ? <StrategyBuilder /> :
             page === "Backtesting" ? <BacktestingPage /> :
+            page === "Markets" ? <MarketsPage /> :
             <ModulePage page={page} />}
           <footer className="page-footer"><span>NERITH ALGO <span className="footer-separator">/</span> VERSION 0.2.0</span><span>Local workspace</span></footer>
         </div>
@@ -103,10 +105,9 @@ function StrategyWorkspace({ activeTab, onTabChange }: { activeTab: StrategyTab;
   </div>;
 }
 
-function ModulePage({ page }: { page: "Bots" | "Markets" | "Integrations" | "Settings" }) {
+function ModulePage({ page }: { page: "Bots" | "Integrations" | "Settings" }) {
   const content = {
     Bots: { icon: Bot, description: "Manage strategy instances and execution state.", title: "Bot execution is not available yet", body: "You can prepare and test strategies now. Runtime connection and real bot process management are not implemented in this build." },
-    Markets: { icon: Activity, description: "Market workspace and instrument overview.", title: "Market data is not connected", body: "This section is reserved for market instruments and data views. No live exchange feed or market-data provider is connected." },
     Integrations: { icon: Database, description: "Exchange connections and local execution services.", title: "No integrations are connected", body: "Exchange APIs and execution services are not configured. No credentials are requested or stored in this build." },
     Settings: { icon: Settings2, description: "Application preferences and local workspace information.", title: "Workspace settings", body: "Preferences are not configurable in this build. Account sync and cloud storage are not available." },
   }[page];
