@@ -45,6 +45,19 @@ def load_provider_accounts(environ: Mapping[str, str]) -> list[ProviderAccount]:
             if any(existing.account_id == account_id for existing in accounts):
                 raise ValueError("Duplicate Cloudflare Account ID in numbered account configuration.")
             accounts.append(ProviderAccount(account_id, api_token))
+        valid_ids_raw = environ.get("NERITH_PROVIDER_VALID_ACCOUNT_IDS")
+        if valid_ids_raw is not None:
+            raw_items = str(valid_ids_raw).split(",")
+            valid_ids = [item.strip() for item in raw_items if item.strip()]
+            if not valid_ids or len(valid_ids) != len(set(valid_ids)):
+                raise ValueError("Verified Cloudflare account allowlist is empty or contains duplicates.")
+            configured_ids = {item.account_id for item in accounts}
+            unknown_ids = set(valid_ids) - configured_ids
+            if unknown_ids:
+                raise ValueError("Verified Cloudflare account allowlist contains an unconfigured account ID.")
+            accounts = [item for item in accounts if item.account_id in set(valid_ids)]
+            if not accounts:
+                raise ValueError("No configured Cloudflare accounts passed provider preflight.")
         return accounts
     legacy_present = any(
         str(environ.get(name, "")).strip()
