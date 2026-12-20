@@ -10,11 +10,12 @@ async function loadModule(relativePath) {
   return import(`data:text/javascript;base64,${source}`);
 }
 
-const [indicators, exchangeModule, strategyModule, backtest] = await Promise.all([
+const [indicators, exchangeModule, strategyModule, backtest, botRuntimeModule] = await Promise.all([
   loadModule("../src/core/trading/indicators.ts"),
   loadModule("../src/core/trading/paper-exchange.ts"),
   loadModule("../src/core/trading/strategy-runtime.ts"),
   loadModule("../src/features/backtesting/engine.ts"),
+  loadModule("../src/core/trading/bot-runtime.ts"),
 ]);
 
 const tests = [
@@ -52,6 +53,24 @@ const tests = [
     const exchange = new exchangeModule.PaperExchange({ startingBalances: { USDT: 1000 } });
     exchange.processCandle("BTC/USDT", { time: 2, open: 100, high: 101, low: 99, close: 100, volume: 10 });
     assert.throws(() => exchange.processCandle("BTC/USDT", { time: 2, open: 100, high: 101, low: 99, close: 100, volume: 10 }), /strictly increasing timestamps/);
+  }],
+  ["bot sizes new orders from the current available balance", () => {
+    const runtime = new botRuntimeModule.LocalBotRuntime();
+    const strategy = { id: "s", name: "cross", market: "BTC/USDT", timeframe: "1m", enabled: true, rules: [{ kind: "sma_cross", fast: 1, slow: 2, direction: "above" }] };
+    runtime.create({ id: "bot", name: "test", strategy, market: "BTC/USDT", startingQuoteBalance: 1000 });
+    runtime.start("bot");
+    runtime.processCandle("bot", { time: 1, open: 10, high: 10, low: 10, close: 10, volume: 1 });
+    runtime.processCandle("bot", { time: 2, open: 9, high: 9, low: 9, close: 9, volume: 1 });
+    runtime.processCandle("bot", { time: 3, open: 11, high: 11, low: 11, close: 11, volume: 1 });
+    const order = runtime.bots.get("bot").exchange.getOrders()[0];
+    const expected = 1000 * 0.05 / (11 * (1 + 0.02 / 100) * (1 + 0.1 / 100));
+    assert.ok(order);
+    assert.ok(Math.abs(order.quantity - expected) < 1e-12);
+  }],
+  ["bot rejects a strategy for a different market", () => {
+    const runtime = new botRuntimeModule.LocalBotRuntime();
+    const strategy = { id: "s", name: "wrong market", market: "ETH/USDT", timeframe: "1m", enabled: true, rules: [{ kind: "sma_cross", fast: 1, slow: 2, direction: "above" }] };
+    assert.throws(() => runtime.create({ id: "bot", name: "test", strategy, market: "BTC/USDT", startingQuoteBalance: 1000 }), /must match the strategy market/);
   }],
   ["bearish EMA strategy produces a sell signal", () => {
     const candles = [
