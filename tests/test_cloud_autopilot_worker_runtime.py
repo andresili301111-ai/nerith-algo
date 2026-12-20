@@ -295,5 +295,16 @@ class WorkerRuntimeTests(unittest.TestCase):
         self.assertEqual(applied, [])
         self.assertEqual(rollbacks, [])
 
+
+    def test_provider_quota_exceptions_are_not_swallowed_as_worker_failures(self):
+        path = "src/features/ide/editor.ts"
+        class QuotaExhausted(RuntimeError):
+            pass
+        with self.assertRaisesRegex(QuotaExhausted, "quota"):
+            self.run_batch(
+                [assignment("quota-task", path)],
+                lambda *args: (_ for _ in ()).throw(QuotaExhausted("quota reached")),
+            )
+
 if __name__ == "__main__":
     unittest.main()
