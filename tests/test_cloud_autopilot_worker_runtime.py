@@ -141,7 +141,7 @@ class WorkerRuntimeTests(unittest.TestCase):
         def responses(role, stage, index):
             content = '{"task_id":"editor-task","task_id":"other","files":' + json.dumps([path]) + ',"patch_text":' + json.dumps(unified_diff(path)) + '}'
             return {"role": "assistant", "content": content}
-        with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
+        with self.assertRaisesRegex(ValueError, "strict JSON"):
             self.run_batch([assignment("editor-task", path)], responses)
 
     def test_rejects_duplicate_reviewer_verdict_keys(self):
