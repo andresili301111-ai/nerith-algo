@@ -414,7 +414,7 @@ def tool_recovery_hint(name: str, error_type: str, error_message: str) -> str:
     return "Fallback: choose a different safe tool/action once. If the same blocker persists, preserve the checkpoint and stop."
 
 
-def write_file(args: dict, *, _preloaded_old: bytes | None = None) -> dict:
+def write_file(args: dict) -> dict:
     global WRITE_COUNT, WRITTEN_BYTES
     raw, content, expected = args.get("path"), normalize_write_content(args.get("content")), args.get("expected_sha256")
     encoded = content.encode("utf-8")
@@ -430,11 +430,8 @@ def write_file(args: dict, *, _preloaded_old: bytes | None = None) -> dict:
     if path.exists():
         try:
             old_mode = path.stat().st_mode & 0o777
-            if _preloaded_old is not None:
-                old = _preloaded_old
-            else:
-                with path.open("rb") as handle:
-                    old = handle.read(MAX_FILE_BYTES + 1)
+            with path.open("rb") as handle:
+                old = handle.read(MAX_FILE_BYTES + 1)
         except FileNotFoundError as error:
             raise ValueError("File disappeared before compare-before-write") from error
         if len(old) > MAX_FILE_BYTES:
@@ -519,10 +516,9 @@ def edit_file(args: dict) -> dict:
     if matches != expected_replacements:
         raise ValueError(f"Expected exactly {expected_replacements} replacement match(es), found {matches}")
     updated = current_text.replace(old_text, new_text, expected_replacements)
-    result = write_file(
-        {"path": raw_path, "content": updated, "expected_sha256": expected_sha256},
-        _preloaded_old=current_bytes,
-    )
+    # write_file rereads the target immediately before replacement and verifies
+    # the same SHA again, preserving compare-before-write against concurrent edits.
+    result = write_file({"path": raw_path, "content": updated, "expected_sha256": expected_sha256})
     result["replacements"] = matches
     return result
 
