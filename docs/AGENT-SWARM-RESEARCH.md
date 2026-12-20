@@ -29,7 +29,7 @@ The repository now has a patch-only worker runtime in scripts/cloud-autopilot/wo
 
 - The registry contains 20 specialist roles, but a run selects only one to four relevant roles; the configured default is two. All 20 do not run on every task.
 - Worker model contexts are separate, but the worker processes do not have their own operating-system worktrees or sandboxes. They cannot directly inspect or mutate files; they work only from coordinator-supplied source excerpts.
-- The coordinator invokes workers sequentially through the existing provider pool. Parallel inference is intentionally disabled while quota accounting and provider selection are process-global.
+- One active plan milestone can be split into up to four file-disjoint specialist sub-tasks; this preserves the plan's single-in-progress invariant. The coordinator invokes workers sequentially through the existing provider pool. Parallel inference is intentionally disabled while quota accounting and provider selection are process-global.
 - Each worker returns one strict JSON patch proposal. The runtime validates actual unified-diff paths and rejects binary patches, renames, deletions, unsafe paths, executable/symlink modes, out-of-scope writes, and conflicts.
 - Separate QA and Security model contexts review the complete patch bundle. No patch is applied unless both return a valid approval with no findings.
 - The coordinator applies approved patches, records task/review outcomes and usage estimates in the workflow report/checkpoint, then requires repository validation (including Doctor and diff) before completion and PR preparation.
