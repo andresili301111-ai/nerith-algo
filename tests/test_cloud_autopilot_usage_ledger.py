@@ -42,6 +42,15 @@ class UsageLedgerFailClosedTests(unittest.TestCase):
         self.assertEqual(agent.TOKEN_USAGE["provider_quota_exhausted_accounts"], ["account-1"])
         self.assertEqual(agent.TOKEN_USAGE["active_provider_account_id"], "account-2")
 
+    def test_invalid_provider_neuron_total_fails_closed(self):
+        self.ledger.write_text(json.dumps({
+            "utc_date": self.today, "model": agent.MODEL,
+            "prompt_tokens": 10, "completion_tokens": 5,
+            "provider_reported_neurons": float("nan"),
+        }), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "refusing to reset"):
+            self.call_loader()
+
     def test_corrupt_json_stops_instead_of_resetting_accounting(self):
         self.ledger.write_text("{broken", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "refusing to reset"):
