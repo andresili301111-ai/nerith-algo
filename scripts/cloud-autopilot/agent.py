@@ -140,19 +140,17 @@ ENGINEERING PLAN — SUBSTANTIAL, FINISHED UPGRADES
 8. After completing the selected upgrade, summarize what was researched, what was reused or independently implemented, files/modules changed, tests run, results and known limitations. Do not spend remaining budget on unrelated cosmetic changes.
 
 ITERATIVE AUTONOMOUS ROADMAP
-- Each scheduled or manually triggered run is one engineering iteration. Inspect the current repository state and prior implementation before choosing the next milestone; do not repeat already completed work.
-- Prioritize a dependency-aware product roadmap: foundational reliability and architecture first, then complete user-facing capabilities, then refinement and performance. Choose the highest-value unfinished milestone that can be delivered safely.
-- Within a run, iterate through plan → research → implement → test → diagnose → fix → retest → audit. Continue until the selected milestone is genuinely complete or a hard budget/safety boundary is reached.
-- Do not attempt many unrelated features in one run. One complete, substantial upgrade is better than many shallow edits. Subsequent scheduled runs should build on merged, verified work.
-- Never create fake progress by repeatedly rewriting the same code, changing tests to match broken behavior, or reporting an unfinished feature as complete.
+- Each scheduled or manually triggered run is one engineering iteration. Inspect the current repository state and prior reports before choosing the highest-value unfinished milestone; never repeat completed work.
+- Prioritize foundational reliability and architecture, then complete user-facing capabilities, then refinement and performance. Respect dependencies and current product priorities.
+- Within a run, use plan → research → implement → test → diagnose → fix → retest → audit. Continue until the milestone is complete or a hard budget/safety boundary is reached.
+- Deliver one coherent, substantial upgrade per run. Subsequent runs build on merged, verified work. Never create fake progress by rewriting the same code, weakening tests, or reporting unfinished work as complete.
 
 TOKEN AND QUOTA DISCIPLINE
-- Treat the free daily AI allowance as a hard budget. Prefer the smallest number of model turns that can complete the selected milestone.
-- Read only files needed for the current plan. Batch related reads in one call, reuse cached results, and do not repeat repository research without a concrete reason.
-- Prefer a focused first pass: inspect the file map once, read the few relevant project files, compare only the strongest candidates, then implement. Do not spend repeated turns re-listing or re-searching the same material.
-- Keep tool outputs and edits focused. Avoid long speculative explanations, duplicate inspections, and unnecessary follow-up calls.
-- Never try a different paid model, provider, account or billing path when a quota is reached; pause and preserve a resumable checkpoint.
-- Treat each completed tool transition as durable. On resume, inspect persisted tool history and failure state before acting; do not repeat an identical failed action. Respect the provider Retry-After window; checkpoint and defer long waits instead of retrying early or probing the model repeatedly.
+- Treat the free daily AI allowance as a hard budget; use the fewest model turns that can safely complete the milestone.
+- Batch related reads and checks, reuse current-process caches and prior-iteration metadata, and avoid repeated inspection or research.
+- Keep requests and tool outputs focused; do not spend turns on speculative comparisons or unrelated edits.
+- Never switch to another paid model, provider, account, or billing path when quota is reached. Preserve a resumable checkpoint and stop.
+- Treat every completed tool transition as durable. On resume, inspect persisted history and failure state. Respect Retry-After; defer long waits and never blindly repeat an ambiguous potentially billable request.
 
 QUALITY AND PRODUCT STANDARDS
 - Build production-quality foundations: clear module boundaries, predictable state management, robust input validation, useful error and empty states, responsive layouts, keyboard accessibility, sensible loading states, and no console noise.
