@@ -45,7 +45,7 @@ jobs:
       CF_ACCOUNT_9_ID: ${{ secrets.CF_ACCOUNT_9_ID }}
       CF_ACCOUNT_9_TOKEN: ${{ secrets.CF_ACCOUNT_9_TOKEN }}
     steps:
-      - name: Check credentials and Workers AI access
+      - name: Check credentials and Workers AI model-catalog access
         shell: bash
         run: |
           set -euo pipefail
@@ -58,7 +58,7 @@ jobs:
           import urllib.request
 
           BASE = "https://api.cloudflare.com/client/v4"
-          MODEL_PATH = "/ai/models/@cf/meta/llama-3.1-8b-instruct"
+          MODEL_PATH = "/ai/models?search=llama-3.1-8b-instruct&per_page=1"
 
           def request(path, token, method="GET", body=None):
               data = None if body is None else json.dumps(body).encode()
@@ -145,13 +145,13 @@ jobs:
 
               ai_status, ai_payload = request(f"/accounts/{account_id}{MODEL_PATH}", token)
               if ai_status == 200 and ai_payload.get("success") is True:
-                  print(f"Account {index}: PASS — token valid; Workers AI account access confirmed")
+                  print(f"Account {index}: PASS — token valid; Workers AI model-catalog access confirmed")
                   verified.append((index, account_id, token))
               elif ai_status == 403:
-                  print(f"Account {index}: FAIL — token valid, but Workers AI permission is missing (HTTP 403)")
+                  print(f"Account {index}: FAIL — token valid, but Workers AI model-catalog permission is missing (HTTP 403)")
                   failures.append(index)
               else:
-                  print(f"Account {index}: FAIL — token valid, but Workers AI access check failed (HTTP {ai_status or 'network error'})")
+                  print(f"Account {index}: FAIL — token valid, but Workers AI model-catalog check failed (HTTP {ai_status or 'network error'})")
                   failures.append(index)
 
           print(f"\nVerified accounts: {len(verified)}/9")
@@ -178,5 +178,5 @@ jobs:
           if failures:
               print("\nRESULT: FAIL — inspect the account-specific statuses above.")
               sys.exit(1)
-          print("\nRESULT: PASS — all 9 account/token pairs passed the configured checks.")
+          print("\nRESULT: PASS — all 9 account/token pairs passed token and Workers AI model-catalog checks. This does not test inference permission; inference remains opt-in and may consume Neurons.")
           PY
