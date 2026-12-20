@@ -31,7 +31,7 @@ export class PaperExchange {
   if(request.side==="sell"&&!this.limits.allowShort&&(this.getBalance(base).free-this.reservedBalance(base,"sell")+1e-12<request.quantity))throw new Error("Insufficient unreserved base asset for sell order.");
   const reference=request.type==="limit"?request.limitPrice!:request.type==="stop"?request.stopPrice!:this.lastPrices.get(market);
   if(reference===undefined)throw new Error("A market price is not available yet. Feed a candle before submitting a market order.");
-  const portfolio=this.snapshot(now);
+  const portfolio=this.snapshot(now,false);
   const projectedPositions={...portfolio.positions};
   for(const pending of this.orders.values()){
    if(pending.market!==market||!["open","partially_filled"].includes(pending.status))continue;
@@ -101,10 +101,10 @@ export class PaperExchange {
   return reserved;
  }
  private openOrders(){return [...this.orders.values()].filter(o=>["open","partially_filled"].includes(o.status)).length;}
- snapshot(time=Date.now()):PortfolioSnapshot{
+ snapshot(time=Date.now(),record=true):PortfolioSnapshot{
   const positions:Record<string,number>={};let equity=this.totalCash();
   for(const [market,p] of this.positions){positions[market]=p.quantity;const price=this.lastPrices.get(market);if(price!==undefined)equity+=p.quantity*(price-1);}
   this.peakEquity=Math.max(this.peakEquity,equity);const drawdownPct=this.peakEquity>0?(this.peakEquity-equity)/this.peakEquity*100:0;
-  const result={time,equity,cash:this.totalCash(),positions,drawdownPct};this.history.push(result);if(this.history.length>10_000)this.history.shift();return {...result,positions:{...positions}};
+  const result={time,equity,cash:this.totalCash(),positions,drawdownPct};record&&this.history.push(result);if(record&&this.history.length>10_000)this.history.shift();return {...result,positions:{...positions}};
  }
 }
