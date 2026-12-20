@@ -14,6 +14,7 @@ const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_SEARCH_FILE_BYTES: u64 = 1024 * 1024;
 const MAX_TREE_ENTRIES: usize = 10_000;
 const MAX_SEARCH_RESULTS: usize = 2_000;
+const MAX_SEARCH_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Default)]
 pub struct WorkspaceState(pub Mutex<Option<PathBuf>>);
@@ -367,6 +368,7 @@ pub fn search_workspace(
     };
     let mut results = Vec::new();
     let mut scanned = 0usize;
+    let mut scanned_bytes = 0u64;
     for entry in WalkDir::new(&root)
         .min_depth(1)
         .max_depth(12)
@@ -377,7 +379,10 @@ pub fn search_workspace(
         })
         .filter_map(Result::ok)
     {
-        if !entry.file_type().is_file() || scanned >= 5_000 || results.len() >= MAX_SEARCH_RESULTS {
+        if results.len() >= MAX_SEARCH_RESULTS || scanned >= 5_000 || scanned_bytes >= MAX_SEARCH_TOTAL_BYTES {
+            break;
+        }
+        if !entry.file_type().is_file() {
             continue;
         }
         scanned += 1;
@@ -385,7 +390,10 @@ pub fn search_workspace(
             Ok(value) if value.len() <= MAX_SEARCH_FILE_BYTES => value,
             _ => continue,
         };
-        let _ = metadata;
+        scanned_bytes = scanned_bytes.saturating_add(metadata.len());
+        if scanned_bytes > MAX_SEARCH_TOTAL_BYTES {
+            break;
+        }
         let contents = match fs::read_to_string(entry.path()) {
             Ok(value) => value,
             Err(_) => continue,
