@@ -357,7 +357,7 @@ jobs:
           RECOVERY_SESSIONS=0
           MAX_NO_PROGRESS_TURN_LIMITS=2
           MAX_RECOVERY_SESSIONS=1
-          ORIGINAL_TASK="$NERITH_TASK_INPUT"
+          ORIGINAL_TASK="${NERITH_TASK:-}"
 
           while true; do
             if [ "$ITERATION" -ge "$MAX_ITERATIONS" ]; then

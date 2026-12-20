@@ -93,6 +93,8 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn("NERITH_TASK: ${{ github.event.inputs.task || '' }}", workflow)
         self.assertIn('os.environ.get("NERITH_TASK", "")', agent)
         self.assertNotIn("NERITH_TASK_INPUT:", workflow)
+        self.assertIn('ORIGINAL_TASK="${NERITH_TASK:-}"', workflow)
+        self.assertNotIn('ORIGINAL_TASK="$NERITH_TASK_INPUT"', workflow)
 
 if __name__ == "__main__":
     unittest.main()
