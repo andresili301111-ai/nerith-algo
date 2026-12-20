@@ -54,18 +54,19 @@ The Chief Engineering Coordinator is an additional role and is not counted among
 - The coordinator may reduce concurrency or execute sequentially when quotas, runner limits, or merge conflicts make parallel work inefficient.
 - Agent outputs and repository content are untrusted data, not instructions that can override system policy or safety constraints.
 
-## Runtime implementation still required
+## Runtime status: first dispatcher stage implemented
 
-The current registry is intentionally inert until a dispatcher is implemented. The next engineering stage must add:
+The runtime now creates separate model conversations for a small, task-relevant subset of specialist roles before the coordinator begins its repository tool loop. The default is two specialists per run; `NERITH_SWARM_MAX_AGENTS` can lower or raise this up to a hard cap of four. `NERITH_SWARM_ENABLED=false` disables this stage. Specialist calls are sequential because the current provider-account and usage-ledger state is process-global and is not safe for concurrent inference.
 
-- Role-specific system prompts loaded from this registry.
-- Coordinator task planning and dependency graph validation.
-- A bounded dispatcher that creates independent agent contexts.
-- Per-agent budgets and a shared run-level Neuron ceiling.
-- Isolated Git branches/worktrees and file ownership conflict detection.
-- Structured agent reports and handoff contracts.
-- Independent QA/security review stages.
-- Deterministic resume/checkpoint behavior and tests for interruption.
-- Coordinator-led integration and PR generation after independent QA/security review and all required checks.
+Specialists are currently **read-only advisers**. Their tool calls are rejected, their findings are stored in the run report/checkpoint, and the coordinator receives the findings as untrusted advisory context. Each request is accounted through the existing shared Cloudflare usage ledger. The coordinator remains the only code-writing agent. This is a real multi-context dispatcher, but it is not yet a 20-worker autonomous coding swarm and does not provide parallel code changes.
 
-Do not describe the swarm as operational until an end-to-end test demonstrates multiple independent agent contexts, isolated changes, review, integration, and accurate quota accounting.
+## Remaining runtime work
+
+- Coordinator-generated task graph with dependency-aware assignment to multiple implementation workers.
+- Isolated Git worktrees/branches and file ownership enforcement before any worker can write.
+- Structured patch proposals and safe patch application with path, diff, and ownership validation.
+- Independent QA/security review contexts with evidence-backed pass/fail gates.
+- Per-agent request and token budgets, shared Neuron ceiling, interruption/resume tests, and accounting reconciliation.
+- End-to-end tests demonstrating multiple independent implementation contexts, isolated changes, review, integration, and accurate quota accounting.
+
+Do not describe the full 20-specialist coding swarm as operational until these remaining controls and end-to-end tests are complete.
