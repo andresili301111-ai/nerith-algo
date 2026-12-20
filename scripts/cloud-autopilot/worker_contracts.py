@@ -61,7 +61,11 @@ def _validate_scope_pattern(pattern: str) -> str:
 
 
 def validate_task_graph(tasks: Iterable[WorkerTask]) -> list[str]:
-    items = list(tasks)
+    """Validate task data before using identifiers in maps, sets, or graph traversal."""
+    try:
+        items = list(tasks)
+    except (TypeError, ValueError):
+        return ["worker tasks must be an iterable of WorkerTask contracts"]
     errors: list[str] = []
     if not items:
         return ["worker task graph is empty"]
@@ -70,45 +74,75 @@ def validate_task_graph(tasks: Iterable[WorkerTask]) -> list[str]:
     if any(not isinstance(task, WorkerTask) for task in items):
         return errors + ["every worker task must use the WorkerTask contract"]
 
-    by_id = {task.task_id: task for task in items}
-    if len(by_id) != len(items):
-        errors.append("duplicate task_id")
-
+    valid_ids: list[str] = []
+    valid_paths: dict[str, tuple[str, ...]] = {}
+    valid_dependencies: dict[str, tuple[str, ...]] = {}
     for task in items:
-        if (not isinstance(task.task_id, str) or not task.task_id.strip()
-                or len(task.task_id) > 120 or not isinstance(task.agent_id, str)
-                or not task.agent_id.strip() or len(task.agent_id) > 80
+        task_id_valid = (
+            isinstance(task.task_id, str) and bool(task.task_id.strip())
+            and len(task.task_id) <= 120
+        )
+        if not task_id_valid:
+            errors.append("task id must be a bounded non-empty string")
+        elif task.task_id in valid_ids:
+            errors.append("duplicate task_id")
+        else:
+            valid_ids.append(task.task_id)
+
+        if (not isinstance(task.agent_id, str) or not task.agent_id.strip()
+                or len(task.agent_id) > 80
                 or not isinstance(task.objective, str) or not task.objective.strip()
                 or len(task.objective) > 4_000):
-            errors.append("task id, agent id, and objective must be bounded non-empty strings")
+            errors.append(f"{task.task_id!r}: agent id and objective must be bounded non-empty strings")
+
         if not isinstance(task.allowed_paths, tuple) or not 1 <= len(task.allowed_paths) <= MAX_FILES_PER_TASK:
-            errors.append(f"{task.task_id}: provide 1-{MAX_FILES_PER_TASK} allowed path patterns")
-            continue
-        normalized_patterns = []
-        for pattern in task.allowed_paths:
-            try:
-                normalized_patterns.append(_validate_scope_pattern(pattern))
-            except ValueError as error:
-                errors.append(f"{task.task_id}: {error}")
-        if len(set(normalized_patterns)) != len(normalized_patterns):
-            errors.append(f"{task.task_id}: duplicate allowed path patterns")
-        if not isinstance(task.depends_on, tuple) or len(set(task.depends_on)) != len(task.depends_on):
-            errors.append(f"{task.task_id}: dependencies must be a tuple of unique task IDs")
-            continue
-        if task.task_id in task.depends_on:
-            errors.append(f"{task.task_id}: task cannot depend on itself")
-        for dependency in task.depends_on:
+            errors.append(f"{task.task_id!r}: provide 1-{MAX_FILES_PER_TASK} allowed path patterns")
+        else:
+            normalized_patterns = []
+            for pattern in task.allowed_paths:
+                try:
+                    normalized_patterns.append(_validate_scope_pattern(pattern))
+                except (TypeError, ValueError) as error:
+                    errors.append(f"{task.task_id!r}: {error}")
+            if len(set(normalized_patterns)) != len(normalized_patterns):
+                errors.append(f"{task.task_id!r}: duplicate allowed path patterns")
+            if task_id_valid and len(normalized_patterns) == len(task.allowed_paths):
+                valid_paths[task.task_id] = tuple(normalized_patterns)
+
+        if not isinstance(task.depends_on, tuple):
+            errors.append(f"{task.task_id!r}: dependencies must be a tuple of unique task IDs")
+        elif any(not isinstance(value, str) or not value.strip() or len(value) > 120
+                 for value in task.depends_on):
+            errors.append(f"{task.task_id!r}: dependencies must contain bounded non-empty string IDs")
+        elif len(set(task.depends_on)) != len(task.depends_on):
+            errors.append(f"{task.task_id!r}: dependencies must be unique")
+        else:
+            if task_id_valid:
+                valid_dependencies[task.task_id] = task.depends_on
+            if task_id_valid and task.task_id in task.depends_on:
+                errors.append(f"{task.task_id}: task cannot depend on itself")
+
+    # Do not continue into hash/set/fnmatch operations with malformed identifiers,
+    # dependency entries, or path patterns. Return actionable validation errors.
+    if errors:
+        return list(dict.fromkeys(errors))
+
+    by_id = {task.task_id: task for task in items}
+    for task_id, dependencies in valid_dependencies.items():
+        for dependency in dependencies:
             if dependency not in by_id:
-                errors.append(f"{task.task_id}: unknown dependency {dependency}")
+                errors.append(f"{task_id}: unknown dependency {dependency}")
 
     for index, left in enumerate(items):
+        left_paths = valid_paths.get(left.task_id, ())
         for right in items[index + 1:]:
+            right_paths = valid_paths.get(right.task_id, ())
             overlap = any(
                 a == b or a == "**" or b == "**" or fnmatch(a, b) or fnmatch(b, a)
                 or a.rstrip("*") == b.rstrip("*")
-                for a in left.allowed_paths for b in right.allowed_paths
+                for a in left_paths for b in right_paths
             )
-            ordered = left.task_id in right.depends_on or right.task_id in left.depends_on
+            ordered = left.task_id in valid_dependencies.get(right.task_id, ()) or right.task_id in valid_dependencies.get(left.task_id, ())
             if overlap and not ordered:
                 errors.append(f"ambiguous file ownership: {left.task_id} and {right.task_id}")
 
@@ -122,7 +156,7 @@ def validate_task_graph(tasks: Iterable[WorkerTask]) -> list[str]:
         if task_id in visited or task_id not in by_id:
             return
         visiting.add(task_id)
-        for dependency in by_id[task_id].depends_on:
+        for dependency in valid_dependencies.get(task_id, ()):
             visit(dependency)
         visiting.remove(task_id)
         visited.add(task_id)
@@ -130,7 +164,6 @@ def validate_task_graph(tasks: Iterable[WorkerTask]) -> list[str]:
     for task in items:
         visit(task.task_id)
     return list(dict.fromkeys(errors))
-
 
 def parse_unified_diff_paths(patch_text: str) -> tuple[str, ...]:
     """Extract and validate actual file paths from a narrow, text-only Git unified diff."""
