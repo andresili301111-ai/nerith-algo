@@ -75,6 +75,44 @@ class CloudAutopilotQuotaEfficiencyTests(unittest.TestCase):
             agent.TOKEN_USAGE.clear()
             agent.TOKEN_USAGE.update(original_usage)
 
+    def test_daily_provider_quota_lock_persists_and_resets_on_utc_day_change(self) -> None:
+        import json
+        import tempfile
+        original_path = agent.USAGE_LEDGER
+        original_usage = dict(agent.TOKEN_USAGE)
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                agent.USAGE_LEDGER = Path(temp) / "usage-ledger.json"
+                agent.TOKEN_USAGE["provider_quota_exhausted"] = True
+                agent.save_usage_ledger()
+                agent.TOKEN_USAGE["provider_quota_exhausted"] = False
+                agent.load_usage_ledger()
+                self.assertTrue(agent.TOKEN_USAGE["provider_quota_exhausted"])
+                ledger = json.loads(agent.USAGE_LEDGER.read_text(encoding="utf-8"))
+                ledger["utc_date"] = "2000-01-01"
+                agent.USAGE_LEDGER.write_text(json.dumps(ledger), encoding="utf-8")
+                agent.load_usage_ledger()
+                self.assertFalse(agent.TOKEN_USAGE["provider_quota_exhausted"])
+        finally:
+            agent.USAGE_LEDGER = original_path
+            agent.TOKEN_USAGE.clear()
+            agent.TOKEN_USAGE.update(original_usage)
+
+    def test_known_daily_quota_lock_stops_before_network_request(self) -> None:
+        from unittest import mock
+        original_usage = dict(agent.TOKEN_USAGE)
+        try:
+            agent.TOKEN_USAGE["provider_quota_exhausted"] = True
+            with mock.patch.object(agent, "load_usage_ledger"), \
+                 mock.patch.object(agent.urllib.request, "urlopen") as urlopen:
+                with self.assertRaises(agent.QuotaExhausted):
+                    agent.call_model([{"role": "system", "content": "s"},
+                                      {"role": "user", "content": "task"}], {})
+                urlopen.assert_not_called()
+        finally:
+            agent.TOKEN_USAGE.clear()
+            agent.TOKEN_USAGE.update(original_usage)
+
     def test_budget_preflight_reserves_input_and_caps_output(self) -> None:
         original_budget = agent.DAILY_NEURON_BUDGET
         original_usage = dict(agent.TOKEN_USAGE)
