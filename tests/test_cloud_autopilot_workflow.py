@@ -46,7 +46,7 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
     def test_resume_patch_is_only_applied_inside_restored_checkpoint_guard(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
         agent_step = workflow.split(
-            "- name: Run Cloud Autopilot within the daily Neuron budget", 1
+            "- name: Run Cloud Autopilot", 1
         )[1].split("- name: Validate completed iteration reports", 1)[0]
         guard_start = agent_step.index(
             'if [ "$NERITH_CHECKPOINT_RESTORED" = "true" ]; then'
