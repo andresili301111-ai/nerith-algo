@@ -191,7 +191,10 @@ jobs:
             echo "head_sha=$RESUME_HEAD_SHA" >> "$GITHUB_OUTPUT"
           fi
           cp "$RUNNER_TEMP/nerith-resume/checkpoint.json" "$RUNNER_TEMP/nerith-autopilot-checkpoint.json"
-          if [ -s "$RUNNER_TEMP/nerith-resume/usage-ledger.json" ]; then
+          # The latest daily ledger restored above is authoritative. Use the
+          # checkpoint's older embedded ledger only as a legacy fallback.
+          if [ -s "$RUNNER_TEMP/nerith-resume/usage-ledger.json" ] \
+              && [ ! -s "$RUNNER_TEMP/nerith-autopilot-usage.json" ]; then
             cp "$RUNNER_TEMP/nerith-resume/usage-ledger.json" "$RUNNER_TEMP/nerith-autopilot-usage.json"
           fi
           if [ -s "$RUNNER_TEMP/nerith-resume/events.jsonl" ]; then
