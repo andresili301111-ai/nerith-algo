@@ -233,7 +233,7 @@ def optimize_tool_results(
     optimized = list(messages)
     for index, key, raw_digest, byte_count, normalized in candidates:
         if last_occurrence[key] != index:
-            marker = ("[NERITH context optimizer: duplicate result from the same tool; "
+            marker = ("[NERITH context optimizer: exact duplicate result from the same tool; "
                       f"identical full result retained later; sha256={raw_digest}; bytes={byte_count}]")
             original = messages[index]["content"]
             saved = len(original.encode("utf-8")) - len(marker.encode("utf-8"))
