@@ -128,6 +128,14 @@ class WorkerRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "attempted tools"):
             self.run_batch([assignment("editor-task", path)], responses)
 
+    def test_rejects_malformed_worker_json(self):
+        path = "src/features/ide/editor.ts"
+        def responses(role, stage, index):
+            return {"role": "assistant", "content": "not-json"}
+
+        with self.assertRaisesRegex(ValueError, "strict JSON"):
+            self.run_batch([assignment("editor-task", path)], responses)
+
     def test_rejects_scope_violation_before_any_model_call(self):
         invalid = assignment("editor-task", "src/features/backtesting/engine.ts")
         invalid["allowed_paths"] = ["src/features/backtesting/**"]
@@ -153,14 +161,18 @@ class WorkerRuntimeTests(unittest.TestCase):
             self.run_batch([assignment("editor-task", path)], responses)
 
     def test_failed_apply_rolls_back_prior_success_and_reports_empty_applied_set(self):
-        first = "src/features/ide/first.ts"
-        second = "src/features/ide/second.ts"
+        first = "src/features/ide/editor/first.ts"
+        second = "src/features/ide/tabs/second.ts"
         def responses(role, stage, index):
             if stage == "implementation":
                 return worker_response("task-1" if index == 1 else "task-2", first if index == 1 else second)
             return review_response()
 
-        tasks = [assignment("task-1", first), assignment("task-2", second)]
+        first_task = assignment("task-1", first)
+        second_task = assignment("task-2", second)
+        first_task["allowed_paths"] = ["src/features/ide/editor/**"]
+        second_task["allowed_paths"] = ["src/features/ide/tabs/**"]
+        tasks = [first_task, second_task]
         result, calls, applied, rollbacks, report = self.run_batch(
             tasks,
             responses,
