@@ -579,7 +579,8 @@ class ProviderFailoverConfirmationTests(unittest.TestCase):
             agent.TOKEN_USAGE.clear()
             agent.TOKEN_USAGE.update({"provider_quota_exhausted_accounts": []})
             with mock.patch.object(agent, "load_usage_ledger"), \
-                 mock.patch.object(agent, "save_usage_ledger"):
+                 mock.patch.object(agent, "save_usage_ledger"), \
+                 mock.patch.object(agent, "_call_model_single", side_effect=confirmed_quota):
                 with self.assertRaisesRegex(agent.QuotaExhausted, "returned confirmed quota exhaustion"):
                     agent.call_model([{"role": "user", "content": "test"}], {})
             self.assertEqual(set(agent.TOKEN_USAGE["provider_quota_exhausted_accounts"]),
