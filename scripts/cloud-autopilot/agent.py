@@ -413,8 +413,9 @@ def tool_recovery_hint(name: str, error_type: str, error_message: str) -> str:
                 "to select an existing file, or create the missing file through an approved worker patch.")
     if name == "write_file" and ("missing write_file content" in message or "not nonetype" in message):
         return ("write_file has been disabled for this session because the provider returned a null/missing payload. "
-                "Do not call write_file again. If changing an existing file, use edit_file with exact old_text, "
-                "new_text and the current SHA-256; otherwise stop safely and report the blocker.")
+                "Do not call write_file again. For an existing file, use edit_file with exact old_text, new_text "
+                "and the current SHA-256. For a new file, use run_workers to request a bounded patch-only implementation; "
+                "if neither route is safe, preserve the checkpoint and report the blocker.")
     if name in ("write_file", "edit_file"):
         if "expected exactly" in message or "exact match" in message or "found 0" in message:
             return "Fallback: reread the exact file, confirm the unique target text and current SHA-256, then retry once with the precise replacement. Do not broaden the edit silently."
