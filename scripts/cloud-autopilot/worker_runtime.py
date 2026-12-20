@@ -14,6 +14,7 @@ from worker_contracts import (
     PatchProposal,
     WorkerTask,
     find_patch_conflicts,
+    normalize_repo_path,
     validate_patch,
     validate_task_graph,
 )
@@ -232,6 +233,14 @@ def run_worker_batch(
                 or not isinstance(item["depends_on"], list)
                 or not all(isinstance(value, str) and value.strip() for value in item["depends_on"])):
             raise ValueError("worker assignment contains invalid paths or dependencies")
+        try:
+            normalized_context_paths = tuple(
+                normalize_repo_path(value) for value in item["context_paths"]
+            )
+        except (TypeError, ValueError) as error:
+            raise ValueError("worker context paths must stay inside approved src/tests/docs roots") from error
+        if len(set(normalized_context_paths)) != len(normalized_context_paths):
+            raise ValueError("worker context paths must be unique after normalization")
         task = WorkerTask(
             task_id=item["task_id"],
             agent_id=item["agent_id"],
@@ -247,7 +256,7 @@ def run_worker_batch(
             raise ValueError("; ".join(scope_errors))
         tasks.append(task)
         roles[task.task_id] = role
-        context_paths_by_id[task.task_id] = tuple(item["context_paths"])
+        context_paths_by_id[task.task_id] = normalized_context_paths
 
     graph_errors = validate_task_graph(tasks)
     if graph_errors:
