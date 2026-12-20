@@ -92,7 +92,9 @@ jobs:
             # The workspace filesystem backend is covered by the Linux Rust
             # tests; it does not change installer packaging or platform assets.
             case "$file" in
-              src-tauri/src/workspace.rs)
+              src-tauri/src/workspace.rs|src/core/trading/*|src/features/backtesting/engine.ts)
+                # Backend trading logic and backtest engine are covered by Linux
+                # Doctor/unit tests; they do not change native installer packaging.
                 continue
                 ;;
               src/*|src-tauri/*|package.json|package-lock.json|vite.config.*|tsconfig*.json|index.html|public/*|assets/*|scripts/desktop-*|scripts/*icon*)
