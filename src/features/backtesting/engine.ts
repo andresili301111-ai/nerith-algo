@@ -1,3 +1,4 @@
+import { validateCandles } from "../../core/trading/market-data";
 export type Candle = { time:number; open:number; high:number; low:number; close:number; volume:number };
 export type BacktestTrade = { entryTime:number; exitTime:number; entryPrice:number; exitPrice:number; quantity:number; pnl:number; pnlPercent:number };
 export type BacktestPoint = { time:string; equity:number };
@@ -15,18 +16,10 @@ export function runSmaCrossoverBacktest(candles:Candle[],o:{startingCapital:numb
  if(!Number.isInteger(fastPeriod)||!Number.isInteger(slowPeriod)||fastPeriod<1||slowPeriod<=fastPeriod)throw new Error("Slow period must be greater than fast period.");
  if(!Number.isFinite(feePct)||!Number.isFinite(slippagePct)||feePct<0||feePct>=100||slippagePct<0||slippagePct>=100)throw new Error("Fees must be finite and between 0% and 100%; slippage must be finite and between 0% and 100%.");
  if(!Array.isArray(candles)||candles.length<=slowPeriod+1)throw new Error(`At least ${slowPeriod+2} candles are required.`);
-
- for(let i=0;i<candles.length;i++){
-  const c=candles[i];
-  if(!c||!Number.isFinite(c.time)||!Number.isFinite(new Date(c.time).getTime()))throw new Error(`Invalid candle timestamp at index ${i}.`);
-  if(![c.open,c.high,c.low,c.close].every(v=>Number.isFinite(v)&&v>0)||c.high<Math.max(c.open,c.close)||c.low>Math.min(c.open,c.close)||c.high<c.low)throw new Error(`Invalid OHLC values at candle index ${i}.`);
-  if(!Number.isFinite(c.volume)||c.volume<0)throw new Error(`Invalid volume at candle index ${i}.`);
-  if(i>0&&c.time<=candles[i-1].time)throw new Error("Candles must be ordered by strictly increasing timestamps.");
- }
-
- const closes=candles.map(c=>c.close),trades:BacktestTrade[]=[],equity:BacktestPoint[]=[];
+ const validatedCandles=validateCandles(candles);
+ const closes=validatedCandles.map(c=>c.close),trades:BacktestTrade[]=[],equity:BacktestPoint[]=[];
  let cash=startingCapital,qty=0,cost=0,entryPrice=0,entryTime=0,peak=startingCapital,maxDD=0;
- equity.push({time:new Date(candles[0].time).toISOString(),equity:startingCapital});
+ equity.push({time:new Date(validatedCandles[0].time).toISOString(),equity:startingCapital});
 
  for(let i=1;i<candles.length;i++){
   const s=i-1;
