@@ -18,6 +18,17 @@ powered on.
 See [CLOUDFLARE-MULTI-ACCOUNT.md](./CLOUDFLARE-MULTI-ACCOUNT.md) for credential
 configuration and the strict per-account quota failover rules.
 
+## Setup
+
+An account owner with authority to manage the Cloudflare and GitHub accounts
+should enable Workers AI, create narrowly scoped API tokens for inference, and
+add the numbered account ID/token pairs under GitHub **Settings → Secrets and
+variables → Actions**. Keep all values private; never put them in source code,
+workflow YAML, issue comments, or chat. Do not enable billing or a paid fallback.
+GitHub Actions must be allowed to create pull requests if repository workflow
+permissions otherwise block PR creation. Follow Cloudflare's account age and
+terms requirements; do not bypass provider rules.
+
 ## Quota and retry behaviour
 
 Cloudflare Workers AI has provider-enforced usage limits. The workflow does not
