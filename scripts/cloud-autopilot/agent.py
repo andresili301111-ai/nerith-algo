@@ -48,6 +48,24 @@ MODEL_INPUT_NEURONS_PER_MILLION = 5500
 MODEL_OUTPUT_NEURONS_PER_MILLION = 36400
 MAX_CONSECUTIVE_READ_ONLY_TOOLS = 8
 
+def workflow_exit_code(status: str) -> int:
+    """Map agent outcomes to the workflow's terminal/recovery contract.
+
+    no_progress_loop is terminal: resuming its checkpoint repeats the exact
+    discovery strategy that just exhausted the read-only guard.
+    """
+    if status in {
+        "quota_exhausted", "budget_target_reached", "time_budget_reached",
+        "provider_backoff_deferred", "no_progress_loop",
+    }:
+        return 75
+    if status in {"turn_limit", "tool_budget_exhausted"}:
+        return 76
+    if status == "finished":
+        return 0
+    return 1
+
+
 READ_ONLY_PROGRESS_TOOLS = frozenset({
     "read_file", "read_files", "list_files", "search_open_source",
     "inspect_open_source", "read_open_source_file",
@@ -2671,14 +2689,16 @@ def main() -> int:
         REPORT.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_json(REPORT, report)
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    if report["status"] in ("quota_exhausted", "budget_target_reached", "time_budget_reached", "provider_backoff_deferred"):
-        return 75
-    if report["status"] in ("turn_limit", "tool_budget_exhausted", "no_progress_loop", "tool_error_loop"):
+    if report["status"] in (
+        "quota_exhausted", "budget_target_reached", "time_budget_reached",
+        "provider_backoff_deferred", "turn_limit", "tool_budget_exhausted",
+        "no_progress_loop", "tool_error_loop",
+    ):
         report["checkpoint_saved"] = True
         save_checkpoint(messages, report)
-        return 76 if report["status"] in ("turn_limit", "tool_budget_exhausted", "no_progress_loop") else 1
+        return workflow_exit_code(report["status"])
     if report["status"] != "finished":
-        return 1
+        return workflow_exit_code(report["status"])
     if report["changed"]:
         required = {item.get("check") for item in CURRENT_CHANGE_CHECKS
                     if isinstance(item, dict) and item.get("success") is True}
