@@ -103,15 +103,21 @@ test("Code Editor exposes a read-only Source Control panel in browser preview", 
 
 test("Markets loads read-only Bybit history without exchange credentials", async ({ page }) => {
   const interval = 60 * 60 * 1000;
-  const latestClosedStart = Math.floor(Date.now() / interval) * interval - interval;
-  const rows = Array.from({ length: 3 }, (_, index) => [
-    String(latestClosedStart - index * interval),
-    "60000", "61000", "59000", "60500", "12", "726000",
-  ]);
+  let intercepted = false;
   await page.route(/https:\/\/api\.bybit\.com\/v5\/market\/kline.*/, async (route) => {
     const url = new URL(route.request().url());
     expect(url.searchParams.get("category")).toBe("spot");
     expect(url.searchParams.get("symbol")).toBe("BTCUSDT");
+    expect(url.searchParams.get("interval")).toBe("60");
+    const end = Number(url.searchParams.get("end"));
+    expect(Number.isSafeInteger(end)).toBe(true);
+    // Build fixtures from the exact request range, avoiding a clock-boundary race.
+    const latestClosedStart = Math.floor(end / interval) * interval;
+    const rows = Array.from({ length: 3 }, (_, index) => [
+      String(latestClosedStart - index * interval),
+      "60000", "61000", "59000", "60500", "12", "726000",
+    ]);
+    intercepted = true;
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -125,4 +131,5 @@ test("Markets loads read-only Bybit history without exchange credentials", async
   await expect(page.getByText("PUBLIC DATA · NO ORDERS")).toBeVisible();
   await expect(page.getByRole("button", { name: "Export CSV" })).toBeEnabled();
   await expect(page.getByText("Bybit public API")).toBeVisible();
+  expect(intercepted).toBe(true);
 });
