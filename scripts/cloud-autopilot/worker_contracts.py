@@ -9,7 +9,7 @@ from typing import Iterable
 
 MAX_SPECIALISTS_PER_RUN = 4
 MAX_FILES_PER_TASK = 6
-MAX_PATCH_CHARS = 50_000
+MAX_PATCH_CHARS = 5_000
 ALLOWED_REPOSITORY_ROOTS = frozenset({"src", "tests", "docs"})
 
 
