@@ -183,6 +183,49 @@ def collapse_superseded_checks(
     return optimized, stats
 
 
+
+def compact_successful_check_outputs(
+    messages: list[dict[str, Any]], names: dict[str, str], *,
+    max_chars: int = 14_000,
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Bound successful check logs in the request copy; preserve head, tail and metadata.
+
+    Failed check output is never truncated. The durable conversation/checkpoint keeps
+    the original messages because optimize_tool_results works on copied messages.
+    """
+    stats = {"successful_check_outputs_truncated": 0, "successful_check_chars_saved": 0}
+    if not isinstance(max_chars, int) or isinstance(max_chars, bool) or max_chars < 256:
+        raise ValueError("max_chars must be an integer >= 256")
+    optimized = list(messages)
+    for index, message in enumerate(messages):
+        if _tool_name(message, names) != CHECK_TOOL:
+            continue
+        _, parsed = _tool_json(message)
+        if (parsed is None or parsed.get("success") is not True
+                or not isinstance(parsed.get("output"), str)):
+            continue
+        output = parsed["output"]
+        if len(output) <= max_chars:
+            continue
+        # Keep useful beginning and ending context, including final summaries.
+        head_size = max_chars // 2
+        tail_size = max_chars - head_size
+        marker = (
+            f"\n[NERITH context optimizer: omitted {len(output) - max_chars} "
+            "characters from the middle of a successful check log]\n"
+        )
+        retained_budget = max(0, max_chars - len(marker))
+        head_size = retained_budget // 2
+        tail_size = retained_budget - head_size
+        compacted = output[:head_size] + marker + output[-tail_size:]
+        if len(compacted) >= len(output):
+            continue
+        parsed["output"] = compacted
+        optimized[index] = {**message, "content": json.dumps(parsed, ensure_ascii=False)}
+        stats["successful_check_outputs_truncated"] += 1
+        stats["successful_check_chars_saved"] += len(output) - len(compacted)
+    return optimized, stats
+
 def optimize_tool_results(
     messages: list[dict[str, Any]],
     *,
@@ -198,6 +241,7 @@ def optimize_tool_results(
         "normalized_json_duplicates": 0,
         "file_duplicates": 0, "file_duplicate_bytes_saved": 0,
         "superseded_check_outputs": 0, "superseded_check_bytes_saved": 0,
+        "successful_check_outputs_truncated": 0, "successful_check_chars_saved": 0,
     }
     if not isinstance(messages, list):
         return messages, stats
@@ -251,13 +295,17 @@ def optimize_tool_results(
         optimized, check_stats = collapse_superseded_checks(optimized, names, min_bytes=min_bytes)
         stats.update(check_stats)
 
+    optimized, success_stats = compact_successful_check_outputs(optimized, names)
+    stats.update(success_stats)
+
     stats["chars_after"] = _serialized_chars(optimized)
     if stats["chars_after"] >= stats["chars_before"]:
         stats["chars_after"] = stats["chars_before"]
         stats["messages_after"] = len(messages)
         for key in ("duplicate_tool_results", "duplicate_bytes_saved", "normalized_json_duplicates",
                     "file_duplicates", "file_duplicate_bytes_saved", "superseded_check_outputs",
-                    "superseded_check_bytes_saved"):
+                    "superseded_check_bytes_saved", "successful_check_outputs_truncated",
+                    "successful_check_chars_saved"):
             stats[key] = 0
         return messages, stats
     stats["messages_after"] = len(optimized)
