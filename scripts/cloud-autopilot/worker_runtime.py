@@ -337,7 +337,12 @@ def run_worker_batch(
     for reviewer_id in ("qa", "security"):
         reviewer = ROLE_BY_ID[reviewer_id]
         review_message = invoke(reviewer, _review_messages(reviewer, proposals), "review")
-        review_results.append(_parse_review(review_message, reviewer_id))
+        verdict = _parse_review(review_message, reviewer_id)
+        review_results.append(verdict)
+        # A rejection is already decisive. Do not spend another paid inference
+        # on a second reviewer when the patch bundle cannot be applied regardless.
+        if verdict["verdict"] != "approve":
+            break
     state["reviews"] = review_results
     rejected = [item for item in review_results if item["verdict"] != "approve"]
     if rejected:
