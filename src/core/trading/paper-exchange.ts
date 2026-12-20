@@ -1,12 +1,12 @@
 import type { Balance, Candle, OrderFill, OrderRequest, PaperOrder, PortfolioSnapshot, Position, RiskLimits } from "./types";
 import { DEFAULT_RISK_LIMITS, checkOrderRisk, validateRiskLimits } from "./risk";
-import { normalizeMarketSymbol } from "./market-data";
+import { normalizeMarketSymbol, validateCandles } from "./market-data";
 const id=()=>`paper-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,10)}`;
 export type PaperExchangeOptions={startingBalances:Record<string,number>;feePct?:number;slippagePct?:number;limits?:RiskLimits};
 export class PaperExchange {
  private balances=new Map<string,Balance>();private positions=new Map<string,Position>();private orders=new Map<string,PaperOrder>();
  private history:PortfolioSnapshot[]=[];private readonly feePct:number;private readonly slippagePct:number;private readonly limits:RiskLimits;
- private lastPrices=new Map<string,number>();private peakEquity=0;
+ private lastPrices=new Map<string,number>();private lastCandleTimes=new Map<string,number>();private peakEquity=0;
  constructor(options:PaperExchangeOptions){
   this.feePct=options.feePct??0.1;this.slippagePct=options.slippagePct??0.02;this.limits=validateRiskLimits(options.limits??DEFAULT_RISK_LIMITS);
   if(this.limits.allowShort)throw new Error("Short selling is not supported by paper exchange accounting yet. Disable allowShort to protect portfolio balances.");
@@ -55,7 +55,10 @@ export class PaperExchange {
  }
  processCandle(market:string,candle:Candle):PaperOrder[]{
   const symbol=normalizeMarketSymbol(market);
-  if(![candle.time,candle.open,candle.high,candle.low,candle.close,candle.volume].every(Number.isFinite)||candle.open<=0||candle.high<candle.open||candle.high<candle.close||candle.low>candle.open||candle.low>candle.close||candle.low<=0||candle.volume<0)throw new Error("Invalid paper exchange candle.");
+  validateCandles([candle]);
+  const previousTime=this.lastCandleTimes.get(symbol);
+  if(previousTime!==undefined&&candle.time<=previousTime)throw new Error("Paper exchange candles must have strictly increasing timestamps per market.");
+  this.lastCandleTimes.set(symbol,candle.time);
   this.lastPrices.set(symbol,candle.close);const changed:PaperOrder[]=[];
   for(const order of this.orders.values()){
    if(order.market!==symbol||!["open","partially_filled"].includes(order.status))continue;
