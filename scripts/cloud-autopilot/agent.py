@@ -411,7 +411,7 @@ def tool_recovery_hint(name: str, error_type: str, error_message: str) -> str:
     return "Fallback: choose a different safe tool/action once. If the same blocker persists, preserve the checkpoint and stop."
 
 
-def write_file(args: dict) -> dict:
+def write_file(args: dict, *, _preloaded_old: bytes | None = None) -> dict:
     global WRITE_COUNT, WRITTEN_BYTES
     raw, content, expected = args.get("path"), normalize_write_content(args.get("content")), args.get("expected_sha256")
     encoded = content.encode("utf-8")
@@ -427,8 +427,11 @@ def write_file(args: dict) -> dict:
     if path.exists():
         try:
             old_mode = path.stat().st_mode & 0o777
-            with path.open("rb") as handle:
-                old = handle.read(MAX_FILE_BYTES + 1)
+            if _preloaded_old is not None:
+                old = _preloaded_old
+            else:
+                with path.open("rb") as handle:
+                    old = handle.read(MAX_FILE_BYTES + 1)
         except FileNotFoundError as error:
             raise ValueError("File disappeared before compare-before-write") from error
         if len(old) > MAX_FILE_BYTES:
@@ -477,7 +480,8 @@ def write_file(args: dict) -> dict:
     return {"path": raw, "sha256": digest, "created": old is None, "bytes_written": len(encoded)}
 
 def edit_file(args: dict) -> dict:
-    """Apply an exact, cardinality-checked replacement using the normal write guards."""
+    """Apply a guarded replacement without charging hidden internal reads to model read quotas."""
+    global INTERNAL_EDIT_READS, INTERNAL_EDIT_READ_BYTES
     raw_path = args.get("path")
     old_text = args.get("old_text")
     new_text = args.get("new_text")
@@ -489,14 +493,33 @@ def edit_file(args: dict) -> dict:
         raise ValueError("new_text must be UTF-8 text")
     if isinstance(expected_replacements, bool) or not isinstance(expected_replacements, int) or expected_replacements < 1:
         raise ValueError("expected_replacements must be a positive integer")
-    current = read_file({"path": raw_path})
-    if expected_sha256 != current["sha256"]:
+    path = safe_path(raw_path, writing=True)
+    try:
+        with path.open("rb") as handle:
+            current_bytes = handle.read(MAX_FILE_BYTES + 1)
+    except FileNotFoundError as error:
+        raise ValueError("File disappeared before compare-before-edit") from error
+    INTERNAL_EDIT_READS += 1
+    INTERNAL_EDIT_READ_BYTES += len(current_bytes)
+    if len(current_bytes) > MAX_FILE_BYTES or b"\\0" in current_bytes:
+        raise ValueError("File is too large or binary")
+    try:
+        current_text = current_bytes.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError("Project file is not valid UTF-8 text") from error
+    if looks_secret(current_text):
+        raise ValueError("Potential secret detected; file withheld")
+    current_sha256 = hashlib.sha256(current_bytes).hexdigest()
+    if expected_sha256 != current_sha256:
         raise ValueError("Compare-before-edit failed: file SHA-256 changed; reread before retrying")
-    matches = current["content"].count(old_text)
+    matches = current_text.count(old_text)
     if matches != expected_replacements:
         raise ValueError(f"Expected exactly {expected_replacements} replacement match(es), found {matches}")
-    updated = current["content"].replace(old_text, new_text, expected_replacements)
-    result = write_file({"path": raw_path, "content": updated, "expected_sha256": expected_sha256})
+    updated = current_text.replace(old_text, new_text, expected_replacements)
+    result = write_file(
+        {"path": raw_path, "content": updated, "expected_sha256": expected_sha256},
+        _preloaded_old=current_bytes,
+    )
     result["replacements"] = matches
     return result
 
@@ -542,7 +565,7 @@ def run_check(args: dict, report: dict | None = None) -> dict:
         result = subprocess.run(commands[name], cwd=ROOT, env=safe_env, text=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 timeout=timeout_seconds, check=False)
-        output = result.stdout[-14000:]
+        output = result.stdout[-60000:] if result.returncode == 0 else result.stdout[-14000:]
         outcome = {"check": name, "success": result.returncode == 0,
                    "exit_code": result.returncode, "output": output}
     except subprocess.TimeoutExpired as error:
@@ -1241,6 +1264,8 @@ def call_model(messages: list, report: dict) -> dict:
             "reserved_neurons": round(float(reservation), 4),
             "actual_prompt_tokens": None,
             "actual_completion_tokens": None,
+            "finish_reason": None,
+            "provider_usage_numeric_fields": {},
             "usage_source": "pending",
         }
         history = TOKEN_USAGE.setdefault("request_accounting", [])
@@ -1349,6 +1374,16 @@ def call_model(messages: list, report: dict) -> dict:
             usage = result.get("usage") or payload.get("usage") or {}
             if not isinstance(usage, dict):
                 usage = {}
+            finish_reason = choices[0].get("finish_reason")
+            accounting["finish_reason"] = finish_reason[:80] if isinstance(finish_reason, str) else None
+            accounting["provider_usage_numeric_fields"] = {
+                str(key)[:80]: value for key, value in usage.items()
+                if isinstance(key, str) and isinstance(value, (int, float))
+                and not isinstance(value, bool) and math.isfinite(float(value))
+                and abs(float(value)) <= 100_000_000_000
+            }
+            if accounting["finish_reason"] == "length":
+                report["completion_truncation_count"] = int(report.get("completion_truncation_count", 0)) + 1
             raw_prompt_tokens = usage.get("prompt_tokens")
             raw_completion_tokens = usage.get("completion_tokens")
             valid_usage = (
@@ -1371,7 +1406,8 @@ def call_model(messages: list, report: dict) -> dict:
             settle_neuron_usage(reservation, billed_prompt, billed_completion)
             accounting["actual_prompt_tokens"] = billed_prompt
             accounting["actual_completion_tokens"] = billed_completion
-            accounting["actual_neurons"] = round(estimate_neurons(billed_prompt, billed_completion), 4)
+            accounting["computed_neurons"] = round(estimate_neurons(billed_prompt, billed_completion), 4)
+            accounting["billing_measurement"] = "computed_estimate_not_provider_invoice"
             accounting["usage_source"] = TOKEN_USAGE["usage_source"]
             if valid_usage:
                 accounting["provider_cached_prompt_tokens"] = provider_cached_tokens(usage)
@@ -1595,6 +1631,10 @@ def main() -> int:
             if not calls:
                 report["status"] = "turn_limit"
                 report["summary"] = (message.get("content") or "Model ended without invoking finish; checkpointing for a bounded resume.")[:4000]
+                messages.append({
+                    "role": "user",
+                    "content": "Continue the same engineering task from the saved state. Do not repeat completed work; use the finish tool only after all required checks and completion gates pass.",
+                })
                 report["checkpoint_saved"] = True
                 save_checkpoint(messages, report, event_kind="model_returned_without_tool")
                 break
@@ -1754,6 +1794,12 @@ def main() -> int:
         report["search_calls"] = SEARCH_CALLS
         report["repo_inspections"] = REPO_INSPECTIONS
         report["file_read_calls"] = FILE_READ_CALLS
+        report["internal_edit_reads"] = {"calls": INTERNAL_EDIT_READS, "bytes": INTERNAL_EDIT_READ_BYTES}
+        report["tool_counts_by_name"] = {
+            name: sum(1 for item in TOOL_HISTORY if item.get("tool") == name)
+            for name in sorted({item.get("tool") for item in TOOL_HISTORY if isinstance(item, dict) and isinstance(item.get("tool"), str)})
+        }
+        report["set_plan_calls"] = report["tool_counts_by_name"].get("set_plan", 0)
         report["open_source_file_reads"] = OPEN_SOURCE_FILE_READS
         report["list_files_calls"] = int(LIST_FILES_CALLED)
         report["tool_history"] = TOOL_HISTORY[-36:]
@@ -1768,7 +1814,8 @@ def main() -> int:
             ),
             "budget_source": "optional_local_override" if DAILY_NEURON_BUDGET else "provider_enforced",
             "account_usage_is_shared": True,
-            "account_level_exact_neurons_available": False
+            "account_level_exact_neurons_available": False,
+            "measurement": "computed estimate from token counts; not account-level provider billing"
         }
         save_usage_ledger()
         REPORT.parent.mkdir(parents=True, exist_ok=True)
