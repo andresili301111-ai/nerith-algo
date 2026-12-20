@@ -55,7 +55,7 @@ jobs:
                 cloud=true ;;
             esac
             case "$file" in
-              src/*|public/*|index.html|package.json|package-lock.json|vite.config.*|tsconfig*.json|playwright.config.*|tests/*|scripts/*)
+              src/*|public/*|index.html|package.json|package-lock.json|vite.config.*|tsconfig*.json|playwright.config.*|tests/*.spec.ts|scripts/doctor.mjs|scripts/check-bundle-size.mjs)
                 web=true ;;
             esac
           done <<< "$changed"
