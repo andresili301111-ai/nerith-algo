@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -78,6 +80,46 @@ class CloudAutopilotWorkflowContractTests(unittest.TestCase):
         }
         with self.assertRaisesRegex(ValueError, "post-plan read counter"):
             durable_state.validate_checkpoint(payload, agent.CHECKPOINT_VERSION)
+
+    def test_legacy_checkpoint_with_existing_plan_migrates_to_implementation(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            checkpoint = Path(temp) / "checkpoint.json"
+            payload = {
+                "version": agent.CHECKPOINT_VERSION,
+                "messages": [
+                    {"role": "system", "content": "system"},
+                    {"role": "user", "content": "continue implementation"},
+                ],
+                "report": {
+                    "tool_calls": 8,
+                    "plan": [{
+                        "id": "A",
+                        "description": "Implement the planned feature",
+                        "status": "in_progress",
+                        "depends_on": [],
+                    }],
+                    "phase_state": {
+                        "phase": "discovery",
+                        "sequence": 1,
+                        "history": [{
+                            "sequence": 1,
+                            "from": "planning",
+                            "to": "discovery",
+                            "reason": "list_files: completed",
+                            "timestamp": "2026-12-20T17:46:15Z",
+                        }],
+                    },
+                },
+            }
+            checkpoint.write_text(json.dumps(payload), encoding="utf-8")
+            from unittest.mock import patch
+
+            with patch.object(agent, "CHECKPOINT", checkpoint):
+                messages, restored = agent.load_checkpoint()
+
+        self.assertEqual(messages[1]["content"], "continue implementation")
+        self.assertEqual(restored["phase_state"]["phase"], "implementation")
+        self.assertEqual(restored["post_plan_read_only_tools"], agent.MAX_POST_PLAN_READ_ONLY_TOOLS)
 
     def test_workflow_summary_is_bounded_and_omits_large_histories(self) -> None:
         report = {

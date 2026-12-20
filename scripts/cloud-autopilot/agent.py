@@ -1679,6 +1679,19 @@ def load_checkpoint() -> tuple[list | None, dict | None]:
         messages, report = validate_checkpoint(payload, CHECKPOINT_VERSION)
         if report.get("model") not in (None, MODEL):
             raise ValueError("Checkpoint model does not match the configured Cloudflare model")
+        phase_state = report.get("phase_state")
+        if (report.get("plan") and isinstance(phase_state, dict)
+                and phase_state.get("phase") in {"planning", "discovery"}):
+            # Migrate legacy checkpoints created before set_plan advanced the phase.
+            report["phase_state"] = transition_phase(
+                phase_state, "implementation", "resume checkpoint with an existing engineering plan"
+            )
+            # The legacy session already completed its discovery budget. Do not
+            # grant it another read batch merely because the new counter is absent.
+            report["post_plan_read_only_tools"] = max(
+                int(report.get("post_plan_read_only_tools", 0)),
+                MAX_POST_PLAN_READ_ONLY_TOOLS,
+            )
         return messages, report
     except (OSError, UnicodeError, ValueError, TypeError, RecursionError) as error:
         raise RuntimeError(f"Autopilot checkpoint validation failed; refusing unsafe resume: {error}") from error
