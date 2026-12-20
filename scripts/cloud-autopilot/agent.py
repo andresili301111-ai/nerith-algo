@@ -832,6 +832,32 @@ TOOLS = [
     {"type":"function","function":{"name":"finish","description":"Finish with a concise engineering report and limitations.","parameters":{"type":"object","properties":{"summary":{"type":"string"}},"required":["summary"],"additionalProperties":False}}},
 ]
 
+
+def active_tools() -> list[dict]:
+    """Send only tools that still have usable session capacity; keep finish always available."""
+    unavailable = set()
+    if LIST_FILES_CALLED:
+        unavailable.add("list_files")
+    if SEARCH_CALLS >= MAX_SEARCH_CALLS:
+        unavailable.add("search_open_source")
+    if REPO_INSPECTIONS >= MAX_REPO_INSPECTIONS:
+        unavailable.add("inspect_open_source")
+    if (RESEARCH_CALLS >= MAX_RESEARCH_CALLS
+            or OPEN_SOURCE_FILE_READS >= MAX_OPEN_SOURCE_FILE_READS):
+        unavailable.add("read_open_source_file")
+    if (FILE_READ_CALLS >= MAX_FILE_READ_CALLS
+            or FILE_READ_ATTEMPTS >= MAX_FILE_READ_ATTEMPTS):
+        unavailable.update({"read_file", "read_files"})
+    if WRITE_COUNT >= MAX_WRITES or WRITTEN_BYTES >= MAX_TOTAL_WRITTEN:
+        unavailable.update({"write_file", "edit_file"})
+    return [
+        item for item in TOOLS
+        if isinstance(item, dict)
+        and isinstance(item.get("function"), dict)
+        and item["function"].get("name") not in unavailable
+    ]
+
+
 class QuotaExhausted(RuntimeError):
     """The account's Workers AI usage or billing allowance is unavailable."""
 
@@ -1283,14 +1309,16 @@ def call_model(messages: list, report: dict) -> dict:
         "history_chars": sum(len(str(item.get("content", ""))) for item in request_messages[2:]),
         "tool_result_chars": sum(len(str(item.get("content", ""))) for item in request_messages
                                  if item.get("role") == "tool"),
-        "tool_schema_bytes": len(json.dumps(TOOLS, ensure_ascii=False, separators=(",", ":")).encode("utf-8")),
+        "tool_schema_bytes": len(json.dumps(active_tools(), ensure_ascii=False, separators=(",", ":")).encode("utf-8")),
+        "active_tool_count": len(active_tools()),
         "context_chars_saved": int(context_stats.get("chars_saved", 0)),
         "normalized_json_duplicates": int(context_stats.get("normalized_json_duplicates", 0)),
         "file_duplicates": int(context_stats.get("file_duplicates", 0)),
         "superseded_check_outputs": int(context_stats.get("superseded_check_outputs", 0)),
         **request_composition(request_messages),
     }
-    payload_body = {"model": MODEL, "messages": request_messages, "tools": TOOLS,
+    available_tools = active_tools()
+    payload_body = {"model": MODEL, "messages": request_messages, "tools": available_tools,
                     "tool_choice": "auto", "parallel_tool_calls": False,
                     "max_completion_tokens": MAX_COMPLETION_TOKENS, "temperature": 0.12}
     preliminary = json.dumps(payload_body, separators=(",", ":"), ensure_ascii=False).encode()
