@@ -2011,6 +2011,7 @@ def main() -> int:
             previous_completion_limit = MAX_COMPLETION_TOKENS
 
             def invoke_specialist(role, specialist_messages):
+                global MAX_COMPLETION_TOKENS
                 enforce_time_budget()
                 MAX_COMPLETION_TOKENS = min(previous_completion_limit, 500)
                 try:
