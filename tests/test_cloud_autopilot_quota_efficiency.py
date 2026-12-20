@@ -37,7 +37,7 @@ class CloudAutopilotQuotaEfficiencyTests(unittest.TestCase):
         original_usage = dict(agent.TOKEN_USAGE)
         try:
             agent.DAILY_NEURON_BUDGET = 1000
-            agent.TOKEN_USAGE["estimated_neurons"] = 900.0
+            agent.TOKEN_USAGE["estimated_neurons"] = 970.0
             allowed = agent.completion_budget(1000)
             self.assertGreaterEqual(allowed, 64)
             self.assertLess(allowed, agent.MAX_COMPLETION_TOKENS)
