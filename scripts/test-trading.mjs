@@ -10,12 +10,13 @@ async function loadModule(relativePath) {
   return import(`data:text/javascript;base64,${source}`);
 }
 
-const [indicators, exchangeModule, strategyModule, backtest, botRuntimeModule] = await Promise.all([
+const [indicators, exchangeModule, strategyModule, backtest, botRuntimeModule, bybitModule] = await Promise.all([
   loadModule("../src/core/trading/indicators.ts"),
   loadModule("../src/core/trading/paper-exchange.ts"),
   loadModule("../src/core/trading/strategy-runtime.ts"),
   loadModule("../src/features/backtesting/engine.ts"),
   loadModule("../src/core/trading/bot-runtime.ts"),
+  loadModule("../src/core/trading/providers/bybit.ts"),
 ]);
 
 const tests = [
@@ -95,12 +96,69 @@ const tests = [
     ];
     assert.throws(() => backtest.runSmaCrossoverBacktest(candles, { startingCapital: 1000, fastPeriod: 1, slowPeriod: 2, feePct: 0.1, slippagePct: 0.1 }), /Invalid timestamp/);
   }],
+
+  ["Bybit public history paginates backwards and returns chronological candles", async () => {
+    const interval = 60_000;
+    const base = Math.floor(1_700_000_000_000 / interval) * interval;
+    const now = base + 1002 * interval;
+    const firstPage = Array.from({ length: 1000 }, (_, index) => [
+      String(base + (1000 - index) * interval), "100", "102", "99", "101", "12", "1212",
+    ]);
+    let calls = 0;
+    const fetcher = async (url) => {
+      const parsed = new URL(url);
+      assert.equal(parsed.searchParams.get("category"), "spot");
+      assert.equal(parsed.searchParams.get("symbol"), "BTCUSDT");
+      assert.equal(parsed.searchParams.get("interval"), "1");
+      if (calls === 0) {
+        assert.equal(parsed.searchParams.get("limit"), "1000");
+        assert.equal(Number(parsed.searchParams.get("end")), base + 1001 * interval - 1);
+        calls += 1;
+        return new Response(JSON.stringify({ retCode: 0, result: { list: firstPage } }), { status: 200 });
+      }
+      assert.equal(parsed.searchParams.get("limit"), "1");
+      // Bybit end is inclusive: the candle opening at `base` is covered through the end of that interval.
+      assert.equal(Number(parsed.searchParams.get("end")), base + interval - 1);
+      calls += 1;
+      return new Response(JSON.stringify({ retCode: 0, result: { list: [[String(base), "100", "102", "99", "101", "12", "1212"]] } }), { status: 200 });
+    };
+    const provider = new bybitModule.BybitPublicMarketData("spot", fetcher, "https://api.bybit.com", () => now);
+    const candles = await provider.fetchCandles("BTC/USDT", "1m", base, 1001);
+    assert.equal(calls, 2);
+    assert.equal(candles.length, 1001);
+    assert.equal(candles[0].time, base);
+    assert.equal(candles.at(-1).time, base + 1000 * interval);
+  }],
+  ["Bybit public history excludes a still-forming candle", async () => {
+    const interval = 60_000;
+    const base = Math.floor(1_700_000_000_000 / interval) * interval;
+    const fetcher = async () => new Response(JSON.stringify({
+      retCode: 0,
+      result: { list: [
+        [String(base + interval), "100", "102", "99", "101", "12", "1212"],
+        [String(base), "100", "102", "99", "101", "12", "1212"],
+      ] },
+    }), { status: 200 });
+    const provider = new bybitModule.BybitPublicMarketData("spot", fetcher, "https://api.bybit.com", () => base + interval + 30_000);
+    const candles = await provider.fetchCandles("BTC/USDT", "1m", base, 2);
+    assert.equal(candles.length, 1);
+    assert.equal(candles[0].time, base);
+  }],
+  ["Bybit public history reports rate limits without retry storms", async () => {
+    const base = 1_700_000_000_000;
+    const fetcher = async () => new Response(JSON.stringify({ retCode: 10006, retMsg: "rate limit" }), { status: 200 });
+    const provider = new bybitModule.BybitPublicMarketData("linear", fetcher, "https://api.bybit.com", () => base + 10_000_000);
+    await assert.rejects(
+      () => provider.fetchCandles("ETH/USDT", "5m", base, 50),
+      /rate-limited or temporarily unavailable/,
+    );
+  }],
 ];
 
 let failures = 0;
 for (const [name, run] of tests) {
   try {
-    run();
+    await run();
     process.stdout.write(`PASS ${name}\n`);
   } catch (error) {
     failures += 1;
