@@ -240,7 +240,8 @@ def optimize_tool_results(
         "duplicate_tool_results": 0, "duplicate_bytes_saved": 0,
         "normalized_json_duplicates": 0,
         "file_duplicates": 0, "file_duplicate_bytes_saved": 0,
-        "superseded_check_outputs": 0, "superseded_check_bytes_saved": 0,\n        "successful_check_outputs_truncated": 0, "successful_check_chars_saved": 0,
+        "superseded_check_outputs": 0, "superseded_check_bytes_saved": 0,
+        "successful_check_outputs_truncated": 0, "successful_check_chars_saved": 0,
     }
     if not isinstance(messages, list):
         return messages, stats
@@ -303,7 +304,8 @@ def optimize_tool_results(
         stats["messages_after"] = len(messages)
         for key in ("duplicate_tool_results", "duplicate_bytes_saved", "normalized_json_duplicates",
                     "file_duplicates", "file_duplicate_bytes_saved", "superseded_check_outputs",
-                    "superseded_check_bytes_saved", "successful_check_outputs_truncated",\n                    "successful_check_chars_saved"):
+                    "superseded_check_bytes_saved", "successful_check_outputs_truncated",
+                    "successful_check_chars_saved"):
             stats[key] = 0
         return messages, stats
     stats["messages_after"] = len(optimized)
