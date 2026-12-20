@@ -10,6 +10,12 @@ const checks = [
     hint: "Check TypeScript errors and Vite production-build output.",
   },
   {
+    name: "Trading logic regression tests",
+    command: npm,
+    args: ["run", "test:trading"],
+    hint: "Check trading indicators, risk limits, paper-order reservations, strategy signals, and backtest validation.",
+  },
+  {
     name: "Compressed bundle budget",
     command: npm,
     args: ["run", "check:bundle"],
