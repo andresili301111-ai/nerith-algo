@@ -67,20 +67,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          PREVIOUS_RUN_ID="$(gh run list --workflow cloud-autopilot.yml --repo "$GITHUB_REPOSITORY" --status completed --limit 20 --json databaseId --jq ".[] | select(.databaseId != $GITHUB_RUN_ID) | .databaseId" | head -n 1)"
-          if [ -z "$PREVIOUS_RUN_ID" ]; then
+          PREVIOUS_RUN_IDS="$(gh run list --workflow cloud-autopilot.yml --repo "$GITHUB_REPOSITORY" --status completed --limit 20 --json databaseId --jq ".[] | select(.databaseId != $GITHUB_RUN_ID) | .databaseId")"
+          if [ -z "$PREVIOUS_RUN_IDS" ]; then
             echo "No previous completed Autopilot run; starting a fresh daily usage ledger."
             exit 0
           fi
           mkdir -p "$RUNNER_TEMP/nerith-daily-usage"
-          if gh run download "$PREVIOUS_RUN_ID" --repo "$GITHUB_REPOSITORY" --name nerith-autopilot-usage-ledger --dir "$RUNNER_TEMP/nerith-daily-usage"; then
-            if [ -s "$RUNNER_TEMP/nerith-daily-usage/usage-ledger.json" ]; then
-              cp "$RUNNER_TEMP/nerith-daily-usage/usage-ledger.json" "$RUNNER_TEMP/nerith-autopilot-usage.json"
-              echo "Restored the previous usage ledger; the agent validates its UTC date and model before use."
+          while IFS= read -r PREVIOUS_RUN_ID; do
+            [ -n "$PREVIOUS_RUN_ID" ] || continue
+            rm -rf "$RUNNER_TEMP/nerith-daily-usage"
+            mkdir -p "$RUNNER_TEMP/nerith-daily-usage"
+            if gh run download "$PREVIOUS_RUN_ID" --repo "$GITHUB_REPOSITORY" --name nerith-autopilot-usage-ledger --dir "$RUNNER_TEMP/nerith-daily-usage" 2>/dev/null; then
+              if [ -s "$RUNNER_TEMP/nerith-daily-usage/usage-ledger.json" ]; then
+                cp "$RUNNER_TEMP/nerith-daily-usage/usage-ledger.json" "$RUNNER_TEMP/nerith-autopilot-usage.json"
+                echo "Restored the latest available usage ledger from run $PREVIOUS_RUN_ID; the agent validates its UTC date and model before use."
+                break
+              fi
             fi
-          else
-            echo "No prior usage ledger artifact was available; the agent will initialize a new ledger."
-          fi
+          done <<< "$PREVIOUS_RUN_IDS"
 
       - name: Restore a previous quota checkpoint
         id: restore
