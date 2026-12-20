@@ -109,6 +109,9 @@ FILE_READ_CALLS = 0
 INTERNAL_EDIT_READS = 0
 INTERNAL_EDIT_READ_BYTES = 0
 OPEN_SOURCE_FILE_READS = 0
+GITHUB_CACHE_HITS = 0
+GITHUB_CACHE_MISSES = 0
+GITHUB_CACHE_TTL_SECONDS = 6 * 60 * 60
 READ_FILE_CACHE: dict[str, dict] = {}
 TOOL_HISTORY: list[dict] = []
 LIST_FILES_CALLED = False
@@ -573,9 +576,38 @@ def run_checks(args: dict, report: dict | None = None) -> dict:
             "failed": [item["check"] for item in results if not item["success"]]}
 
 def github_get(path: str) -> dict:
+    """Fetch public GitHub metadata with a bounded per-workflow disk cache."""
+    global GITHUB_CACHE_HITS, GITHUB_CACHE_MISSES
     if (not isinstance(path, str) or not path.startswith("/") or ".." in path
             or "\\" in path or "\x00" in path or "#" in path or len(path) > 2000):
         raise ValueError("Invalid GitHub API path")
+    cache_root_raw = os.environ.get("NERITH_GITHUB_CACHE_PATH", "").strip()
+    cache_file = None
+    if cache_root_raw:
+        try:
+            cache_root = pathlib.Path(cache_root_raw)
+            if not cache_root.is_symlink():
+                cache_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+                if cache_root.is_dir():
+                    cache_file = cache_root / (hashlib.sha256(path.encode("utf-8")).hexdigest() + ".json")
+        except OSError:
+            cache_file = None
+    now = time.time()
+    if cache_file is not None and not cache_file.is_symlink() and cache_file.is_file():
+        try:
+            if cache_file.stat().st_size <= 1_600_000:
+                with cache_file.open("rb") as handle:
+                    cached = _strict_json_loads(handle.read(1_600_001))
+                fetched_at = cached.get("fetched_at") if isinstance(cached, dict) else None
+                cached_payload = cached.get("payload") if isinstance(cached, dict) else None
+                if (isinstance(fetched_at, (int, float)) and not isinstance(fetched_at, bool)
+                        and math.isfinite(float(fetched_at)) and 0 <= now - fetched_at <= GITHUB_CACHE_TTL_SECONDS
+                        and isinstance(cached_payload, dict)):
+                    GITHUB_CACHE_HITS += 1
+                    return cached_payload
+        except (OSError, ValueError, TypeError, RecursionError):
+            pass
+    GITHUB_CACHE_MISSES += 1
     request = urllib.request.Request("https://api.github.com" + path, headers={
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
@@ -591,6 +623,12 @@ def github_get(path: str) -> dict:
         raise ValueError("GitHub API returned malformed JSON") from error
     if not isinstance(payload, dict):
         raise ValueError("GitHub API returned a non-object response")
+    if cache_file is not None:
+        try:
+            atomic_write_json(cache_file, {"fetched_at": now, "payload": payload})
+        except (OSError, TypeError, ValueError):
+            # Cache failure must never break otherwise successful research.
+            pass
     return payload
 
 def _github_text(value, limit: int = 500) -> str:
@@ -1851,6 +1889,7 @@ def main() -> int:
                               for key, value in args.items()
                               if key in {"path", "name", "query", "full_name"}}
                 history_item = {"tool": name, "input": safe_input, "success": not failed}
+                report["github_cache"] = {"hits": GITHUB_CACHE_HITS, "misses": GITHUB_CACHE_MISSES}
                 if not failed and name in {"read_file", "read_files"}:
                     file_items = [output] if name == "read_file" else output.get("files", [])
                     if isinstance(file_items, list):
