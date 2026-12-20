@@ -32,6 +32,49 @@ class CloudAutopilotQuotaEfficiencyTests(unittest.TestCase):
         ).encode("utf-8"))
         self.assertEqual(agent.estimate_completion_tokens(message), (encoded_size + 2) // 3)
 
+    def test_neuron_reservation_is_charged_before_outbound_attempt(self) -> None:
+        original_budget = agent.DAILY_NEURON_BUDGET
+        original_usage = dict(agent.TOKEN_USAGE)
+        try:
+            agent.DAILY_NEURON_BUDGET = 1000
+            agent.TOKEN_USAGE["estimated_neurons"] = 0.0
+            expected = agent.estimate_neurons(10_000, 1200)
+            reserved = agent.reserve_neuron_usage(10_000, 1200)
+            self.assertAlmostEqual(reserved, expected)
+            self.assertAlmostEqual(agent.TOKEN_USAGE["estimated_neurons"], expected)
+        finally:
+            agent.DAILY_NEURON_BUDGET = original_budget
+            agent.TOKEN_USAGE.clear()
+            agent.TOKEN_USAGE.update(original_usage)
+
+    def test_unknown_network_outcome_reservation_can_be_settled_or_released(self) -> None:
+        original_usage = dict(agent.TOKEN_USAGE)
+        try:
+            agent.TOKEN_USAGE["estimated_neurons"] = 0.0
+            reserved = agent.reserve_neuron_usage(10_000, 1200)
+            actual = agent.estimate_neurons(8_000, 100)
+            agent.settle_neuron_usage(reserved, 8_000, 100)
+            self.assertAlmostEqual(agent.TOKEN_USAGE["estimated_neurons"], actual)
+            agent.TOKEN_USAGE["estimated_neurons"] = reserved
+            agent.release_neuron_reservation(reserved)
+            self.assertEqual(agent.TOKEN_USAGE["estimated_neurons"], 0.0)
+        finally:
+            agent.TOKEN_USAGE.clear()
+            agent.TOKEN_USAGE.update(original_usage)
+
+    def test_neuron_reservation_cannot_cross_daily_budget(self) -> None:
+        original_budget = agent.DAILY_NEURON_BUDGET
+        original_usage = dict(agent.TOKEN_USAGE)
+        try:
+            agent.DAILY_NEURON_BUDGET = 10
+            agent.TOKEN_USAGE["estimated_neurons"] = 9.0
+            with self.assertRaises(agent.QuotaBudgetReached):
+                agent.reserve_neuron_usage(100_000, 1200)
+        finally:
+            agent.DAILY_NEURON_BUDGET = original_budget
+            agent.TOKEN_USAGE.clear()
+            agent.TOKEN_USAGE.update(original_usage)
+
     def test_budget_preflight_reserves_input_and_caps_output(self) -> None:
         original_budget = agent.DAILY_NEURON_BUDGET
         original_usage = dict(agent.TOKEN_USAGE)
