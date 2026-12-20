@@ -31,7 +31,7 @@ CHECKPOINT = pathlib.Path(os.environ.get("NERITH_CHECKPOINT_PATH", "/tmp/nerith-
 EVENT_LOG = pathlib.Path(os.environ.get("NERITH_EVENT_LOG_PATH", str(CHECKPOINT.with_suffix(".events.jsonl"))))
 CHECKPOINT_VERSION = 1
 TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0, "estimated_prompt_tokens": 0,
-               "estimated_neurons": 0.0, "requests": 0, "usage_source": "pending"}
+               "estimated_neurons": 0.0, "requests": 0, "usage_source": "pending", "provider_quota_exhausted": False}
 MAX_PROMPT_TOOL_CYCLES = 3
 MAX_COMPLETION_TOKENS = 1200
 MAX_PROVIDER_ATTEMPTS = 5
@@ -826,6 +826,20 @@ def estimate_neurons(prompt_tokens: int, completion_tokens: int) -> float:
     return (prompt_tokens * MODEL_INPUT_NEURONS_PER_MILLION
             + completion_tokens * MODEL_OUTPUT_NEURONS_PER_MILLION) / 1_000_000
 
+def estimate_prompt_tokens(payload: bytes) -> int:
+    """Conservative preflight estimate from UTF-8 bytes, including tool schemas."""
+    if not isinstance(payload, bytes) or not payload:
+        raise ValueError("Serialized model request must be non-empty bytes")
+    # Character-count / 4 underestimates non-ASCII prompts (notably Russian).
+    # Three UTF-8 bytes per token is deliberately conservative for budget gating.
+    return max(1, math.ceil(len(payload) / 3))
+
+
+def estimate_completion_tokens(message: dict) -> int:
+    """Conservative fallback when the provider omits token usage metadata."""
+    encoded = json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return max(1, math.ceil(len(encoded) / 3))
+
 
 def load_usage_ledger() -> None:
     """Restore same-UTC-day usage accumulated by earlier iterations in this job."""
@@ -834,7 +848,7 @@ def load_usage_ledger() -> None:
     if USAGE_LEDGER.is_symlink():
         TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0,
                        "estimated_prompt_tokens": 0, "estimated_neurons": 0.0,
-                       "requests": 0, "usage_source": "pending"}
+                       "requests": 0, "usage_source": "pending", "provider_quota_exhausted": False}
         save_usage_ledger()
         return
     if USAGE_LEDGER.is_file():
@@ -859,15 +873,19 @@ def load_usage_ledger() -> None:
                 source = saved.get("usage_source", "pending")
                 if not isinstance(source, str) or len(source) > 64:
                     raise ValueError("Invalid usage ledger source")
+                quota_exhausted = saved.get("provider_quota_exhausted", False)
+                if not isinstance(quota_exhausted, bool):
+                    raise ValueError("Invalid provider quota lock")
                 restored["estimated_neurons"] = float(neurons)
                 restored["usage_source"] = source
+                restored["provider_quota_exhausted"] = quota_exhausted
                 TOKEN_USAGE.update(restored)
                 return
         except (OSError, ValueError, TypeError, AttributeError, OverflowError, RecursionError):
             pass
     TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0,
                    "estimated_prompt_tokens": 0, "estimated_neurons": 0.0,
-                   "requests": 0, "usage_source": "pending"}
+                   "requests": 0, "usage_source": "pending", "provider_quota_exhausted": False}
     save_usage_ledger()
 
 
@@ -895,6 +913,28 @@ def completion_budget(prompt_tokens: int) -> int:
     if allowed < 64:
         raise QuotaBudgetReached("Insufficient safe Neuron budget for a useful model completion.")
     return min(MAX_COMPLETION_TOKENS, allowed)
+
+def reserve_neuron_usage(prompt_tokens: int, completion_tokens: int) -> float:
+    """Reserve the worst-case cost before sending; unknown network outcomes stay charged."""
+    reservation = estimate_neurons(prompt_tokens, completion_tokens)
+    spent = float(TOKEN_USAGE.get("estimated_neurons", 0.0))
+    if DAILY_NEURON_BUDGET > 0 and spent + reservation > DAILY_NEURON_BUDGET + 1e-9:
+        raise QuotaBudgetReached("Daily Neuron budget would be exceeded by this inference attempt.")
+    TOKEN_USAGE["estimated_neurons"] = round(spent + reservation, 4)
+    return reservation
+
+
+def settle_neuron_usage(reservation: float, prompt_tokens: int, completion_tokens: int) -> None:
+    """Replace a conservative reservation with provider usage or a conservative fallback."""
+    actual = estimate_neurons(prompt_tokens, completion_tokens)
+    spent = float(TOKEN_USAGE.get("estimated_neurons", 0.0))
+    TOKEN_USAGE["estimated_neurons"] = round(max(0.0, spent - reservation) + actual, 4)
+
+
+def release_neuron_reservation(reservation: float) -> None:
+    """Release a reservation only when the provider explicitly rejected inference."""
+    spent = float(TOKEN_USAGE.get("estimated_neurons", 0.0))
+    TOKEN_USAGE["estimated_neurons"] = round(max(0.0, spent - reservation), 4)
 
 
 def is_daily_quota_error(status: int, detail: str) -> bool:
@@ -1108,6 +1148,11 @@ def call_model(messages: list, report: dict) -> dict:
     # A long run may cross 00:00 UTC; refresh the ledger before every inference.
     load_usage_ledger()
     report["token_usage"] = TOKEN_USAGE
+    if TOKEN_USAGE.get("provider_quota_exhausted") is True:
+        raise QuotaExhausted(
+            "Cloudflare already rejected this account's inference quota earlier today; "
+            "Autopilot will not send another request until the UTC day resets."
+        )
     url = f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}/ai/v1/chat/completions"
     request_messages = compact_messages(messages, report)
     request_messages, context_stats = optimize_tool_results(request_messages)
@@ -1116,16 +1161,22 @@ def call_model(messages: list, report: dict) -> dict:
                     "tool_choice": "auto", "parallel_tool_calls": False,
                     "max_completion_tokens": MAX_COMPLETION_TOKENS, "temperature": 0.12}
     preliminary = json.dumps(payload_body, separators=(",", ":"), ensure_ascii=False).encode()
-    prompt_estimate = max(1, len(preliminary) // 4)
-    payload_body["max_completion_tokens"] = completion_budget(prompt_estimate)
-    encoded = json.dumps(payload_body, separators=(",", ":"), ensure_ascii=False).encode()
-    TOKEN_USAGE["estimated_prompt_tokens"] += prompt_estimate
-    request = urllib.request.Request(url, data=encoded, headers={
-        "Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json",
-        "Accept": "application/json", "User-Agent": "NERITH-Cloud-Autopilot",
-    }, method="POST")
+    prompt_estimate = estimate_prompt_tokens(preliminary)
 
     for attempt in range(MAX_PROVIDER_ATTEMPTS):
+        # Recalculate the output allowance after every uncertain failed attempt.
+        # A timed-out request may still have been processed and billed by the provider.
+        completion_limit = completion_budget(prompt_estimate)
+        payload_body["max_completion_tokens"] = completion_limit
+        encoded = json.dumps(payload_body, separators=(",", ":"), ensure_ascii=False).encode()
+        reservation = reserve_neuron_usage(prompt_estimate, completion_limit)
+        TOKEN_USAGE["estimated_prompt_tokens"] += prompt_estimate
+        TOKEN_USAGE["requests"] = int(TOKEN_USAGE.get("requests", 0)) + 1
+        save_usage_ledger()
+        request = urllib.request.Request(url, data=encoded, headers={
+            "Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json",
+            "Accept": "application/json", "User-Agent": "NERITH-Cloud-Autopilot",
+        }, method="POST")
         try:
             with urllib.request.urlopen(request, timeout=180) as response:
                 raw_response = response.read(2_000_000)
@@ -1147,12 +1198,17 @@ def call_model(messages: list, report: dict) -> dict:
                     "attempt": attempt + 1,
                 }
                 if category in ("daily_quota", "account_quota"):
+                    release_neuron_reservation(reservation)
+                    TOKEN_USAGE["provider_quota_exhausted"] = True
+                    save_usage_ledger()
                     record_provider_failure(report, diagnostic)
                     save_checkpoint(messages, report, event_kind="provider_quota_rejected")
                     raise QuotaExhausted(
                         f"Cloudflare Workers AI {category.replace('_', ' ')} rejected inference: {detail[:1000]}"
                     )
                 if category == "transient":
+                    release_neuron_reservation(reservation)
+                    save_usage_ledger()
                     provider_hint = provider_retry_after(response.headers)
                     delay = (
                         provider_hint if provider_hint is not None else min(
@@ -1232,13 +1288,9 @@ def call_model(messages: list, report: dict) -> dict:
                 TOKEN_USAGE["usage_source"] = "provider_token_usage"
             else:
                 billed_prompt = prompt_estimate
-                billed_completion = max(1, len(json.dumps(message, ensure_ascii=False)) // 4)
+                billed_completion = estimate_completion_tokens(message)
                 TOKEN_USAGE["usage_source"] = "byte_estimate_fallback"
-            TOKEN_USAGE["estimated_neurons"] = round(
-                float(TOKEN_USAGE.get("estimated_neurons", 0.0))
-                + estimate_neurons(billed_prompt, billed_completion), 4
-            )
-            TOKEN_USAGE["requests"] = int(TOKEN_USAGE.get("requests", 0)) + 1
+            settle_neuron_usage(reservation, billed_prompt, billed_completion)
             save_usage_ledger()
             report["token_usage"] = TOKEN_USAGE
             report.pop("provider_not_before_epoch", None)
@@ -1265,6 +1317,9 @@ def call_model(messages: list, report: dict) -> dict:
                 "attempt": attempt + 1,
             }
             if category in ("daily_quota", "account_quota"):
+                release_neuron_reservation(reservation)
+                TOKEN_USAGE["provider_quota_exhausted"] = True
+                save_usage_ledger()
                 record_provider_failure(report, diagnostic)
                 save_checkpoint(messages, report, event_kind="provider_quota_rejected")
                 raise QuotaExhausted(
@@ -1273,6 +1328,11 @@ def call_model(messages: list, report: dict) -> dict:
                 ) from error
 
             if category == "transient":
+                # A 429 rate-limit rejection is explicitly pre-inference; 408/425/5xx
+                # remain reserved because the provider may have processed the request.
+                if error.code == 429:
+                    release_neuron_reservation(reservation)
+                    save_usage_ledger()
                 retry_after = headers.get("retry-after")
                 provider_hint = provider_retry_after(error.headers)
                 delay = (
@@ -1296,6 +1356,9 @@ def call_model(messages: list, report: dict) -> dict:
                 time.sleep(delay)
                 continue
 
+            if 400 <= error.code < 500:
+                release_neuron_reservation(reservation)
+                save_usage_ledger()
             record_provider_failure(report, diagnostic)
             save_checkpoint(messages, report, event_kind="provider_fatal_http_error")
             raise RuntimeError(

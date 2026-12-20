@@ -3,8 +3,9 @@ export const DEFAULT_RISK_LIMITS:RiskLimits={maxOrderNotional:5_000,maxPositionN
 export function validateRiskLimits(limits:RiskLimits):RiskLimits{
  const numericKeys=["maxOrderNotional","maxPositionNotional","maxPortfolioDrawdownPct","maxOpenOrders"] as const;
  for(const key of numericKeys){const value=limits[key];if(!Number.isFinite(value)||value<=0)throw new Error(`Risk limit ${key} must be greater than zero.`);}
+ if(typeof limits.allowShort!=="boolean")throw new Error("allowShort must be a boolean.");
  if(limits.maxPortfolioDrawdownPct>100)throw new Error("Maximum drawdown cannot exceed 100%.");
- if(!Number.isInteger(limits.maxOpenOrders))throw new Error("Maximum open orders must be an integer.");
+ if(!Number.isSafeInteger(limits.maxOpenOrders))throw new Error("Maximum open orders must be an integer.");
  return {...limits};
 }
 export function calculatePositionSize(input:{equity:number;entryPrice:number;stopPrice:number;riskPct:number;feePct?:number}):number{
@@ -15,6 +16,7 @@ export function calculatePositionSize(input:{equity:number;entryPrice:number;sto
  return riskBudget/perUnitRisk;
 }
 export function checkOrderRisk(order:Pick<PaperOrder,"quantity"|"market"|"side">,price:number,openOrders:number,portfolio:PortfolioSnapshot,limits:RiskLimits):string|null{
+ if(!Number.isFinite(order.quantity)||order.quantity<=0)return "Order quantity must be greater than zero.";
  if(!Number.isFinite(price)||price<=0)return "A valid reference price is required.";
  const notional=order.quantity*price;
  if(notional>limits.maxOrderNotional)return "Order exceeds the maximum order notional.";

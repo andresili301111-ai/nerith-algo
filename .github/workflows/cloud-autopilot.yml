@@ -62,6 +62,30 @@ jobs:
       - name: Run Cloud Autopilot regression tests
         run: python3 -B -m unittest discover -s tests -p 'test_cloud_autopilot_*.py' -v
 
+      - name: Restore daily Neuron usage ledger
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          PREVIOUS_RUN_IDS="$(gh run list --workflow cloud-autopilot.yml --repo "$GITHUB_REPOSITORY" --status completed --limit 20 --json databaseId --jq ".[] | select(.databaseId != $GITHUB_RUN_ID) | .databaseId")"
+          if [ -z "$PREVIOUS_RUN_IDS" ]; then
+            echo "No previous completed Autopilot run; starting a fresh daily usage ledger."
+            exit 0
+          fi
+          mkdir -p "$RUNNER_TEMP/nerith-daily-usage"
+          while IFS= read -r PREVIOUS_RUN_ID; do
+            [ -n "$PREVIOUS_RUN_ID" ] || continue
+            rm -rf "$RUNNER_TEMP/nerith-daily-usage"
+            mkdir -p "$RUNNER_TEMP/nerith-daily-usage"
+            if gh run download "$PREVIOUS_RUN_ID" --repo "$GITHUB_REPOSITORY" --name nerith-autopilot-usage-ledger --dir "$RUNNER_TEMP/nerith-daily-usage" 2>/dev/null; then
+              if [ -s "$RUNNER_TEMP/nerith-daily-usage/usage-ledger.json" ]; then
+                cp "$RUNNER_TEMP/nerith-daily-usage/usage-ledger.json" "$RUNNER_TEMP/nerith-autopilot-usage.json"
+                echo "Restored the latest available usage ledger from run $PREVIOUS_RUN_ID; the agent validates its UTC date and model before use."
+                break
+              fi
+            fi
+          done <<< "$PREVIOUS_RUN_IDS"
+
       - name: Restore a previous quota checkpoint
         id: restore
         if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
@@ -167,7 +191,10 @@ jobs:
             echo "head_sha=$RESUME_HEAD_SHA" >> "$GITHUB_OUTPUT"
           fi
           cp "$RUNNER_TEMP/nerith-resume/checkpoint.json" "$RUNNER_TEMP/nerith-autopilot-checkpoint.json"
-          if [ -s "$RUNNER_TEMP/nerith-resume/usage-ledger.json" ]; then
+          # The latest daily ledger restored above is authoritative. Use the
+          # checkpoint's older embedded ledger only as a legacy fallback.
+          if [ -s "$RUNNER_TEMP/nerith-resume/usage-ledger.json" ] \
+              && [ ! -s "$RUNNER_TEMP/nerith-autopilot-usage.json" ]; then
             cp "$RUNNER_TEMP/nerith-resume/usage-ledger.json" "$RUNNER_TEMP/nerith-autopilot-usage.json"
           fi
           if [ -s "$RUNNER_TEMP/nerith-resume/events.jsonl" ]; then
@@ -175,7 +202,7 @@ jobs:
           fi
           echo "restored=true" >> "$GITHUB_OUTPUT"
 
-      - name: Run Cloud Autopilot until daily quota is exhausted
+      - name: Run Cloud Autopilot
         id: agent
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -292,7 +319,7 @@ jobs:
             fi
             ITERATION=$((ITERATION + 1))
             iteration="$ITERATION"
-            echo "Starting autonomous engineering iteration $iteration (continues until quota exhaustion or a safe stop condition)"
+            echo "Starting autonomous engineering iteration $iteration (provider quota and workflow safety limits remain active)"
             export NERITH_REPORT_PATH="$RUNNER_TEMP/nerith-autopilot-report-$iteration.json"
 
             if [ "$iteration" -eq 1 ] && [ -n "$ORIGINAL_TASK" ]; then
@@ -539,6 +566,23 @@ jobs:
           else
             echo "checkpoint_saved=false" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Prepare daily Neuron usage ledger artifact
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/nerith-usage-artifact"
+          if [ -s "$RUNNER_TEMP/nerith-autopilot-usage.json" ]; then
+            cp "$RUNNER_TEMP/nerith-autopilot-usage.json" "$RUNNER_TEMP/nerith-usage-artifact/usage-ledger.json"
+          fi
+
+      - name: Upload daily Neuron usage ledger
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nerith-autopilot-usage-ledger
+          path: ${{ runner.temp }}/nerith-usage-artifact/
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Validate completed iteration reports
         if: success()

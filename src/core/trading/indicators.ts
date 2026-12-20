@@ -1,4 +1,5 @@
 import type { Candle } from "./types";
+import { validateCandles } from "./market-data";
 
 export type IndicatorValue = number | null;
 function validPeriod(period:number, length:number):void {
@@ -27,7 +28,7 @@ export function rsi(values:number[],period=14):IndicatorValue[] {
  let gains=0,losses=0;
  for(let i=1;i<=period;i++){const d=values[i]-values[i-1];gains+=Math.max(0,d);losses+=Math.max(0,-d);}
  let avgGain=gains/period,avgLoss=losses/period;
- const value=()=>avgLoss===0?100:100-(100/(1+avgGain/avgLoss));
+ const value=()=>avgGain===0&&avgLoss===0?50:avgLoss===0?100:avgGain===0?0:100-(100/(1+avgGain/avgLoss));
  out[period]=value();
  for(let i=period+1;i<values.length;i++){const d=values[i]-values[i-1];avgGain=(avgGain*(period-1)+Math.max(0,d))/period;avgLoss=(avgLoss*(period-1)+Math.max(0,-d))/period;out[i]=value();}
  return out;
@@ -40,7 +41,7 @@ export function bollinger(values:number[],period=20,deviations=2):{middle:Indica
  return {middle,upper,lower};
 }
 export function atr(candles:Candle[],period=14):IndicatorValue[] {
- validPeriod(period,candles.length);const tr=candles.map((c,i)=>i===0?c.high-c.low:Math.max(c.high-c.low,Math.abs(c.high-candles[i-1].close),Math.abs(c.low-candles[i-1].close)));
+ const data=validateCandles(candles);validPeriod(period,data.length);const tr=data.map((c,i)=>i===0?c.high-c.low:Math.max(c.high-c.low,Math.abs(c.high-data[i-1].close),Math.abs(c.low-data[i-1].close)));
  const out:IndicatorValue[]=Array(candles.length).fill(null);let sum=0;
  for(let i=0;i<tr.length;i++){sum+=tr[i];if(i===period-1){out[i]=sum/period;break;}}
  if(period-1<tr.length){let previous=out[period-1] as number;for(let i=period;i<tr.length;i++){previous=(previous*(period-1)+tr[i])/period;out[i]=previous;}}
