@@ -44,7 +44,7 @@ def optimize_tool_results(
 
     stats["chars_before"] = _serialized_chars(messages)
     last_occurrence: dict[str, int] = {}
-    candidates: list[tuple[int, str, int]] = []
+    candidates: list[tuple[int, str, int, bool]] = []
 
     for index, message in enumerate(messages):
         if not isinstance(message, dict) or message.get("role") != "tool":
@@ -55,12 +55,23 @@ def optimize_tool_results(
         encoded = body.encode("utf-8")
         if len(encoded) < min_bytes:
             continue
-        digest = hashlib.sha256(encoded).hexdigest()
+        # Canonicalize valid JSON so key order and insignificant whitespace
+        # do not prevent safe duplicate detection. Keep exact text for others.
+        normalized = False
+        try:
+            parsed = json.loads(body)
+            canonical = json.dumps(
+                parsed, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            ).encode("utf-8")
+            normalized = canonical != encoded
+            digest = hashlib.sha256(b"json:" + canonical).hexdigest()
+        except (ValueError, TypeError, RecursionError):
+            digest = hashlib.sha256(b"text:" + encoded).hexdigest()
         last_occurrence[digest] = index
-        candidates.append((index, digest, len(encoded)))
+        candidates.append((index, digest, len(encoded), normalized))
 
-    replacements: dict[int, tuple[str, int]] = {}
-    for index, digest, byte_count in candidates:
+    replacements: dict[int, tuple[str, int, bool]] = {}
+    for index, digest, byte_count, normalized in candidates:
         if last_occurrence[digest] != index:
             marker = (
                 "[NERITH context optimizer: exact duplicate tool result; "
@@ -70,17 +81,19 @@ def optimize_tool_results(
             original = messages[index]["content"]
             saved = len(original.encode("utf-8")) - len(marker.encode("utf-8"))
             if saved > 0:
-                replacements[index] = (marker, saved)
+                replacements[index] = (marker, saved, normalized)
 
     if not replacements:
         stats["chars_after"] = stats["chars_before"]
         return messages, stats
 
     optimized = list(messages)
-    for index, (marker, saved) in replacements.items():
+    for index, (marker, saved, normalized) in replacements.items():
         optimized[index] = {**messages[index], "content": marker}
         stats["duplicate_tool_results"] += 1
         stats["duplicate_bytes_saved"] += saved
+        if normalized:
+            stats["normalized_json_duplicates"] = stats.get("normalized_json_duplicates", 0) + 1
 
     stats["messages_after"] = len(optimized)
     stats["chars_after"] = _serialized_chars(optimized)
@@ -91,6 +104,7 @@ def optimize_tool_results(
         stats["chars_after"] = stats["chars_before"]
         stats["duplicate_tool_results"] = 0
         stats["duplicate_bytes_saved"] = 0
+        stats["normalized_json_duplicates"] = 0
         return messages, stats
     stats["chars_saved"] = stats["chars_before"] - stats["chars_after"]
     return optimized, stats
