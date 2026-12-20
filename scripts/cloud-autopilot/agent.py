@@ -113,7 +113,7 @@ USAGE_LEDGER = pathlib.Path(os.environ.get("NERITH_USAGE_LEDGER_PATH", "/tmp/ner
 PROVIDER_ACCOUNTS = load_provider_accounts(os.environ)
 ACCOUNT = PROVIDER_ACCOUNTS[0].account_id if PROVIDER_ACCOUNTS else os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
 TOKEN = PROVIDER_ACCOUNTS[0].api_token if PROVIDER_ACCOUNTS else os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
-MODEL = "@cf/zai-org/glm-4.7-flash"
+MODEL = os.environ.get("NERITH_MODEL", "@cf/zai-org/glm-4.7-flash").strip() or "@cf/zai-org/glm-4.7-flash"
 
 # Hard bounds keep the daily run predictable and prevent an open-ended agent loop.
 MAX_TURNS = 40

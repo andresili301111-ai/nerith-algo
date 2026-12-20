@@ -54,3 +54,35 @@ class ProviderAccountConfigurationTests(unittest.TestCase):
     def test_rejects_partial_legacy_pair_with_migration_guidance(self):
         with self.assertRaisesRegex(ValueError, "Legacy single-account.*no longer supported"):
             load_provider_accounts({"CLOUDFLARE_API_TOKEN": "legacy-token"})
+
+
+    def test_filters_provider_pool_to_verified_account_ids(self):
+        env = {
+            "CF_ACCOUNT_1_ID": "account-1", "CF_ACCOUNT_1_TOKEN": "token-1",
+            "CF_ACCOUNT_2_ID": "account-2", "CF_ACCOUNT_2_TOKEN": "token-2",
+            "CF_ACCOUNT_3_ID": "account-3", "CF_ACCOUNT_3_TOKEN": "token-3",
+            "NERITH_PROVIDER_VALID_ACCOUNT_IDS": "account-3,account-1",
+        }
+        accounts = load_provider_accounts(env)
+        self.assertEqual([item.account_id for item in accounts], ["account-1", "account-3"])
+
+    def test_rejects_empty_verified_account_allowlist(self):
+        with self.assertRaisesRegex(ValueError, "allowlist is empty"):
+            load_provider_accounts({
+                "CF_ACCOUNT_1_ID": "account-1", "CF_ACCOUNT_1_TOKEN": "token-1",
+                "NERITH_PROVIDER_VALID_ACCOUNT_IDS": "",
+            })
+
+    def test_rejects_unconfigured_id_in_verified_account_allowlist(self):
+        with self.assertRaisesRegex(ValueError, "unconfigured account"):
+            load_provider_accounts({
+                "CF_ACCOUNT_1_ID": "account-1", "CF_ACCOUNT_1_TOKEN": "token-1",
+                "NERITH_PROVIDER_VALID_ACCOUNT_IDS": "account-2",
+            })
+
+    def test_rejects_duplicate_ids_in_verified_account_allowlist(self):
+        with self.assertRaisesRegex(ValueError, "duplicates"):
+            load_provider_accounts({
+                "CF_ACCOUNT_1_ID": "account-1", "CF_ACCOUNT_1_TOKEN": "token-1",
+                "NERITH_PROVIDER_VALID_ACCOUNT_IDS": "account-1,account-1",
+            })
