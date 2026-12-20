@@ -38,7 +38,7 @@ TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0, "estimated_prompt_tok
                "estimated_neurons": 0.0, "requests": 0, "usage_source": "pending", "provider_quota_exhausted": False,
                "request_accounting": [], "provider_quota_exhausted_accounts": [],
                        "active_provider_account_id": None}
-MAX_PROMPT_TOOL_CYCLES = 3
+MAX_PROMPT_TOOL_CYCLES = 2
 MAX_COMPLETION_TOKENS = 1200
 MAX_PROVIDER_ATTEMPTS = 5
 PROVIDER_RETRY_BASE_SECONDS = 5.0
@@ -80,7 +80,7 @@ MAX_FILE_BYTES = 80_000
 MAX_WRITE_BYTES = 120_000
 MAX_TOTAL_CONTEXT = 500_000
 MAX_READ_FILES_RESPONSE_BYTES = 100_000
-TARGET_PROMPT_CHARS = 80_000  # compact history before it grows into a repeated-token tax
+TARGET_PROMPT_CHARS = 40_000  # bound repeated prompt cost while retaining the latest complete tool cycles
 MAX_WRITES = 8
 MAX_TOTAL_WRITTEN = 450_000
 MAX_RESEARCH_CALLS = 6
@@ -398,6 +398,19 @@ def normalize_write_content(value) -> str:
 def tool_recovery_hint(name: str, error_type: str, error_message: str) -> str:
     """Give the model one bounded, safe alternate path after a tool failure."""
     message = error_message.lower()
+    if name == "finish" and "unfinished" in message:
+        return ("Do not call finish again yet. Continue the highest-priority unfinished plan task; "
+                "implement and verify it, then mark it done only after its acceptance criteria pass. "
+                "Use update_plan for genuine status changes. Never mark unfinished work done to bypass the gate.")
+    if name == "finish" and "successful checks" in message:
+        return ("Do not call finish again yet. Run the missing required checks after the latest source edit, "
+                "repair any failure, and rerun the checks before finishing.")
+    if name == "run_check" and "only after a source edit" in message:
+        return ("This check is premature because no source change exists in this iteration. "
+                "Continue implementation first; do not rerun doctor/diff until a real source edit is made.")
+    if name in ("read_file", "read_files") and "disappeared" in message:
+        return ("The requested path does not exist. Do not retry that path. Use list_files/read_files "
+                "to select an existing file, or create the missing file through an approved worker patch.")
     if name == "write_file" and ("missing write_file content" in message or "not nonetype" in message):
         return ("write_file has been disabled for this session because the provider returned a null/missing payload. "
                 "Do not call write_file again. If changing an existing file, use edit_file with exact old_text, "
@@ -422,6 +435,15 @@ def tool_recovery_hint(name: str, error_type: str, error_message: str) -> str:
     if name == "run_check":
         return "Fallback: inspect the first actionable failure, make one targeted repair, and rerun the relevant check once."
     return "Fallback: choose a different safe tool/action once. If the same blocker persists, preserve the checkpoint and stop."
+
+
+def should_stop_after_tool(name: str, failed: bool, consecutive_errors: int, status: str) -> bool:
+    """Stop only on a successful finish, exhausted tool budget, or repeated identical failure."""
+    return bool(
+        (name == "finish" and not failed)
+        or status == "tool_budget_exhausted"
+        or consecutive_errors >= 2
+    )
 
 
 def write_file(args: dict) -> dict:
@@ -1139,7 +1161,7 @@ TOOLS = [
     {"type":"function","function":{"name":"update_plan","description":"Update one or more existing task statuses in one call. Does not resend or modify immutable task descriptions or dependencies.","parameters":{"type":"object","properties":{"updates":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"object","properties":{"id":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","done","blocked"]}},"required":["id","status"],"additionalProperties":False}}},"required":["updates"],"additionalProperties":False}}},
     {"type":"function","function":{"name":"run_checks","description":"Run several fixed validation commands in one tool call. Each check remains separately recorded and is executed sequentially. Use this to run doctor and diff together after edits.","parameters":{"type":"object","properties":{"names":{"type":"array","items":{"type":"string","enum":["doctor","build","e2e","bundle","diff"]},"minItems":1,"maxItems":5}},"required":["names"],"additionalProperties":False}}},
     {"type":"function","function":{"name":"run_check","description":"Run a fixed validation command: doctor, build, e2e, bundle or diff. No arbitrary commands are accepted.","parameters":{"type":"object","properties":{"name":{"type":"string","enum":["doctor","build","e2e","bundle","diff"]}},"required":["name"],"additionalProperties":False}}},
-    {"type":"function","function":{"name":"finish","description":"Finish with a concise engineering report and limitations. If no source files changed, provide a specific no_change_reason explaining why no safe meaningful change was made.","parameters":{"type":"object","properties":{"summary":{"type":"string"},"no_change_reason":{"type":"string","minLength":30,"maxLength":2000}},"required":["summary"],"additionalProperties":False}}},
+    {"type":"function","function":{"name":"finish","description":"Finish only after every plan task is genuinely done and all required checks pass. If the tool returns a completion-gate error, follow its recovery guidance and continue the work; do not repeat finish. If no source files changed, provide a specific no_change_reason explaining why no safe meaningful change was made.","parameters":{"type":"object","properties":{"summary":{"type":"string","minLength":1,"maxLength":4000},"no_change_reason":{"type":"string","minLength":30,"maxLength":2000}},"required":["summary"],"additionalProperties":False}}},
 ]
 
 
@@ -2429,7 +2451,14 @@ def main() -> int:
                     )
                     report["checkpoint_saved"] = True
                     break
-                if name == "finish" or report["status"] == "tool_budget_exhausted":
+                if should_stop_after_tool(name or "unknown", failed, consecutive_tool_errors, report["status"]):
+                    if failed and consecutive_tool_errors >= 2:
+                        report["status"] = "tool_error_loop"
+                        report["summary"] = (
+                            f"Stopped after the same {name} tool error repeated twice; "
+                            "diagnostics and checkpoint were preserved instead of retrying blindly."
+                        )
+                        report["checkpoint_saved"] = True
                     break
             if report["status"] in ("finished", "tool_budget_exhausted", "tool_error_loop"):
                 break
