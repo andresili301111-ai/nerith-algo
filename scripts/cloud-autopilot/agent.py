@@ -1774,20 +1774,55 @@ def call_model(messages: list, report: dict) -> dict:
             report["token_usage"] = TOKEN_USAGE
             save_usage_ledger()
             return result
-        except QuotaExhausted:
-            exhausted = TOKEN_USAGE.get("provider_quota_exhausted_accounts", [])
-            continue
+        except QuotaExhausted as error:
+            # A failover is valid only when this exact account has a durable,
+            # account-specific quota marker. Never infer exhaustion from the
+            # exception type alone: preflight/state errors can raise the same
+            # exception without a provider quota response.
+            confirmed = TOKEN_USAGE.get("provider_quota_exhausted_accounts", [])
+            if not isinstance(confirmed, list) or account.account_id not in confirmed:
+                report["provider_account"] = {
+                    "selected_account": None,
+                    "configured_accounts": len(accounts),
+                    "attempted_accounts": attempted,
+                    "confirmed_exhausted_accounts": len(confirmed) if isinstance(confirmed, list) else 0,
+                    "failover_aborted": "quota_exception_without_account_confirmation",
+                }
+                report["token_usage"] = TOKEN_USAGE
+                raise RuntimeError(
+                    "Cloudflare failover stopped: the current account raised QuotaExhausted "
+                    "without a persisted account-specific quota confirmation. "
+                    "The account pool is not considered exhausted."
+                ) from error
+            exhausted = confirmed
+
+    configured_ids = {item.account_id for item in accounts}
+    confirmed_ids = set(TOKEN_USAGE.get("provider_quota_exhausted_accounts", []))
+    if not configured_ids.issubset(confirmed_ids):
+        report["provider_account"] = {
+            "selected_account": None,
+            "configured_accounts": len(accounts),
+            "attempted_accounts": attempted,
+            "confirmed_exhausted_accounts": len(confirmed_ids & configured_ids),
+            "failover_aborted": "not_all_accounts_confirmed",
+        }
+        report["token_usage"] = TOKEN_USAGE
+        raise RuntimeError(
+            "Cloudflare failover stopped without exhausting the pool: "
+            "not every configured account has an account-specific quota confirmation."
+        )
     TOKEN_USAGE["provider_quota_exhausted"] = True
     save_usage_ledger()
     report["provider_account"] = {
         "selected_account": None,
         "configured_accounts": len(accounts),
-        "exhausted_accounts": len(set(exhausted)),
+        "exhausted_accounts": len(confirmed_ids & configured_ids),
         "attempted_accounts": attempted,
+        "confirmed_exhausted_accounts": len(confirmed_ids & configured_ids),
     }
     report["token_usage"] = TOKEN_USAGE
     raise QuotaExhausted(
-        f"All {len(accounts)} configured Cloudflare account(s) are quota-exhausted; "
+        f"All {len(accounts)} configured Cloudflare account(s) returned confirmed quota exhaustion; "
         "the checkpoint is preserved until the UTC quota reset."
     )
 
