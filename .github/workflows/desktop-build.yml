@@ -66,27 +66,12 @@ jobs:
             exit 0
           fi
 
-          if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            base="$PR_BASE_SHA"
-            head="$PR_HEAD_SHA"
-          else
-            base="$PUSH_BEFORE_SHA"
-            head="$PUSH_HEAD_SHA"
-          fi
-
-          # Fail safe: if Git cannot calculate the diff, do not silently skip builds.
-          if [[ -z "$base" || -z "$head" || "$base" =~ ^0+$ ]]; then
-            echo "build_required=true" >> "$GITHUB_OUTPUT"
-            echo "Desktop builds required: missing/initial comparison commit."
-            exit 0
-          fi
-
-          if ! changed_files="$(git diff --name-only "$base" "$head")"; then
-            echo "build_required=true" >> "$GITHUB_OUTPUT"
-            echo "Desktop builds required: diff calculation failed; using safe fallback."
-            exit 0
-          fi
-
+          # Platform installers are intentionally opt-in. Pull requests and ordinary
+          # pushes must not consume macOS/Windows runner time. Release tags and
+          # explicit workflow_dispatch(build_installers=true) remain supported.
+          echo "build_required=false" >> "$GITHUB_OUTPUT"
+          echo "Skipping macOS/Windows installers: no explicit build request."
+          exit 0
           printf '%s\n' "$changed_files"
           while IFS= read -r file; do
             # The workspace filesystem backend is covered by the Linux Rust
