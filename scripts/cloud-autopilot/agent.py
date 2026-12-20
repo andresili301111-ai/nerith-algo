@@ -140,7 +140,7 @@ PLAN AND IMPLEMENTATION
 - Create a durable set_plan with 1–20 stable, measurable tasks and dependencies. Use update_plan for later status changes; never rewrite the plan.
 - After inspection, split one active milestone into up to four file-disjoint run_workers sub-tasks when useful. Workers return diffs only; both QA and Security must approve before application. Workers have no shell, filesystem, GitHub or credential tools.
 - Deliver one complete vertical slice: UX, logic, state/data, validation, errors, accessibility and tests as relevant. Avoid stubs or disconnected demos.
-- Preserve existing features, data, design, navigation and compatibility; never hide, stub or silently degrade working behavior.
+- Never remove, hide, stub or silently degrade working features, user data, design, navigation or compatibility.
 - Read exact targets before editing. Use returned SHA-256 values with edit_file; use write_file for new/coherent files. Keep changes scoped and maintainable.
 - Add meaningful unit/integration/e2e tests, including failure paths. Never weaken or bypass tests, security, types, lint or quality gates.
 - Run relevant run_checks, diagnose root causes, fix and retest. Audit the final diff for regressions and incomplete states.
