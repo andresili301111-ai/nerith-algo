@@ -49,7 +49,7 @@ class SpecialistDispatcherTests(unittest.TestCase):
         self.assertEqual(result["execution"], "sequential")
         self.assertEqual(result["completed_agents"], 2)
         self.assertEqual(len(calls), 2)
-        self.assertNotEqual(calls[0][1][0]["content"], calls[1][1][0]["content"])
+        self.assertNotEqual(calls[0][1][1]["content"], calls[1][1][1]["content"])
         self.assertIn("Current app uses Monaco.", calls[0][1][1]["content"])
 
     def test_tool_calls_are_rejected_without_execution(self):
