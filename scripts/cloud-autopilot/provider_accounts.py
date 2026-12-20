@@ -15,10 +15,10 @@ class ProviderAccount:
 def load_provider_accounts(environ: Mapping[str, str]) -> list[ProviderAccount]:
     """Load up to nine explicitly configured account/token pairs.
 
-    Numbered CF_ACCOUNT_n_* variables take precedence when present. Partial
-    pairs and duplicate account IDs fail fast. A configured tenth slot is
-    rejected instead of being silently ignored. Legacy single-account variables
-    remain supported when no numbered configuration is supplied.
+    Numbered CF_ACCOUNT_n_* variables are the only supported configuration.
+    Partial pairs and duplicate account IDs fail fast. A configured tenth slot
+    is rejected instead of being silently ignored. Legacy single-account
+    credentials are rejected when no numbered configuration is supplied.
     """
     if any(
         str(environ.get(f"CF_ACCOUNT_10_{suffix}", "")).strip()
@@ -46,8 +46,13 @@ def load_provider_accounts(environ: Mapping[str, str]) -> list[ProviderAccount]:
                 raise ValueError("Duplicate Cloudflare Account ID in numbered account configuration.")
             accounts.append(ProviderAccount(account_id, api_token))
         return accounts
-    account_id = str(environ.get("CLOUDFLARE_ACCOUNT_ID", "")).strip()
-    api_token = str(environ.get("CLOUDFLARE_API_TOKEN", "")).strip()
-    if bool(account_id) != bool(api_token):
-        raise ValueError("Legacy Cloudflare credentials require both account ID and API token.")
-    return [ProviderAccount(account_id, api_token)] if account_id else []
+    legacy_present = any(
+        str(environ.get(name, "")).strip()
+        for name in ("CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN")
+    )
+    if legacy_present:
+        raise ValueError(
+            "Legacy single-account Cloudflare secrets are no longer supported. "
+            "Configure numbered CF_ACCOUNT_1_ID/CF_ACCOUNT_1_TOKEN pairs (slots 1-9)."
+        )
+    return []
