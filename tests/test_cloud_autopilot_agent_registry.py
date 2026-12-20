@@ -38,7 +38,8 @@ class AgentRegistryTests(unittest.TestCase):
     def test_high_risk_roles_have_independent_review_boundaries(self):
         self.assertIn("security", ROLE_BY_ID["exchange_readonly"].must_coordinate_with)
         self.assertIn("qa", ROLE_BY_ID["backtesting"].must_coordinate_with)
-        self.assertIn("integration", ROLE_BY_ID["architecture"].must_coordinate_with)
+        self.assertIn("integration", COORDINATOR.owns[0])
+        self.assertIn("coordinator", ROLE_BY_ID["architecture"].must_coordinate_with)
 
 
 if __name__ == "__main__":
