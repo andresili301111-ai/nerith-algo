@@ -46,7 +46,7 @@ class ContextOptimizerTests(unittest.TestCase):
         self.assertEqual(default_result, messages)
         self.assertEqual(default_stats["duplicate_tool_results"], 0)
         self.assertEqual(lower_threshold_stats["duplicate_tool_results"], 1)
-        self.assertNotEqual(lower_threshold_result[0]["content"], payload)
+        self.assertNotEqual(lower_threshold_result[1]["content"], payload)
 
     def test_near_duplicates_are_never_collapsed(self) -> None:
         first = "A" * 700
@@ -77,7 +77,9 @@ class ContextOptimizerTests(unittest.TestCase):
     def test_original_conversation_is_never_mutated(self) -> None:
         payload = "same" * 300
         messages = [
+            {"role": "assistant", "tool_calls": [{"id": "a", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]},
             {"role": "tool", "tool_call_id": "a", "content": payload},
+            {"role": "assistant", "tool_calls": [{"id": "b", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]},
             {"role": "tool", "tool_call_id": "b", "content": payload},
         ]
         original = copy.deepcopy(messages)
@@ -116,7 +118,9 @@ class ContextOptimizerTests(unittest.TestCase):
     def test_non_saving_unicode_replacement_is_reverted(self) -> None:
         payload = "🧪" * 130  # 520 UTF-8 bytes, but fewer serialized characters than the marker
         messages = [
+            {"role": "assistant", "tool_calls": [{"id": "a", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]},
             {"role": "tool", "tool_call_id": "a", "content": payload},
+            {"role": "assistant", "tool_calls": [{"id": "b", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]},
             {"role": "tool", "tool_call_id": "b", "content": payload},
         ]
         optimized, stats = optimize_tool_results(messages)
@@ -133,7 +137,9 @@ class ContextOptimizerTests(unittest.TestCase):
     def test_metrics_are_consistent(self) -> None:
         payload = "x" * 900
         messages = [
+            {"role": "assistant", "tool_calls": [{"id": "a", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]},
             {"role": "tool", "tool_call_id": "a", "content": payload},
+            {"role": "assistant", "tool_calls": [{"id": "b", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]},
             {"role": "tool", "tool_call_id": "b", "content": payload},
         ]
         optimized, stats = optimize_tool_results(messages)
