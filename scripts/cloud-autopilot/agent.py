@@ -1255,6 +1255,7 @@ def reject_provider_payload(messages: list, report: dict, reason: str) -> None:
 def request_composition(request_messages: list) -> dict:
     """Return size-only diagnostics for assistant content, tool arguments and extra fields."""
     assistant_text = tool_call_args = assistant_extra = 0
+    extra_fields: dict[str, int] = {}
     for item in request_messages:
         if not isinstance(item, dict) or item.get("role") != "assistant":
             continue
@@ -1265,11 +1266,14 @@ def request_composition(request_messages: list) -> dict:
                 tool_call_args += len(str(function.get("arguments", "")))
         for key, value in item.items():
             if key not in ("role", "content", "tool_calls") and value is not None:
-                assistant_extra += len(json.dumps(value, ensure_ascii=False))
+                size = len(json.dumps(value, ensure_ascii=False))
+                assistant_extra += size
+                extra_fields[key[:80]] = extra_fields.get(key[:80], 0) + size
     return {
         "assistant_text_chars": assistant_text,
         "tool_call_argument_chars": tool_call_args,
         "assistant_extra_field_chars": assistant_extra,
+        "assistant_extra_fields": extra_fields,
     }
 
 
@@ -1311,6 +1315,12 @@ def call_model(messages: list, report: dict) -> dict:
                                  if item.get("role") == "tool"),
         "tool_schema_bytes": len(json.dumps(active_tools(), ensure_ascii=False, separators=(",", ":")).encode("utf-8")),
         "active_tool_count": len(active_tools()),
+        "system_prompt_sha256": hashlib.sha256(
+            str(request_messages[0].get("content", "")).encode("utf-8")
+        ).hexdigest() if request_messages and isinstance(request_messages[0], dict) else None,
+        "tool_schema_sha256": hashlib.sha256(
+            json.dumps(active_tools(), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        ).hexdigest(),
         "context_chars_saved": int(context_stats.get("chars_saved", 0)),
         "normalized_json_duplicates": int(context_stats.get("normalized_json_duplicates", 0)),
         "file_duplicates": int(context_stats.get("file_duplicates", 0)),
