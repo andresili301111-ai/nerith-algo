@@ -111,19 +111,28 @@ def verify_account(
 
     if not re.fullmatch(r"@cf/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", model_id):
         return False, "configured_model_id_is_invalid"
-    model_path = "/accounts/{}/ai/models/{}".format(
-        account.account_id, urllib.parse.quote(model_id, safe="/@._-")
-    )
+    # Cloudflare's documented list endpoint returns result as an ARRAY.
+    # Search by the model slug, then require an exact canonical model_id match.
+    # This avoids treating the detail route's object response as the list schema
+    # and gives the preflight a stable, documented catalog contract.
+    model_slug = model_id.rsplit("/", 1)[-1]
+    query = urllib.parse.urlencode({"search": model_slug, "per_page": 100})
+    model_path = f"/accounts/{account.account_id}/ai/models?{query}"
     status, payload = request(model_path, account.token)
     result = payload.get("result")
-    if status == 200 and payload.get("success") is True and isinstance(result, dict):
-        if result.get("model_id") == model_id:
+    if status == 200 and payload.get("success") is True and isinstance(result, list):
+        if any(
+            isinstance(item, dict) and item.get("model_id") == model_id
+            for item in result
+        ):
             return True, "verified"
-        return False, "model_catalog_returned_a_different_model"
-    if status == 403:
-        return False, "workers_ai_model_read_permission_missing"
-    if status == 404:
         return False, "configured_model_not_available_in_account_catalog"
+    if status == 403:
+        return False, "workers_ai_model_metadata_read_permission_missing"
+    if status == 404:
+        return False, "workers_ai_model_catalog_endpoint_not_found"
+    if status == 200:
+        return False, "model_catalog_returned_an_unexpected_response"
     return False, f"model_catalog_check_failed_http_{status or 'network'}"
 
 
