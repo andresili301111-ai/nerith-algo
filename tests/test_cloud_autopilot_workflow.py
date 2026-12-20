@@ -5,6 +5,7 @@ from pathlib import Path
 
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "cloud-autopilot.yml"
+CI_WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "ci.yml"
 
 
 class CloudAutopilotWorkflowTests(unittest.TestCase):
@@ -39,6 +40,13 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertNotIn("  issues:", workflow)
         self.assertNotIn("github.event_name == 'schedule'", workflow)
         self.assertNotIn("github.event_name == 'issues'", workflow)
+
+    def test_cloud_autopilot_changes_also_run_doctor_validation(self) -> None:
+        ci = CI_WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn(
+            "needs.detect-changes.outputs.web_app == 'true' || needs.detect-changes.outputs.cloud_agent == 'true'",
+            ci,
+        )
 
     def test_cloudflare_account_pool_accepts_one_or_more_complete_pairs(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
