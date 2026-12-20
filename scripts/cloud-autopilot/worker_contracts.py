@@ -140,9 +140,12 @@ def parse_unified_diff_paths(patch_text: str) -> tuple[str, ...]:
         raise ValueError("patch exceeds size limit")
     if any(marker in patch_text for marker in (
         "GIT binary patch", "Binary files ", "rename from ", "rename to ",
-        "deleted file mode ", "old mode ", "new mode 120000",
+        "deleted file mode ", "old mode ", "new mode ",
     )):
         raise ValueError("binary patches, renames, deletions, and file-mode changes are not allowed")
+    for line in patch_text.splitlines():
+        if line.startswith("new file mode ") and line != "new file mode 100644":
+            raise ValueError("only regular 100644 new files are allowed")
 
     paths: list[str] = []
     for line in patch_text.splitlines():
