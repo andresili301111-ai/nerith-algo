@@ -2496,10 +2496,11 @@ def main() -> int:
                 # for another action. A killed runner resumes after this action.
                 report["tool_calls"] = tool_call_count
                 report["tool_history"] = TOOL_HISTORY[-36:]
-                if name in {"read_file", "read_files", "list_files", "search_open_source",
-                            "inspect_open_source", "read_open_source_file"} and not report.get("changed"):
+                if (name in {"read_file", "read_files", "list_files", "search_open_source",
+                             "inspect_open_source", "read_open_source_file"}
+                        and report.get("plan") and WRITE_COUNT == session_start_writes):
                     consecutive_read_only_tools += 1
-                elif name in {"write_file", "edit_file", "run_workers"} and not failed:
+                elif name in {"set_plan", "update_plan", "write_file", "edit_file", "run_workers"} and not failed:
                     consecutive_read_only_tools = 0
                 report["consecutive_read_only_tools"] = consecutive_read_only_tools
                 save_checkpoint(messages, report, event_kind=("tool_failed" if failed else "tool_succeeded"))
