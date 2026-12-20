@@ -2,7 +2,7 @@
 
 **A native desktop platform for creating, importing, testing, running, protecting, and managing trading systems.**
 
-> Status: foundation scaffold. The current dashboard is a UI prototype with clearly labelled sample data. No exchange is connected and no real orders can be placed.
+> Status: development build. The dashboard still contains clearly labelled sample data. Markets can read public Bybit history without credentials; no exchange account is connected and no real orders can be placed.
 
 ## Stack
 
@@ -132,3 +132,9 @@ See [ATTRIBUTION.md](./ATTRIBUTION.md) for projects and licenses reviewed during
 - **Backtesting:** import OHLC CSV data and run a local SMA crossover simulation with next-candle-open fills, configurable fees and slippage, equity curve, drawdown, win rate, and trade export.
 - **CSV format:** required columns are time/date (or timestamp), open, high, low, close; volume is optional.
 - **Limitations:** long-only SMA crossover; no funding, taxes, partial fills, market impact, or exchange-specific execution model. This is a research simulation, not live trading.
+
+## Public Markets
+
+The Markets workspace provides a read-only Bybit V5 historical-candle adapter for spot and USDT linear markets. It supports 1m, 5m, 15m, 30m, 1h, 4h and 1d candles, bounded requests up to 5,000 candles, backward pagination, response validation and exclusion of the still-forming candle. No API key or account permission is requested. Historical candles can be exported as CSV for the existing Backtesting workflow.
+
+This is not a live ticker, exchange account integration, paper execution feed or order API. The existing local paper exchange and bot runtime are separate components and are not connected to public market data by this feature.
