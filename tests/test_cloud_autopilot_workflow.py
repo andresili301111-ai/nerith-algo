@@ -33,6 +33,18 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         )
 
 
+    def test_scheduled_run_skips_fresh_cycles_without_a_restored_checkpoint(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        agent_step = workflow.split(
+            "- name: Run Cloud Autopilot", 1
+        )[1].split("- name: Prepare daily Neuron usage ledger artifact", 1)[0]
+        self.assertIn('if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ "$NERITH_CHECKPOINT_RESTORED" != "true" ]; then', agent_step)
+        self.assertIn('"stop_reason": "scheduled_no_checkpoint"', agent_step)
+        self.assertIn('echo "completed_iterations=0" >> "$GITHUB_OUTPUT"', agent_step)
+        self.assertIn("no model inference was started", agent_step)
+        self.assertLess(agent_step.index("scheduled_no_checkpoint"), agent_step.index("AUTOPILOT_BUDGET_SECONDS="))
+
+
     def test_cloud_autopilot_supports_manual_and_scheduled_checkpoint_resume(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:", workflow)
