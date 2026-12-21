@@ -42,7 +42,7 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn("should_run: ${{ steps.gate.outputs.should_run }}", preflight)
         self.assertIn('if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then', preflight)
         self.assertIn('gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=nerith-autopilot-checkpoint&per_page=100"', preflight)
-        self.assertIn("latest checkpoint artifact", preflight)
+        self.assertIn(".artifacts | map(select(.expired == false)) | sort_by(.created_at) | last | .workflow_run.id // empty", preflight)
         self.assertIn('! -s "$RUNNER_TEMP/nerith-schedule-checkpoint/checkpoint.json"', preflight)
         self.assertIn("needs: schedule-preflight", engineering)
         self.assertIn("if: needs.schedule-preflight.outputs.should_run == 'true'", engineering)
