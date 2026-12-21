@@ -1418,7 +1418,10 @@ class DurableAutopilotStateTests(unittest.TestCase):
              mock.patch.object(agent, "SEARCH_CALLS", agent.MAX_SEARCH_CALLS), \
              mock.patch.object(agent, "FILE_READ_CALLS", agent.MAX_FILE_READ_CALLS), \
              mock.patch.object(agent, "WRITE_COUNT", agent.MAX_WRITES):
-            names = {item["function"]["name"] for item in agent.active_tools()}
+            names = {
+                item["function"]["name"]
+                for item in agent.active_tools({"plan": [{"id": "T1", "description": "Implement"}]})
+            }
         self.assertNotIn("list_files", names)
         self.assertNotIn("search_open_source", names)
         self.assertNotIn("read_file", names)
@@ -1489,6 +1492,12 @@ class DurableAutopilotStateTests(unittest.TestCase):
 
 
 class CloudAutopilotRepeatedCheckGuardTests(unittest.TestCase):
+    def test_main_dispatch_uses_live_repeat_guard_helper(self) -> None:
+        self.assertIn(
+            "should_block_repeated_successful_check",
+            agent.main.__code__.co_names,
+        )
+
     def test_repeated_check_guard_uses_live_in_session_history(self) -> None:
         original = list(agent.TOOL_HISTORY)
         agent.TOOL_HISTORY.clear()
