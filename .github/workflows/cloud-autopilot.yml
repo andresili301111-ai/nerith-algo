@@ -349,12 +349,16 @@ jobs:
         run: |
           set -euo pipefail
           EXPLICIT_RESUME_RUN_ID="$RESUME_RUN_ID"
-          if [ -z "$RESUME_RUN_ID" ] && [ -z "$TASK_INPUT" ]; then
-            # Only resume a checkpoint produced by the immediately preceding
-            # Cloud Autopilot run. An old artifact must never resurrect a stale task
-            # after a newer run completed without saving a checkpoint.
-            # Select by the newest checkpoint artifact, not by the newest workflow run.
-            # Safe-preflight runs intentionally publish no artifacts.
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ -z "$EXPLICIT_RESUME_RUN_ID" ]; then
+            # A manual Run workflow action means a fresh task by default. Resuming
+            # is opt-in through the explicit resume_run_id input; never resurrect
+            # a stale automatic checkpoint when the user asks to launch a new run.
+            echo "Manual launch starts a fresh engineering cycle; set resume_run_id to resume a checkpoint."
+            exit 0
+          fi
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ -z "$RESUME_RUN_ID" ]; then
+            # Scheduled runs automatically resume the latest checkpoint artifact.
+            # If no checkpoint exists, the next steps start a fresh engineering cycle.
             RESUME_RUN_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=nerith-autopilot-checkpoint&per_page=100" --jq '.artifacts | map(select(.expired == false)) | sort_by(.created_at) | last | .workflow_run.id // empty')"
           fi
           if [ -z "$RESUME_RUN_ID" ]; then
