@@ -24,7 +24,7 @@ on:
         type: string
 
 permissions:
-  actions: write
+  actions: read
   contents: write
   pull-requests: write
 
@@ -41,7 +41,7 @@ jobs:
     outputs:
       should_run: ${{ steps.gate.outputs.should_run }}
     steps:
-      - name: Skip scheduled runs without a resumable checkpoint
+      - name: Resume pending work or start a fresh scheduled cycle
         id: gate
         env:
           GH_TOKEN: ${{ github.token }}
@@ -58,19 +58,17 @@ jobs:
             # Select the run that actually owns the latest checkpoint artifact.
             # A newer safe-preflight run has no artifact and must not hide it.
             if [ -z "$PREVIOUS_RUN_ID" ]; then
-              # A schedule is both a resume trigger and a fresh-work trigger.
-              # Do not leave the agent dormant after a consumed checkpoint.
+              echo "No pending checkpoint; starting a fresh engineering cycle."
               SHOULD_RUN=true
-              echo "No resumable checkpoint; scheduled run will start a fresh engineering cycle."
             else
               mkdir -p "$RUNNER_TEMP/nerith-schedule-checkpoint"
               if ! gh run download "$PREVIOUS_RUN_ID" --repo "$GITHUB_REPOSITORY" --name nerith-autopilot-checkpoint --dir "$RUNNER_TEMP/nerith-schedule-checkpoint" >/dev/null 2>&1; then
+                echo "Checkpoint download failed; starting a fresh cycle."
                 SHOULD_RUN=true
-                echo "Latest checkpoint could not be downloaded; starting a fresh cycle."
               elif [ ! -s "$RUNNER_TEMP/nerith-schedule-checkpoint/checkpoint.json" ]; then
-                # A consumed marker is not resumable work; start fresh.
+                echo "No pending checkpoint state; starting a fresh cycle."
+                # A consumed marker or an empty artifact is not resumable work.
                 SHOULD_RUN=true
-                echo "Latest checkpoint is consumed; starting a fresh cycle."
               else
                 # Reject malformed/consumed checkpoints before the expensive job
                 # installs dependencies or performs provider preflight.
@@ -100,7 +98,6 @@ jobs:
           PY
                 then
                   SHOULD_RUN=true
-                  echo "Latest checkpoint is invalid; starting a fresh cycle."
                 fi
               fi
             fi
@@ -410,8 +407,7 @@ jobs:
                       continue
                   path = PurePosixPath(raw)
                   if (path.is_absolute() or ".." in path.parts or "\\" in raw or "\x00" in raw
-                          or not (raw.startswith(("src/", "tests/", "docs/", "scripts/cloud-autopilot/"))
-                                  or raw == ".github/workflows/cloud-autopilot.yml")):
+                          or not raw.startswith(("src/", "tests/", "docs/", "scripts/cloud-autopilot/")) or raw == ".github/workflows/cloud-autopilot.yml"):
                       raise SystemExit("Checkpoint patch contains a path outside the permitted source roots.")
               if patch.strip() and not paths:
                   raise SystemExit("Checkpoint patch has no verifiable permitted file paths.")
@@ -786,8 +782,7 @@ jobs:
               raise SystemExit(
                   f"Iteration changes do not match its report: actual={sorted(actual)}, reported={sorted(reported)}"
               )
-          if any(not (path.startswith(("src/", "tests/", "docs/", "scripts/cloud-autopilot/"))
-                      or path == ".github/workflows/cloud-autopilot.yml") for path in actual):
+          if any(not (path.startswith(("src/", "tests/", "docs/", "scripts/cloud-autopilot/")) or path == ".github/workflows/cloud-autopilot.yml") for path in actual):
               raise SystemExit("Iteration touched a path outside the permitted source roots.")
           if actual:
               passed = {
@@ -832,7 +827,7 @@ jobs:
             git -c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" push origin "HEAD:$BRANCH"
             ITERATION_SUMMARY="$(python -c 'import json,os; print(json.load(open(os.environ["NERITH_REPORT_PATH"], encoding="utf-8")).get("summary", "Verified engineering improvement."))')"
             ITERATION_PR_TITLE="NERITH Autopilot: verified engineering work"
-            ITERATION_PR_BODY="$(printf '## NERITH Cloud Autopilot (draft)\n\nThis PR is opened after the first complete iteration passes its checks. Further verified iterations may be added while the run continues.\n\n### Latest completed iteration\n%s\n\n- Completed iterations so far: %s\n- Every included iteration passed agent doctor + diff checks.\n- Independent final validation and repository-required CI remain in force.\n- Source changes are restricted to src/, tests/, docs/, scripts/cloud-autopilot/ and .github/workflows/cloud-autopilot.yml.\n- This PR is eligible for automatic squash merge only after all required checks succeed and no review blockers remain.' "$ITERATION_SUMMARY" "$COMPLETED")"
+            ITERATION_PR_BODY="$(printf '## NERITH Cloud Autopilot (draft)\n\nThis PR is opened after the first complete iteration passes its checks. Further verified iterations may be added while the run continues.\n\n### Latest completed iteration\n%s\n\n- Completed iterations so far: %s\n- Every included iteration passed agent doctor + diff checks.\n- Independent final validation and repository-required CI remain in force.\n- Source changes are restricted to src/, tests/, docs/, scripts/cloud-autopilot/ and .github/workflows/cloud-autopilot.yml.\n- Automatic squash merge is handled by a separate guarded workflow after all required checks and review validation.' "$ITERATION_SUMMARY" "$COMPLETED")"
             if gh pr view "$BRANCH" --repo "$REPOSITORY" >/dev/null 2>&1; then
               gh pr edit "$BRANCH" --repo "$REPOSITORY" --title "$ITERATION_PR_TITLE" --body "$ITERATION_PR_BODY"
             else
@@ -941,8 +936,7 @@ jobs:
               raise SystemExit(
                   f"Committed source does not match the aggregate report: committed={sorted(committed)}, reported={sorted(reported)}"
               )
-          if any(not (path.startswith(("src/", "tests/", "docs/", "scripts/cloud-autopilot/"))
-                      or path == ".github/workflows/cloud-autopilot.yml") for path in committed):
+          if any(not (path.startswith(("src/", "tests/", "docs/", "scripts/cloud-autopilot/")) or path == ".github/workflows/cloud-autopilot.yml") for path in committed):
               raise SystemExit("A committed path is outside the permitted source roots.")
           if committed:
               passed = {
@@ -992,7 +986,7 @@ jobs:
           COMPLETED="$(python -c 'import json,os; print(json.load(open(os.environ["REPORT_PATH"], encoding="utf-8")).get("completed_iterations", 0))')"
           STOP_REASON="$(python -c 'import json,os; print(json.load(open(os.environ["REPORT_PATH"], encoding="utf-8")).get("stop_reason", "unknown"))')"
           PR_TITLE="NERITH Autopilot: $COMPLETED completed engineering iterations"
-          PR_BODY="$(printf '## NERITH Cloud Autopilot\n\n%s\n\n### Run summary\n- Completed engineering iterations: %s\n- Stop reason: %s\n- Cumulative token and estimated Neuron usage are recorded in the workflow artifact.\n- Account-level usage can include other workloads; Cloudflare quota errors are authoritative.\n- Any unfinished iteration is kept only in a resumable artifact and is never included in the PR.\n- Agent doctor + diff checks passed for every included iteration.\n- Independent npm run doctor passed.\n- Source changes are restricted to src/, tests/, docs/, scripts/cloud-autopilot/ and .github/workflows/cloud-autopilot.yml.\n\nThe PR is squash-merged only after all required checks succeed, the head SHA is unchanged, and no review blockers or unresolved threads remain.' "$SUMMARY" "$COMPLETED")"
+          PR_BODY="$(printf '## NERITH Cloud Autopilot\n\n%s\n\n### Run summary\n- Completed engineering iterations: %s\n- Stop reason: %s\n- Cumulative token and estimated Neuron usage are recorded in the workflow artifact.\n- Account-level usage can include other workloads; Cloudflare quota errors are authoritative.\n- Any unfinished iteration is kept only in a resumable artifact and is never included in the PR.\n- Agent doctor + diff checks passed for every included iteration.\n- Independent npm run doctor passed.\n- Source changes are restricted to src/, tests/, docs/, scripts/cloud-autopilot/ and .github/workflows/cloud-autopilot.yml.\n\nAutomatic squash merge is handled by a separate guarded workflow after all required checks succeed, the head SHA is unchanged, and no review blockers or unresolved threads remain.' "$SUMMARY" "$COMPLETED")"
           if gh pr view "$BRANCH" --repo "$REPOSITORY" >/dev/null 2>&1; then
             gh pr edit "$BRANCH" --repo "$REPOSITORY" --title "$PR_TITLE" --body "$PR_BODY"
           else
@@ -1002,8 +996,7 @@ jobs:
             }
           fi
 
-
-      - name: Validate required checks and squash-merge the verified PR
+      - name: Request guarded automatic squash merge
         if: success() && steps.changes.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1012,241 +1005,20 @@ jobs:
         run: |
           set -euo pipefail
           PR_NUMBER="$(gh pr view "$BRANCH" --repo "$REPOSITORY" --json number --jq '.number')"
-          gh pr ready "$PR_NUMBER" --repo "$REPOSITORY" 2>/dev/null || true
-
-          # GITHUB_TOKEN-created pushes do not trigger other workflows. Dispatch
-          # the exact repository-required suites explicitly against this PR head.
-          for workflow in ci.yml native-ide.yml security.yml pages.yml; do
-            gh workflow run "$workflow" --repo "$REPOSITORY" --ref "$BRANCH"
-          done
-
-          echo "Waiting for all branch-protection-required checks on PR #$PR_NUMBER."
-          timeout 55m gh pr checks "$PR_NUMBER" --repo "$REPOSITORY" --watch --required --interval 20
-
           EXPECTED_HEAD_SHA="$(gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json headRefOid --jq '.headRefOid')"
-          CURRENT_HEAD_SHA="$(git ls-remote origin "refs/heads/$BRANCH" | awk 'NR==1 {print $1}')"
-          if [ "$EXPECTED_HEAD_SHA" != "$CURRENT_HEAD_SHA" ]; then
-            echo "::error::PR head changed while checks were running; refusing to merge."
-            exit 1
-          fi
-
-          PR_STATE="$(gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json state,isDraft,mergeable --jq '[.state,.isDraft,(.mergeable|tostring)] | @tsv')"
-          STATE="$(printf '%s' "$PR_STATE" | cut -f1)"
-          IS_DRAFT="$(printf '%s' "$PR_STATE" | cut -f2)"
-          MERGEABLE="$(printf '%s' "$PR_STATE" | cut -f3)"
-          if [ "$STATE" != "OPEN" ] || [ "$IS_DRAFT" = "true" ] || [ "$MERGEABLE" != "true" ]; then
-            echo "::error::PR is not open, ready, and mergeable: $PR_STATE"
-            exit 1
-          fi
-
-          CHANGES_REQUESTED="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER/reviews" --jq '[.[] | select(.state == "CHANGES_REQUESTED")] | length')"
-          if [ "$CHANGES_REQUESTED" -gt 0 ]; then
-            echo "::error::A changes-requested review blocks automatic merge."
-            exit 1
-          fi
-
-          OWNER="${REPOSITORY%%/*}"
-          NAME="${REPOSITORY#*/}"
-          REVIEW_DATA="$(gh api graphql -f query='query($owner:String!, $name:String!, $number:Int!) { repository(owner:$owner, name:$name) { pullRequest(number:$number) { reviewThreads(first:100) { nodes { isResolved } pageInfo { hasNextPage } } } } }' -F owner="$OWNER" -F name="$NAME" -F number="$PR_NUMBER")"
-          UNRESOLVED="$(printf '%s' "$REVIEW_DATA" | jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved == false)] | length')"
-          MORE_THREADS="$(printf '%s' "$REVIEW_DATA" | jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage')"
-          if [ "$UNRESOLVED" -gt 0 ] || [ "$MORE_THREADS" = "true" ]; then
-            echo "::error::Unresolved or uninspected review threads block automatic merge."
-            exit 1
-          fi
-
-          MERGE_RESULT="$(gh api --method PUT "repos/$REPOSITORY/pulls/$PR_NUMBER/merge" -f sha="$EXPECTED_HEAD_SHA" -f merge_method=squash)"
-          if [ "$(printf '%s' "$MERGE_RESULT" | jq -r '.merged')" != "true" ]; then
-            echo "::error::GitHub did not confirm the squash merge: $MERGE_RESULT"
-            exit 1
-          fi
-          MERGE_SHA="$(printf '%s' "$MERGE_RESULT" | jq -r '.sha')"
-          echo "PR #$PR_NUMBER merged as $MERGE_SHA."
-
-          MAIN_SHA="$(gh api "repos/$REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
-          COMPARE_STATUS="$(gh api "repos/$REPOSITORY/compare/$MERGE_SHA...$MAIN_SHA" --jq '.status')"
-          if [ "$COMPARE_STATUS" != "ahead" ] && [ "$COMPARE_STATUS" != "identical" ]; then
-            echo "::error::main does not contain the confirmed merge commit."
-            exit 1
-          fi
-
-          # Post-merge validation is deterministic and does not call Cloudflare.
-          for workflow in ci.yml native-ide.yml security.yml; do
-            gh workflow run "$workflow" --repo "$REPOSITORY" --ref main
+          STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          gh workflow run autopilot-pr-merge.yml --repo "$REPOSITORY" --ref main -f pr_number="$PR_NUMBER" -f expected_head_sha="$EXPECTED_HEAD_SHA"
+          RUN_ID=""
+          for attempt in $(seq 1 30); do
+            RUN_ID="$(gh run list --workflow autopilot-pr-merge.yml --repo "$REPOSITORY" --event workflow_dispatch --limit 10 --json databaseId,createdAt --jq "[.[] | select(.createdAt >= \"$STARTED_AT\")] | first | .databaseId // empty")"
+            [ -n "$RUN_ID" ] && break
+            sleep 5
           done
-          echo "Waiting for post-merge Doctor, Rust and security checks on main."
-          timeout 35m bash -c '
-            set -euo pipefail
-            repo="$1"; sha="$2"
-            deadline=$((SECONDS + 2100))
-            while [ "$SECONDS" -lt "$deadline" ]; do
-              checks="$(gh api "repos/$repo/commits/$sha/check-runs")"
-              state="$(printf "%s" "$checks" | python -c "
-          import json,sys
-          payload=json.load(sys.stdin)
-          required=[\"Doctor validation suite\", \"Rust workspace backend\", \"Scan repository for secrets\", \"Audit npm dependencies\"]
-          runs={}
-          for item in payload.get(\"check_runs\", []):
-              name=item.get(\"name\")
-              if name in required and (name not in runs or (item.get(\"started_at\") or \"\") > (runs[name].get(\"started_at\") or \"\")):
-                  runs[name]=item
-          if any(name not in runs for name in required):
-              print(\"pending\")
-          elif any(runs[name].get(\"status\") != \"completed\" for name in required):
-              print(\"pending\")
-          elif any(runs[name].get(\"conclusion\") != \"success\" for name in required):
-              print(\"failed\")
-          else:
-              print(\"success\")
-          ")"
-              if [ "$state" = "success" ]; then
-                echo "Post-merge checks passed for $sha."
-                exit 0
-              fi
-              if [ "$state" = "failed" ]; then
-                echo "::error::A required post-merge check failed on main."
-                exit 1
-              fi
-              sleep 20
-            done
-            echo "::error::Timed out waiting for post-merge checks."
-            exit 1
-          ' _ "$REPOSITORY" "$MAIN_SHA"
-        if: always() && steps.agent.outputs.checkpoint_saved == 'true'
-        env:
-          NERITH_CHECKPOINT_PATH: ${{ runner.temp }}/nerith-autopilot-checkpoint.json
-          NERITH_USAGE_LEDGER_PATH: ${{ runner.temp }}/nerith-autopilot-usage.json
-          NERITH_EVENT_LOG_PATH: ${{ runner.temp }}/nerith-autopilot-checkpoint.events.jsonl
-          BRANCH: ${{ steps.agent.outputs.branch }}
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/nerith-checkpoint-artifact"
-          test -s "$NERITH_CHECKPOINT_PATH"
-          git add -N src tests docs scripts/cloud-autopilot .github/workflows/cloud-autopilot.yml || true
-          git diff --binary HEAD -- src tests docs scripts/cloud-autopilot .github/workflows/cloud-autopilot.yml > "$RUNNER_TEMP/nerith-checkpoint-artifact/changes.patch"
-          git diff --binary origin/main -- src tests docs scripts/cloud-autopilot .github/workflows/cloud-autopilot.yml > "$RUNNER_TEMP/nerith-checkpoint-artifact/full-branch.patch"
-          cp "$NERITH_CHECKPOINT_PATH" "$RUNNER_TEMP/nerith-checkpoint-artifact/checkpoint.json"
-          printf '%s\n' "$BRANCH" > "$RUNNER_TEMP/nerith-checkpoint-artifact/branch.txt"
-          git rev-parse HEAD > "$RUNNER_TEMP/nerith-checkpoint-artifact/branch-head-sha.txt"
-          if [ -s "$NERITH_USAGE_LEDGER_PATH" ]; then
-            cp "$NERITH_USAGE_LEDGER_PATH" "$RUNNER_TEMP/nerith-checkpoint-artifact/usage-ledger.json"
-          fi
-          if [ -s "$NERITH_EVENT_LOG_PATH" ]; then
-            cp "$NERITH_EVENT_LOG_PATH" "$RUNNER_TEMP/nerith-checkpoint-artifact/events.jsonl"
-          fi
-
-      - name: Upload resumable quota checkpoint
-        if: always() && steps.agent.outputs.checkpoint_saved == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: nerith-autopilot-checkpoint
-          path: ${{ runner.temp }}/nerith-checkpoint-artifact/
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Prepare consumed checkpoint marker
-        if: success() && steps.agent.outputs.checkpoint_saved != 'true'
-        run: |
-          mkdir -p "$RUNNER_TEMP/nerith-consumed-checkpoint"
-          printf '{"status":"consumed","completed_at":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$RUNNER_TEMP/nerith-consumed-checkpoint/consumed.json"
-
-      - name: Upload consumed checkpoint marker
-        if: success() && steps.agent.outputs.checkpoint_saved != 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: nerith-autopilot-checkpoint
-          path: ${{ runner.temp }}/nerith-consumed-checkpoint/
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Prepare Autopilot event journal artifact
-        if: always()
-        env:
-          NERITH_EVENT_LOG_PATH: ${{ runner.temp }}/nerith-autopilot-checkpoint.events.jsonl
-        run: |
-          mkdir -p "$RUNNER_TEMP/nerith-events"
-          if [ -s "$NERITH_EVENT_LOG_PATH" ]; then
-            cp "$NERITH_EVENT_LOG_PATH" "$RUNNER_TEMP/nerith-events/events.jsonl"
-          fi
-
-      - name: Upload Autopilot event journal
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: nerith-cloud-autopilot-events
-          path: ${{ runner.temp }}/nerith-events/
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Upload agent report
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: nerith-cloud-autopilot-report
-          path: ${{ runner.temp }}/nerith-autopilot-report.json
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Mark run failed after preserving completed work and checkpoints
-        if: steps.agent.outputs.agent_error == 'true'
-        run: |
-          echo "An agent iteration failed. Completed work and any resumable checkpoint were preserved; inspect the iteration report."
-          exit 1
-
-      - name: Write workflow summary
-        if: always()
-        env:
-          REPORT_PATH: ${{ runner.temp }}/nerith-autopilot-report.json
-        run: |
-          if [ -f "$REPORT_PATH" ]; then
-            python scripts/cloud-autopilot/workflow_report.py "$REPORT_PATH" >> "$GITHUB_STEP_SUMMARY"
-          else
-            {
-              echo "## NERITH Cloud Autopilot"
-              echo ""
-              echo "No agent report was produced. Check the failed step and configured repository secrets."
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
-\t' read -r STATE IS_DRAFT MERGEABLE <<< "$PR_STATE"
-          if [ "$STATE" != "OPEN" ] || [ "$IS_DRAFT" = "true" ] || [ "$MERGEABLE" != "true" ]; then
-            echo "::error::PR is not open, ready, and mergeable: $PR_STATE"
+          if [ -z "$RUN_ID" ]; then
+            echo "::error::Guarded merge workflow did not start."
             exit 1
           fi
-
-          CHANGES_REQUESTED="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER/reviews" --jq '[.[] | select(.state == "CHANGES_REQUESTED")] | length')"
-          if [ "$CHANGES_REQUESTED" -gt 0 ]; then
-            echo "::error::A changes-requested review blocks automatic merge."
-            exit 1
-          fi
-
-          OWNER="${REPOSITORY%%/*}"
-          NAME="${REPOSITORY#*/}"
-          REVIEW_DATA="$(gh api graphql -f query='query($owner:String!, $name:String!, $number:Int!) { repository(owner:$owner, name:$name) { pullRequest(number:$number) { reviewThreads(first:100) { nodes { isResolved } } } } }' -F owner="$OWNER" -F name="$NAME" -F number="$PR_NUMBER")"
-          UNRESOLVED="$(printf '%s' "$REVIEW_DATA" | jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved == false)] | length')"
-          if [ "$UNRESOLVED" -gt 0 ]; then
-            echo "::error::$UNRESOLVED unresolved review thread(s) block automatic merge."
-            exit 1
-          fi
-
-          MERGE_RESULT="$(gh api --method PUT "repos/$REPOSITORY/pulls/$PR_NUMBER/merge" -f sha="$EXPECTED_HEAD_SHA" -f merge_method=squash)"
-          if [ "$(printf '%s' "$MERGE_RESULT" | jq -r '.merged')" != "true" ]; then
-            echo "::error::GitHub did not confirm the squash merge: $MERGE_RESULT"
-            exit 1
-          fi
-          MERGE_SHA="$(printf '%s' "$MERGE_RESULT" | jq -r '.sha')"
-          echo "PR #$PR_NUMBER merged as $MERGE_SHA."
-
-          # Verify main contains the exact merge commit, then run post-merge
-          # validation without invoking Cloudflare or spending Neurons.
-          git fetch origin main
-          if ! git merge-base --is-ancestor "$MERGE_SHA" FETCH_HEAD; then
-            echo "::error::main does not contain the confirmed merge commit."
-            exit 1
-          fi
-          for workflow in ci.yml native-ide.yml security.yml; do
-            gh workflow run "$workflow" --repo "$REPOSITORY" --ref main
-          done
-          echo "Post-merge CI, native backend and security validations dispatched on main."
+          timeout 90m gh run watch "$RUN_ID" --repo "$REPOSITORY" --exit-status
 
       - name: Prepare resumable quota checkpoint
         if: always() && steps.agent.outputs.checkpoint_saved == 'true'
