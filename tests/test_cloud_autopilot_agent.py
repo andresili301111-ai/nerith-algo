@@ -1042,11 +1042,14 @@ class DurableAutopilotStateTests(unittest.TestCase):
 
     def test_file_inventory_covers_the_full_read_only_repository_scope(self) -> None:
         temporary_root = agent.ROOT
+        previous_list_files_called = agent.LIST_FILES_CALLED
         agent.ROOT = self.original_root
+        agent.LIST_FILES_CALLED = False
         try:
             result = agent.list_files({})
         finally:
             agent.ROOT = temporary_root
+            agent.LIST_FILES_CALLED = previous_list_files_called
         files = set(result["files"])
         self.assertFalse(result["truncated"])
         self.assertGreaterEqual(result["total_bytes"], 1_000_000)
@@ -1063,6 +1066,7 @@ class DurableAutopilotStateTests(unittest.TestCase):
         (external / "secret.ts").write_text("export const safe = true;", encoding="utf-8")
         (agent.ROOT / "src").rmdir()
         (agent.ROOT / "src").symlink_to(external, target_is_directory=True)
+        agent.LIST_FILES_CALLED = False
         result = agent.list_files({})
         self.assertNotIn("src/secret.ts", result["files"])
 
