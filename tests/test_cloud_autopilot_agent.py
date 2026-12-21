@@ -1476,7 +1476,7 @@ class CloudAutopilotMaintenanceScopeTests(unittest.TestCase):
             agent.ROOT / ".github" / "workflows" / "cloud-autopilot.yml",
         )
         self.assertEqual(
-            agent.safe_path(".github/workflows/ci.yml"),
+            agent.safe_path(".github/workflows/ci.yml", writing=True),
             agent.ROOT / ".github" / "workflows" / "ci.yml",
         )
         self.assertEqual(
