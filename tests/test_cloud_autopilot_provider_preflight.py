@@ -201,9 +201,40 @@ class ProviderPreflightTests(unittest.TestCase):
             }
 
         reason, models = diagnose_account_catalog(AccountCredential(5, ACCOUNT_ID, TOKEN), request=catalog)
-        self.assertEqual(reason, "catalog_readable")
+        self.assertEqual(reason, "account_catalog_readable")
         self.assertEqual(models, ["@cf/vendor/model-a", "@cf/vendor/model-b"])
         self.assertTrue(any("page=2" in path for path in calls))
+        self.assertNotIn(TOKEN, repr((reason, models)))
+
+    def test_diagnostics_fall_back_to_public_catalog_when_account_catalog_is_empty(self):
+        calls = []
+        def catalog(path, token):
+            calls.append(path)
+            if path.endswith("/tokens/verify"):
+                return 200, {"success": True, "result": {"status": "active"}}
+            if path.startswith(f"/accounts/{ACCOUNT_ID}/ai/models"):
+                return 200, {
+                    "success": True,
+                    "result": [],
+                    "result_info": {"page": 1, "per_page": 100, "total_count": 0},
+                }
+            if path.startswith("/ai/catalog/models"):
+                return 200, {
+                    "success": True,
+                    "result": [
+                        {"model_id": "@cf/vendor/tool-capable-model"},
+                        {"model_id": "google/non-workers-model"},
+                    ],
+                    "result_info": {"page": 1, "per_page": 100, "total_count": 2},
+                }
+            raise AssertionError(f"Unexpected request path: {path}")
+
+        reason, models = diagnose_account_catalog(
+            AccountCredential(7, ACCOUNT_ID, TOKEN), request=catalog
+        )
+        self.assertEqual(reason, "account_catalog_empty; public_catalog_readable")
+        self.assertEqual(models, ["@cf/vendor/tool-capable-model"])
+        self.assertTrue(any(path.startswith("/ai/catalog/models?") for path in calls))
         self.assertNotIn(TOKEN, repr((reason, models)))
 
     def test_diagnostics_do_not_confuse_invalid_token_with_missing_model(self):
