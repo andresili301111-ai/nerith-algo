@@ -81,8 +81,8 @@ jobs:
   web-doctor:
     name: Doctor validation suite
     needs: detect-changes
-    # Cloud-agent changes have their own Python suite; avoid reinstalling the
-    # web stack and Chromium unless web application inputs actually changed.
+    # Cloud-agent control-plane changes also run the full Doctor suite so
+    # the required status is never skipped for Autopilot infrastructure edits.
     if: needs.detect-changes.outputs.web_app == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
