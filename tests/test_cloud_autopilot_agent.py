@@ -1386,7 +1386,7 @@ class DurableAutopilotStateTests(unittest.TestCase):
              mock.patch.object(agent, "SEARCH_CALLS", agent.MAX_SEARCH_CALLS), \
              mock.patch.object(agent, "FILE_READ_CALLS", agent.MAX_FILE_READ_CALLS), \
              mock.patch.object(agent, "WRITE_COUNT", agent.MAX_WRITES):
-            names = {item["function"]["name"] for item in agent.active_tools()}
+            names = {item["function"]["name"] for item in agent.active_tools({"plan": [{"id": "T1", "description": "Implement"}]})}
         self.assertNotIn("list_files", names)
         self.assertNotIn("search_open_source", names)
         self.assertNotIn("read_file", names)
