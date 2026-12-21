@@ -385,7 +385,10 @@ class CloudAutopilotControlPlaneTests(unittest.TestCase):
         self.assertIn("timeout-minutes: 90", merge_workflow)
         self.assertEqual(merge_workflow.count("deadline=$((SECONDS + 2400))"), 2)
         workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("timeout-minutes: 350", workflow)
+        self.assertIn("AUTOPILOT_BUDGET_SECONDS=$((235 * 60))", workflow)
         self.assertIn("timeout 95m gh run watch", workflow)
+        self.assertLess(235 + 95, 350)
         self.assertIn("actions: write", workflow.split("concurrency:", 1)[0])
         schedule_gate = workflow.split("  schedule-preflight:", 1)[1].split(
             "  safe-preflight:", 1
