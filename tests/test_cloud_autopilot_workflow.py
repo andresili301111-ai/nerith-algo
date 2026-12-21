@@ -329,6 +329,11 @@ class CloudAutopilotControlPlaneTests(unittest.TestCase):
         self.assertIn("checks: read", merge_workflow)
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("actions: write", workflow.split("concurrency:", 1)[0])
+        schedule_gate = workflow.split("  schedule-preflight:", 1)[1].split(
+            "  safe-preflight:", 1
+        )[0]
+        self.assertIn("actions: read", schedule_gate)
+        self.assertIn("contents: read", schedule_gate)
         self.assertIn("autopilot-pr-merge.yml", workflow)
 
 if __name__ == "__main__":
