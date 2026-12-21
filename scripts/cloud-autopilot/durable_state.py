@@ -254,6 +254,8 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
         if candidate.is_absolute() or len(candidate.parts) < 2 or ".." in candidate.parts:
             return False
         normalized = candidate.as_posix()
+        if candidate.parts[0] == "tests" and candidate.name.startswith("test_cloud_autopilot_"):
+            return False
         return (
             candidate.parts[0] in {"src", "tests", "docs"}
             or candidate.parts[:2] == ("scripts", "cloud-autopilot")
