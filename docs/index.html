@@ -3,148 +3,332 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#090a0d">
-  <meta name="description" content="Download NERITH ALGO for macOS and Windows. A desktop workspace for building, testing and managing algorithmic trading systems.">
-  <meta property="og:title" content="NERITH ALGO — Desktop Trading Workspace">
-  <meta property="og:description" content="A focused desktop workspace for algorithmic trading research and strategy development.">
+  <meta name="theme-color" content="#0b0c0e">
+  <meta name="description" content="NERITH ALGO is a focused workspace for systematic trading research, strategy development and local backtesting.">
+  <meta property="og:title" content="NERITH ALGO — Systematic Research Workspace">
+  <meta property="og:description" content="Code, test and inspect trading-system ideas in one focused environment.">
   <meta property="og:type" content="website">
-  <title>NERITH ALGO — Desktop</title>
+  <title>NERITH ALGO — Systematic Research Workspace</title>
   <style>
-    :root{color-scheme:dark;--bg:#08090c;--panel:#101218;--panel2:#141720;--line:#252a35;--muted:#9299a8;--soft:#c3c8d2;--white:#f5f6f8;--red:#f04452;--red2:#ff7882;--green:#78d6a0;--max:1120px}
-    *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:radial-gradient(ellipse at 50% -18%,#35131c 0,transparent 42%),var(--bg);color:var(--white);font:15px/1.6 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-    a{color:inherit;text-decoration:none}button{font:inherit}.wrap{width:min(var(--max),calc(100% - 44px));margin:auto}
-    .topbar{height:78px;border-bottom:1px solid #ffffff10;display:flex;align-items:center;justify-content:space-between}
-    .brand{font-size:19px;font-weight:900;letter-spacing:.2em}.brand span{color:var(--red)}.nav{display:flex;gap:28px;color:var(--muted);font-size:12px;letter-spacing:.08em;text-transform:uppercase}.nav a:hover{color:white}
-    .hero{padding:105px 0 74px}.eyebrow{display:flex;align-items:center;gap:10px;color:var(--red2);font-size:11px;font-weight:800;letter-spacing:.2em;text-transform:uppercase}.dot{width:7px;height:7px;border-radius:50%;background:var(--red);box-shadow:0 0 18px var(--red)}
-    h1{max-width:850px;margin:22px 0 20px;font-size:clamp(50px,8vw,94px);line-height:.98;letter-spacing:-.075em;font-weight:820}h1 em{font-style:normal;color:var(--red)}
-    .lead{max-width:620px;color:#aab0bc;font-size:18px;line-height:1.7}.hero-actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:30px}
-    .btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:48px;padding:0 19px;border-radius:9px;font-size:13px;font-weight:800;transition:.2s}
-    .btn-primary{background:var(--red);color:white}.btn-primary:hover{background:#ff5966;transform:translateY(-2px)}.btn-secondary{border:1px solid #343946;color:#d9dce3}.btn-secondary:hover{border-color:#777f90}
-    .downloads{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:48px;max-width:850px}
-    .download-card{padding:25px;border:1px solid var(--line);border-radius:15px;background:linear-gradient(145deg,#171a22,#0e1015);display:flex;flex-direction:column;min-height:220px;transition:.2s}
-    .download-card:hover{border-color:#71313a;transform:translateY(-3px)}.platform{color:var(--muted);font-size:11px;font-weight:800;letter-spacing:.16em;text-transform:uppercase}.system{font-size:29px;font-weight:760;letter-spacing:-.05em;margin-top:6px}.spec{font-size:13px;color:var(--muted)}
-    .download-link{margin-top:auto;padding-top:22px;display:flex;align-items:center;justify-content:space-between;font-size:14px;font-weight:800}.download-link .arrow{color:var(--red2);font-size:20px}.download-link[aria-disabled=true]{color:#747b88;cursor:not-allowed}.download-link[aria-disabled=true] .arrow{color:#626875}
-    .release-note{margin-top:15px;color:#838a98;font-size:12px;max-width:850px}.status{display:inline-flex;align-items:center;gap:7px}.status:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--green)}
-    .section{padding:74px 0;border-top:1px solid #ffffff10}.section-head{max-width:650px;margin-bottom:28px}.kicker{color:var(--red2);font-size:10px;font-weight:850;letter-spacing:.2em;text-transform:uppercase}h2{font-size:clamp(29px,4vw,43px);line-height:1.1;letter-spacing:-.05em;margin:10px 0 12px}.section-copy{color:var(--muted);margin:0}
-    .feature-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.feature{padding:22px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}.feature-num{color:var(--red2);font-size:11px;font-weight:850;letter-spacing:.12em}.feature h3{margin:13px 0 7px;font-size:17px}.feature p{margin:0;color:var(--muted);font-size:13px}
-    .requirements{display:grid;grid-template-columns:1fr 1fr;gap:14px}.requirement{padding:20px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}.requirement strong{display:block;margin-bottom:6px}.requirement p{margin:0;color:var(--muted);font-size:13px}
-    .notice{margin-top:18px;padding:15px 17px;border:1px solid #5b3038;background:#1a1116;border-radius:10px;color:#c6aeb2;font-size:12px}
-    .faq{max-width:850px}.faq details{border-bottom:1px solid var(--line);padding:17px 0}.faq summary{cursor:pointer;font-weight:700}.faq p{color:var(--muted);font-size:13px;margin:10px 0 0}
-    footer{border-top:1px solid #ffffff10;padding:25px 0;color:#747b88;font-size:12px}.footer-inner{display:flex;justify-content:space-between;gap:18px;flex-wrap:wrap}.footer-links{display:flex;gap:18px}.footer-links a:hover{color:white}
-    .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-    @media(max-width:720px){.nav{gap:14px}.hero{padding:75px 0 55px}.downloads,.requirements{grid-template-columns:1fr}.feature-grid{grid-template-columns:1fr}.download-card{min-height:190px}}
-    @media(max-width:460px){.wrap{width:min(var(--max),calc(100% - 30px))}.nav a:first-child{display:none}.topbar{height:68px}h1{font-size:52px}.lead{font-size:16px}.hero-actions .btn{width:100%}}
+    :root {
+      color-scheme: dark;
+      --ink: #0b0c0e;
+      --surface: #111316;
+      --surface-raised: #171a1e;
+      --line: #2a2e33;
+      --line-soft: #202429;
+      --paper: #e8e7e2;
+      --muted: #92979b;
+      --dim: #656c71;
+      --signal: #d45b4c;
+      --signal-soft: #e28a7e;
+      --green: #9cbd9f;
+      --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+      --sans: Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
+      --max: 1320px;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; background: var(--ink); }
+    body { margin: 0; background: var(--ink); color: var(--paper); font: 15px/1.55 var(--sans); -webkit-font-smoothing: antialiased; }
+    a { color: inherit; text-decoration: none; }
+    button, a { -webkit-tap-highlight-color: transparent; }
+    a:focus-visible, summary:focus-visible { outline: 2px solid var(--signal-soft); outline-offset: 4px; }
+    .shell { width: min(var(--max), calc(100% - 72px)); margin-inline: auto; }
+    .mono, .eyebrow, .nav, .micro, .index, .status-label, .footer-meta { font-family: var(--mono); }
+    .topline { border-bottom: 1px solid var(--line); }
+    .topbar { min-height: 76px; display: flex; align-items: center; justify-content: space-between; gap: 28px; }
+    .identity { display: inline-flex; align-items: center; gap: 13px; min-width: 220px; }
+    .mark { width: 28px; height: 28px; display: grid; place-items: center; border: 1px solid #686d70; color: var(--paper); font: 700 13px/1 var(--mono); position: relative; }
+    .mark::after { content: ""; position: absolute; width: 5px; height: 5px; right: -3px; bottom: -3px; background: var(--signal); }
+    .wordmark { font-size: 13px; font-weight: 800; letter-spacing: .19em; }
+    .wordmark span { color: var(--muted); font-weight: 500; }
+    .nav { display: flex; align-items: center; gap: 34px; color: var(--muted); font-size: 10px; letter-spacing: .09em; text-transform: uppercase; }
+    .nav a { transition: color .18s ease; }
+    .nav a:hover, .footer-links a:hover { color: var(--paper); }
+    .nav .nav-cta { color: var(--paper); border-bottom: 1px solid var(--signal); padding: 8px 0; }
+    .hero { padding: 88px 0 82px; display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(290px, .72fr); gap: clamp(48px, 8vw, 132px); align-items: end; }
+    .eyebrow { display: flex; align-items: center; gap: 11px; color: var(--signal-soft); font-size: 10px; letter-spacing: .13em; text-transform: uppercase; }
+    .eyebrow::before { content: ""; width: 22px; height: 1px; background: var(--signal); }
+    h1 { margin: 27px 0 25px; max-width: 880px; font-size: clamp(62px, 8.4vw, 118px); line-height: .91; letter-spacing: -.085em; font-weight: 570; }
+    h1 .second { color: #858b8d; }
+    .hero-copy { max-width: 560px; margin: 0; color: #a8adae; font-size: clamp(16px, 1.45vw, 19px); line-height: 1.7; }
+    .hero-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 24px; margin-top: 34px; }
+    .primary-link { display: inline-flex; align-items: center; gap: 15px; min-height: 48px; padding: 0 17px; background: var(--paper); color: var(--ink); font-size: 12px; font-weight: 750; transition: background .18s ease, transform .18s ease; }
+    .primary-link:hover { background: white; transform: translateY(-2px); }
+    .primary-link .arrow { color: var(--signal); font-size: 17px; }
+    .text-link { color: #b7bcbd; font: 11px var(--mono); letter-spacing: .03em; border-bottom: 1px solid #555b5e; padding: 7px 0; }
+    .text-link:hover { border-color: var(--signal); color: var(--paper); }
+    .hero-aside { border-left: 1px solid var(--line); padding: 4px 0 2px 25px; }
+    .aside-label { color: var(--dim); font: 10px var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+    .aside-title { margin: 17px 0 21px; font-size: 21px; line-height: 1.25; font-weight: 520; letter-spacing: -.04em; }
+    .workflow { border-top: 1px solid var(--line); }
+    .workflow-row { min-height: 48px; display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 10px; border-bottom: 1px solid var(--line); }
+    .workflow-row .index { color: var(--signal-soft); font-size: 10px; }
+    .workflow-row strong { font-size: 12px; font-weight: 600; }
+    .workflow-row small { color: var(--dim); font: 9px var(--mono); text-transform: uppercase; letter-spacing: .06em; }
+    .hero-foot { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+    .foot-grid { display: grid; grid-template-columns: repeat(4, 1fr); }
+    .foot-cell { min-height: 76px; padding: 17px 20px 15px 0; border-right: 1px solid var(--line); }
+    .foot-cell:not(:first-child) { padding-left: 22px; }
+    .foot-cell:last-child { border-right: 0; }
+    .foot-cell span { display: block; color: var(--dim); font: 9px var(--mono); letter-spacing: .1em; text-transform: uppercase; }
+    .foot-cell strong { display: block; margin-top: 7px; color: #d1d2ce; font-size: 12px; font-weight: 560; }
+    .section { padding: 100px 0; border-bottom: 1px solid var(--line); }
+    .section-heading { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 35px; margin-bottom: 53px; }
+    .section-index { color: var(--signal-soft); font: 10px var(--mono); letter-spacing: .12em; padding-top: 10px; }
+    h2 { max-width: 760px; margin: 0; font-size: clamp(38px, 5vw, 66px); line-height: 1; letter-spacing: -.07em; font-weight: 530; }
+    .section-intro { max-width: 560px; margin: 20px 0 0; color: var(--muted); font-size: 15px; line-height: 1.75; }
+    .capabilities { border-top: 1px solid var(--line); }
+    .capability { display: grid; grid-template-columns: 180px minmax(220px, .9fr) minmax(260px, 1fr); gap: 35px; padding: 27px 0 30px; border-bottom: 1px solid var(--line); align-items: start; }
+    .capability .cap-no { color: var(--signal-soft); font: 10px var(--mono); padding-top: 5px; }
+    .capability h3 { margin: 0; font-size: clamp(21px, 2.4vw, 29px); font-weight: 520; letter-spacing: -.045em; }
+    .capability p { max-width: 440px; margin: 2px 0 0; color: var(--muted); font-size: 13px; line-height: 1.75; }
+    .principle { display: grid; grid-template-columns: .8fr 1.2fr; gap: 80px; align-items: start; }
+    .principle-note { color: var(--signal-soft); font: 10px var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+    .principle blockquote { max-width: 800px; margin: 0; font-size: clamp(28px, 4vw, 48px); line-height: 1.14; letter-spacing: -.06em; font-weight: 480; }
+    .principle blockquote em { color: #858b8d; font-style: normal; }
+    .status-section { padding: 68px 0; background: #101215; border-bottom: 1px solid var(--line); }
+    .status-layout { display: grid; grid-template-columns: 180px 1fr auto; gap: 35px; align-items: center; }
+    .status-label { color: var(--signal-soft); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; }
+    .status-copy h2 { font-size: clamp(23px, 3vw, 34px); letter-spacing: -.05em; }
+    .status-copy p { margin: 9px 0 0; color: var(--muted); font-size: 12px; }
+    .status-pill { display: inline-flex; align-items: center; gap: 9px; padding: 10px 12px; border: 1px solid #3b4144; color: #c2c6c3; font: 9px var(--mono); letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; }
+    .status-pill::before { content: ""; width: 6px; height: 6px; background: var(--signal); border-radius: 50%; }
+    .release-line { margin-top: 16px; color: var(--dim); font: 10px var(--mono); }
+    .release-line a { color: #c7cbc8; border-bottom: 1px solid #62686a; }
+    .release-line a:hover { border-color: var(--signal); }
+    .faq { max-width: 900px; margin-left: auto; }
+    .faq details { border-top: 1px solid var(--line); padding: 20px 0; }
+    .faq details:last-child { border-bottom: 1px solid var(--line); }
+    .faq summary { display: flex; align-items: center; justify-content: space-between; gap: 20px; cursor: pointer; list-style: none; font-size: 14px; font-weight: 570; }
+    .faq summary::-webkit-details-marker { display: none; }
+    .faq summary::after { content: "+"; color: var(--signal-soft); font: 18px var(--mono); }
+    .faq details[open] summary::after { content: "−"; }
+    .faq p { max-width: 680px; margin: 14px 0 2px; color: var(--muted); font-size: 13px; line-height: 1.75; }
+    footer { padding: 26px 0 34px; }
+    .footer-inner { display: flex; justify-content: space-between; align-items: center; gap: 22px; flex-wrap: wrap; }
+    .footer-brand { color: #c4c7c2; font-size: 11px; font-weight: 800; letter-spacing: .17em; }
+    .footer-meta { color: var(--dim); font-size: 9px; letter-spacing: .04em; }
+    .footer-links { display: flex; gap: 24px; color: var(--muted); font: 10px var(--mono); }
+    .footer-links a { transition: color .18s ease; }
+    @media (max-width: 900px) {
+      .hero { grid-template-columns: 1fr; gap: 52px; padding-top: 70px; }
+      .hero-aside { max-width: 540px; }
+      .section-heading, .capability { grid-template-columns: 105px 1fr; gap: 25px; }
+      .capability p { grid-column: 2; }
+      .principle { grid-template-columns: 1fr; gap: 25px; }
+      .status-layout { grid-template-columns: 130px 1fr; gap: 20px; }
+      .status-pill { grid-column: 2; justify-self: start; }
+    }
+    @media (max-width: 620px) {
+      .shell { width: calc(100% - 36px); }
+      .topbar { min-height: 66px; }
+      .identity { min-width: 0; }
+      .nav { gap: 15px; font-size: 9px; }
+      .nav a:first-child { display: none; }
+      .hero { padding: 62px 0 54px; }
+      h1 { font-size: clamp(56px, 15vw, 82px); }
+      .hero-copy { font-size: 15px; }
+      .hero-actions { gap: 17px; }
+      .foot-grid { grid-template-columns: 1fr 1fr; }
+      .foot-cell { min-height: 70px; border-bottom: 1px solid var(--line); }
+      .foot-cell:nth-child(2) { border-right: 0; }
+      .foot-cell:nth-child(3) { padding-left: 0; border-bottom: 0; }
+      .foot-cell:nth-child(4) { border-bottom: 0; }
+      .section { padding: 72px 0; }
+      .section-heading { grid-template-columns: 1fr; gap: 13px; margin-bottom: 35px; }
+      .section-index { padding-top: 0; }
+      .capability { grid-template-columns: 40px 1fr; gap: 12px; padding: 23px 0; }
+      .capability p { grid-column: 2; }
+      .status-layout { grid-template-columns: 1fr; gap: 14px; }
+      .status-pill { grid-column: auto; }
+      .faq { margin-left: 0; }
+      .footer-inner { align-items: flex-start; flex-direction: column; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }
+    }
   </style>
 </head>
 <body>
-  <header class="topbar wrap">
-    <a class="brand" href="#" aria-label="NERITH ALGO home">NERITH<span>.</span></a>
-    <nav class="nav" aria-label="Main navigation"><a href="#downloads">Downloads</a><a href="#features">Platform</a><a href="#requirements">Requirements</a></nav>
-  </header>
+  <div class="topline">
+    <header class="topbar shell">
+      <a class="identity" href="#" aria-label="NERITH ALGO home">
+        <span class="mark" aria-hidden="true">N</span>
+        <span class="wordmark">NERITH <span>/ ALGO</span></span>
+      </a>
+      <nav class="nav" aria-label="Main navigation">
+        <a href="#platform">Platform</a>
+        <a href="#approach">Approach</a>
+        <a href="#status">Project status</a>
+        <a class="nav-cta" href="https://github.com/andresili301111-ai/nerith-algo" target="_blank" rel="noopener noreferrer">Source ↗</a>
+      </nav>
+    </header>
+  </div>
+
   <main>
-    <section class="hero wrap">
-      <div class="eyebrow"><span class="dot"></span> NERITH ALGO / DESKTOP SOFTWARE</div>
-      <h1>Think in systems.<br><em>Build with precision.</em></h1>
-      <p class="lead">A desktop workspace for algorithmic trading research — bring strategy development, code, testing and project files into one focused environment.</p>
-      <div class="hero-actions"><a class="btn btn-primary" href="#downloads">Get the desktop app <span aria-hidden="true">↓</span></a><a class="btn btn-secondary" href="https://github.com/andresili301111-ai/nerith-algo" target="_blank" rel="noopener noreferrer">View on GitHub ↗</a></div>
-      <section class="downloads" id="downloads" aria-label="Download NERITH ALGO">
-        <article class="download-card">
-          <div><div class="platform">For Mac</div><div class="system">macOS</div><div class="spec">Universal · Apple Silicon & Intel · DMG</div></div>
-          <a class="download-link" id="mac-download" href="https://github.com/andresili301111-ai/nerith-algo/releases" aria-disabled="true"><span class="download-label">Checking latest release…</span><span class="arrow" aria-hidden="true">↗</span></a>
-        </article>
-        <article class="download-card">
-          <div><div class="platform">For PC</div><div class="system">Windows</div><div class="spec">64-bit · NSIS installer · EXE</div></div>
-          <a class="download-link" id="win-download" href="https://github.com/andresili301111-ai/nerith-algo/releases" aria-disabled="true"><span class="download-label">Checking latest release…</span><span class="arrow" aria-hidden="true">↗</span></a>
-        </article>
-      </section>
-      <p class="release-note" id="release-status" role="status" aria-live="polite">Checking the official release channel…</p>
+    <section class="hero shell">
+      <div>
+        <div class="eyebrow">Independent software / Systematic research</div>
+        <h1>Build ideas.<br><span class="second">Test the logic.</span></h1>
+        <p class="hero-copy">NERITH ALGO is a focused development environment for people building and examining algorithmic trading systems. Code, local research and backtesting belong in one deliberate workflow.</p>
+        <div class="hero-actions">
+          <a class="primary-link" href="#platform">Explore the workspace <span class="arrow" aria-hidden="true">↘</span></a>
+          <a class="text-link" href="https://github.com/andresili301111-ai/nerith-algo" target="_blank" rel="noopener noreferrer">VIEW SOURCE ON GITHUB ↗</a>
+        </div>
+      </div>
+      <aside class="hero-aside" aria-label="Workflow overview">
+        <div class="aside-label">Workspace / 01—04</div>
+        <p class="aside-title">A research workflow, not a trading terminal.</p>
+        <div class="workflow">
+          <div class="workflow-row"><span class="index">01</span><strong>Develop a strategy</strong><small>Code</small></div>
+          <div class="workflow-row"><span class="index">02</span><strong>Work with local data</strong><small>Import</small></div>
+          <div class="workflow-row"><span class="index">03</span><strong>Run a backtest</strong><small>Simulate</small></div>
+          <div class="workflow-row"><span class="index">04</span><strong>Inspect the result</strong><small>Review</small></div>
+        </div>
+      </aside>
     </section>
-    <section class="section" id="features">
-      <div class="wrap">
-        <div class="section-head"><div class="kicker">The workspace</div><h2>One desktop. A clearer workflow.</h2><p class="section-copy">A native desktop shell with tools for working on trading-system ideas and local projects.</p></div>
-        <div class="feature-grid">
-          <article class="feature"><div class="feature-num">01 / DEVELOP</div><h3>Code workspace</h3><p>Work with project files and an integrated code editor in a dedicated desktop environment.</p></article>
-          <article class="feature"><div class="feature-num">02 / RESEARCH</div><h3>Strategy experiments</h3><p>Explore strategy structures and run the currently supported local CSV backtesting workflow.</p></article>
-          <article class="feature"><div class="feature-num">03 / ORGANIZE</div><h3>Local projects</h3><p>Keep workspace files and development tools together on your computer.</p></article>
+
+    <div class="hero-foot">
+      <div class="shell foot-grid">
+        <div class="foot-cell"><span>Product</span><strong>Desktop-first workspace</strong></div>
+        <div class="foot-cell"><span>Primary use</span><strong>Strategy development</strong></div>
+        <div class="foot-cell"><span>Research mode</span><strong>Local backtesting</strong></div>
+        <div class="foot-cell"><span>Execution</span><strong>Live trading unavailable</strong></div>
+      </div>
+    </div>
+
+    <section class="section" id="platform">
+      <div class="shell">
+        <div class="section-heading">
+          <div class="section-index">01 / PLATFORM</div>
+          <div>
+            <h2>Tools for the work behind a strategy.</h2>
+            <p class="section-intro">The product is being built around the development loop: understand the code, test an idea against data, and inspect what happened. No signal-selling layer. No broker execution disguised as research.</p>
+          </div>
+        </div>
+        <div class="capabilities">
+          <article class="capability">
+            <div class="cap-no">01 — EDIT</div>
+            <h3>Code workspace</h3>
+            <p>A dedicated place to work with strategy source and project files, designed around a developer's workflow rather than a consumer trading dashboard.</p>
+          </article>
+          <article class="capability">
+            <div class="cap-no">02 — TEST</div>
+            <h3>Local backtesting</h3>
+            <p>Run the currently supported CSV-based backtesting workflow and examine simulated results. Results are research output, not a promise of future performance.</p>
+          </article>
+          <article class="capability">
+            <div class="cap-no">03 — MANAGE</div>
+            <h3>Project control</h3>
+            <p>Keep strategy files and related work organized in a focused desktop environment, with the project itself remaining under the developer's control.</p>
+          </article>
         </div>
       </div>
     </section>
-    <section class="section" id="requirements">
-      <div class="wrap">
-        <div class="section-head"><div class="kicker">Before installing</div><h2>System requirements</h2><p class="section-copy">Choose the installer for your operating system. The installers are separate native builds.</p></div>
-        <div class="requirements">
-          <article class="requirement"><strong>macOS</strong><p>Universal DMG for Apple Silicon and Intel Macs. On first launch, macOS may display a warning because the current build is not notarized.</p></article>
-          <article class="requirement"><strong>Windows 10 / 11 · 64-bit</strong><p>EXE installer. Microsoft Edge WebView2 Runtime is required; if it is missing, the installer bootstrapper downloads it, so an internet connection is needed.</p></article>
-        </div>
-        <div class="notice">Security note: current installers are not code-signed / notarized. Your operating system may show a security warning. Only download installers from this official repository release page.</div>
+
+    <section class="section" id="approach">
+      <div class="shell principle">
+        <div class="principle-note">02 / PRODUCT PRINCIPLE</div>
+        <blockquote>Research should be inspectable. <em>A backtest is a testable hypothesis — not a prediction, and never an instruction to trade.</em></blockquote>
       </div>
     </section>
+
+    <section class="status-section" id="status">
+      <div class="shell status-layout">
+        <div class="status-label">03 / DEVELOPMENT</div>
+        <div class="status-copy">
+          <h2>In active development.</h2>
+          <p>Public desktop installers are not currently available. Native packaging is paused; this page will only show downloads when a verified release is published.</p>
+          <div class="release-line" id="release-status" role="status" aria-live="polite">Checking the public release record…</div>
+        </div>
+        <span class="status-pill">No public installer</span>
+      </div>
+    </section>
+
     <section class="section">
-      <div class="wrap faq">
-        <div class="section-head"><div class="kicker">Good to know</div><h2>Frequently asked questions</h2></div>
-        <details><summary>Are these installers the same as a website or PWA?</summary><p>No. NERITH ALGO is packaged as a native desktop application using Tauri. The download page is only the distribution website.</p></details>
-        <details><summary>Does the current app place real trades?</summary><p>No. The current project is a foundation and research prototype. Exchange connections and live order execution are not implemented. Backtesting is a local simulation with documented limitations.</p></details>
-        <details><summary>Why does the installer need WebView2?</summary><p>The Windows desktop shell uses the Microsoft Edge WebView2 runtime supplied by Windows or installed through the bootstrapper. NERITH does not bundle a separate Chromium browser.</p></details>
-        <details><summary>Where do I find previous versions?</summary><p>All published versions and their release notes are available on the <a href="https://github.com/andresili301111-ai/nerith-algo/releases">GitHub Releases page</a>.</p></details>
+      <div class="shell">
+        <div class="section-heading">
+          <div class="section-index">04 / NOTES</div>
+          <div>
+            <h2>Clear boundaries.</h2>
+            <p class="section-intro">What NERITH ALGO does today matters more than what a product page could claim it might do later.</p>
+          </div>
+        </div>
+        <div class="faq">
+          <details>
+            <summary>Can NERITH ALGO place real trades?</summary>
+            <p>No. Live order execution and broker connectivity are not available. The current scope is strategy development and local research.</p>
+          </details>
+          <details>
+            <summary>Are backtest results a forecast?</summary>
+            <p>No. Backtests are simulations based on supplied historical data and the assumptions implemented by the engine. They do not predict future returns.</p>
+          </details>
+          <details>
+            <summary>Where can I inspect the project?</summary>
+            <p>The source code, development history and any future published releases are available in the official GitHub repository.</p>
+          </details>
+        </div>
       </div>
     </section>
   </main>
-  <footer><div class="wrap footer-inner"><span>© <span id="year"></span> NERITH ALGO</span><div class="footer-links"><a href="https://github.com/andresili301111-ai/nerith-algo">GitHub</a><a href="https://github.com/andresili301111-ai/nerith-algo/releases">Releases</a><a href="https://github.com/andresili301111-ai/nerith-algo/issues">Support</a></div></div></footer>
+
+  <footer>
+    <div class="shell footer-inner">
+      <span class="footer-brand">NERITH / ALGO</span>
+      <span class="footer-meta">SYSTEMATIC RESEARCH WORKSPACE · <span id="year"></span></span>
+      <div class="footer-links">
+        <a href="https://github.com/andresili301111-ai/nerith-algo" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/andresili301111-ai/nerith-algo/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="https://github.com/andresili301111-ai/nerith-algo/issues" target="_blank" rel="noopener noreferrer">Support</a>
+      </div>
+    </div>
+  </footer>
+
   <script>
     "use strict";
     const REPOSITORY = "andresili301111-ai/nerith-algo";
     const RELEASES_URL = "https://github.com/" + REPOSITORY + "/releases";
     document.getElementById("year").textContent = String(new Date().getFullYear());
-    const status = document.getElementById("release-status");
-    const links = [
-      { id: "mac-download", extension: ".dmg", label: "Download for macOS" },
-      { id: "win-download", extension: ".exe", label: "Download for Windows" }
-    ];
-    function showUnavailable(message) {
-      for (const item of links) {
-        const link = document.getElementById(item.id);
-        link.href = RELEASES_URL;
-        link.setAttribute("aria-disabled", "true");
-        link.querySelector(".download-label").textContent = "View release status";
-      }
-      status.textContent = message + " Visit GitHub Releases for publication updates.";
-    }
-    async function loadRelease() {
+
+    async function loadReleaseStatus() {
+      const status = document.getElementById("release-status");
       try {
         const response = await fetch("https://api.github.com/repos/" + REPOSITORY + "/releases/latest", {
           headers: { Accept: "application/vnd.github+json" }
         });
         if (response.status === 404) {
-          showUnavailable("The first public release has not been published yet.");
+          status.textContent = "No public release has been published yet. ";
+          const link = document.createElement("a");
+          link.href = RELEASES_URL;
+          link.textContent = "View release history ↗";
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          status.append(link);
           return;
         }
         if (!response.ok) throw new Error("Release service returned " + response.status);
         const release = await response.json();
-        const assets = Array.isArray(release.assets) ? release.assets : [];
-        let available = 0;
-        for (const item of links) {
-          const asset = assets.find(file => typeof file.name === "string" && file.name.toLowerCase().endsWith(item.extension));
-          const link = document.getElementById(item.id);
-          if (!asset || !asset.browser_download_url) {
-            link.href = RELEASES_URL;
-            link.setAttribute("aria-disabled", "true");
-            link.querySelector(".download-label").textContent = "Not in this release";
-            continue;
-          }
-          link.href = asset.browser_download_url;
-          link.removeAttribute("aria-disabled");
-          link.querySelector(".download-label").textContent = item.label + " · " + (asset.size / 1048576).toFixed(1) + " MB";
-          available++;
-        }
         const version = release.tag_name || release.name || "Latest";
-        status.textContent = available === 2
-          ? "Latest published version: " + version + " · Both installers are available."
-          : "Latest published version: " + version + " · Some platform installers are not attached yet.";
-      } catch (error) {
-        showUnavailable("Release information could not be loaded right now.");
+        status.textContent = "Latest public source release: " + version + " · ";
+        const link = document.createElement("a");
+        link.href = release.html_url || RELEASES_URL;
+        link.textContent = "Read release notes ↗";
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        status.append(link);
+      } catch {
+        status.textContent = "Release status is temporarily unavailable. ";
+        const link = document.createElement("a");
+        link.href = RELEASES_URL;
+        link.textContent = "Open official releases ↗";
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        status.append(link);
       }
     }
-    loadRelease();
+    loadReleaseStatus();
   </script>
 </body>
 </html>

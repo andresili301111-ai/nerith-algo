@@ -1,4 +1,4 @@
-name: Deploy NERITH download site
+name: Deploy NERITH product site
 
 on:
   push:
@@ -24,7 +24,7 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-      - name: Validate website structure and download wiring
+      - name: Validate website structure and release status wiring
         run: |
           python - <<'PY'
           from html.parser import HTMLParser
@@ -50,18 +50,20 @@ jobs:
           parser.close()
 
           duplicates = sorted({value for value in parser.ids if parser.ids.count(value) > 1})
-          required = {"mac-download", "win-download", "release-status", "year", "downloads"}
+          required = {"release-status", "year", "platform", "approach", "status"}
           missing = sorted(required - set(parser.ids))
           if duplicates:
               parser.errors.append("Duplicate IDs: " + ", ".join(duplicates))
           if missing:
               parser.errors.append("Missing required IDs: " + ", ".join(missing))
-          for token in ("api.github.com/repos/", "releases/latest", "browser_download_url", ".dmg", ".exe"):
+          for token in ("api.github.com/repos/", "releases/latest", "github.com/andresili301111-ai/nerith-algo/releases"):
               if token not in source:
                   parser.errors.append("Missing release integration token: " + token)
+          if "browser_download_url" in source or "Download for macOS" in source or "Download for Windows" in source:
+              parser.errors.append("Site must not advertise paused native installers as available downloads.")
           if parser.errors:
               raise SystemExit("\\n".join(parser.errors))
-          print("Download website structure and release integration checks passed.")
+          print("NERITH product site structure and release status checks passed.")
           PY
 
   deploy:
@@ -84,8 +86,6 @@ jobs:
       - name: Upload website
         uses: actions/upload-pages-artifact@v4
         with:
-          # A job rerun keeps artifacts from the previous attempt. Give every
-          # attempt a unique name so deploy-pages never sees ambiguous matches.
           name: github-pages-${{ github.run_attempt }}
           path: docs
       - name: Deploy website
