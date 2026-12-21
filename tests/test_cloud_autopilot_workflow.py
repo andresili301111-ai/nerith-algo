@@ -314,7 +314,9 @@ class CloudAutopilotControlPlaneTests(unittest.TestCase):
         self.assertIn("merge_method=squash", merge_workflow)
         self.assertIn("main does not contain the confirmed merge commit", merge_workflow)
         self.assertIn("actions: write", merge_workflow)
-        self.assertIn("autopilot-pr-merge.yml", WORKFLOW.read_text(encoding="utf-8"))
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("permissions:\\n  actions: write", workflow)
+        self.assertIn("autopilot-pr-merge.yml", workflow)
 
 if __name__ == "__main__":
     unittest.main()
