@@ -20,6 +20,7 @@ class CloudAutopilotWorkflowContractTests(unittest.TestCase):
         self.assertIn("default: execute", workflow)
         self.assertIn("github.event.inputs.mode == 'preflight'", workflow)
         self.assertIn("name: Cloud AI engineering cycle", workflow)
+
     def test_no_progress_loop_is_terminal_not_resumable(self) -> None:
         self.assertEqual(agent.workflow_exit_code("no_progress_loop"), 75)
 
