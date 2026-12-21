@@ -93,6 +93,8 @@ def update_read_only_progress(
 
 def _check_names(tool_name: str, tool_input: dict) -> set[str]:
     """Normalize single and batched validation calls to the same check names."""
+    if not isinstance(tool_input, dict):
+        return set()
     if tool_name == "run_check":
         name = tool_input.get("name")
         return {name} if isinstance(name, str) else set()
