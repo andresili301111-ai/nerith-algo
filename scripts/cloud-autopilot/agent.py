@@ -252,7 +252,8 @@ def safe_path(raw: str, *, writing: bool = False) -> pathlib.Path:
     rel = pathlib.PurePosixPath(raw)
     if rel.is_absolute() or any(part in ("", ".", "..") for part in raw_parts):
         raise ValueError("Absolute paths and traversal are blocked")
-    if any(p.lower() in EXCLUDED or p.lower().startswith(".env") for p in rel.parts):
+    if (any(p.lower() in EXCLUDED or p.lower().startswith(".env") for p in rel.parts)
+            and relative not in ALLOWED_FILES):
         raise ValueError("Protected path")
     relative = rel.as_posix()
     allowed_root = any(
