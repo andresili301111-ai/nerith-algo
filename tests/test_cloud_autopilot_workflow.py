@@ -56,16 +56,19 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         ):
             self.assertNotIn(expensive, preflight)
 
-    def test_scheduled_run_skips_fresh_cycles_without_a_restored_checkpoint(self) -> None:
+    def test_scheduled_run_starts_a_fresh_cycle_without_a_checkpoint(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
         agent_step = workflow.split(
             "- name: Run Cloud Autopilot", 1
         )[1].split("- name: Prepare daily Neuron usage ledger artifact", 1)[0]
-        self.assertIn('if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ "$NERITH_CHECKPOINT_RESTORED" != "true" ]; then', agent_step)
-        self.assertIn('"stop_reason": "scheduled_no_checkpoint"', agent_step)
-        self.assertIn('echo "completed_iterations=0" >> "$GITHUB_OUTPUT"', agent_step)
-        self.assertIn("no model inference was started", agent_step)
-        self.assertLess(agent_step.index("scheduled_no_checkpoint"), agent_step.index("AUTOPILOT_BUDGET_SECONDS="))
+        self.assertNotIn('if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ "$NERITH_CHECKPOINT_RESTORED" != "true" ]; then', agent_step)
+        self.assertNotIn('"stop_reason": "scheduled_no_checkpoint"', agent_step)
+        self.assertIn("AUTOPILOT_BUDGET_SECONDS=$((235 * 60))", agent_step)
+        gate = workflow.split("  schedule-preflight:", 1)[1].split(
+            "  safe-preflight:", 1
+        )[0]
+        self.assertIn("No pending checkpoint; starting a fresh engineering cycle.", gate)
+        self.assertIn('SHOULD_RUN=true', gate)
 
 
     def test_cloud_autopilot_supports_manual_and_scheduled_checkpoint_resume(self) -> None:
@@ -110,7 +113,7 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn("github.event.inputs.mode || 'preflight'", workflow)
         self.assertIn("github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'", workflow)
 
-    def test_cloud_only_changes_skip_web_doctor_but_keep_agent_tests(self) -> None:
+    def test_autopilot_changes_run_both_agent_tests_and_required_doctor(self) -> None:
         ci = CI_WORKFLOW.read_text(encoding="utf-8")
         web_doctor = ci.split("  web-doctor:", 1)[1].split(
             "  write-summary:", 1
@@ -119,13 +122,15 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
             "if: needs.detect-changes.outputs.web_app == 'true'",
             web_doctor,
         )
-        self.assertNotIn("outputs.cloud_agent", web_doctor)
         self.assertIn(
             "if: needs.detect-changes.outputs.cloud_agent == 'true'",
             ci,
         )
+        cloud_filter = ci.split("case \"$file\" in", 1)[1].split("esac", 1)[0]
+        self.assertIn("scripts/cloud-autopilot/*", cloud_filter)
+        self.assertIn("web=true ;;", cloud_filter)
         self.assertIn(
-            "scripts/cloud-autopilot/*|tests/test_cloud_autopilot_*.py|.github/workflows/cloud-autopilot.yml|.github/workflows/ci.yml",
+            "required Doctor status must execute, not be skipped",
             ci,
         )
 
@@ -287,3 +292,28 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_autopilot_can_edit_only_its_control_plane_not_its_safety_tests(self) -> None:
+        agent = (WORKFLOW.parents[2] / "scripts" / "cloud-autopilot" / "agent.py").read_text(encoding="utf-8")
+        self.assertIn('ALLOWED_ROOTS = ("src", "tests", "docs", "scripts/cloud-autopilot")', agent)
+        self.assertIn('ALLOWED_FILES = frozenset({".github/workflows/cloud-autopilot.yml"})', agent)
+        self.assertIn('rel.name.startswith("test_cloud_autopilot_")', agent)
+        self.assertIn('unavailable.add("run_workers")', agent)
+        self.assertIn("Use one coordinator only.", agent)
+
+    def test_autopilot_merge_is_isolated_and_checks_every_required_context(self) -> None:
+        merge_workflow = (WORKFLOW.parent / "autopilot-pr-merge.yml").read_text(encoding="utf-8")
+        for required in (
+            "Doctor validation suite",
+            "Rust workspace backend",
+            "Scan repository for secrets",
+            "Audit npm dependencies",
+            "Build and deploy web app",
+        ):
+            self.assertIn(required, merge_workflow)
+        self.assertIn("expected_head_sha", merge_workflow)
+        self.assertIn("reviewThreads(first:100)", merge_workflow)
+        self.assertIn("merge_method=squash", merge_workflow)
+        self.assertIn("main does not contain the confirmed merge commit", merge_workflow)
+        self.assertIn("actions: write", merge_workflow)
+        self.assertIn("autopilot-pr-merge.yml", WORKFLOW.read_text(encoding="utf-8"))
