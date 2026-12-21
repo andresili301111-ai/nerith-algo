@@ -1115,8 +1115,9 @@ class DurableAutopilotStateTests(unittest.TestCase):
         self.assertIn("git merge-base --is-ancestor", workflow)
         self.assertIn("GIT binary patch", workflow)
         self.assertIn("120000|160000", workflow)
-        self.assertIn("MAX_ITERATIONS=12", workflow)
-        self.assertIn('"iteration_safety_cap": int(os.environ["MAX_ITERATIONS"])', workflow)
+        self.assertNotIn("MAX_ITERATIONS=", workflow)
+        self.assertIn('"iteration_safety_cap": None', workflow)
+        self.assertIn("AUTOPILOT_DEADLINE_EPOCH - $(date +%s)", workflow)
         self.assertNotIn('cp "$RUNNER_TEMP/nerith-resume/changes.patch" "$RUNNER_TEMP/nerith-resume/full-branch.patch"', workflow)
 
     def test_github_search_normalizes_malformed_metadata(self) -> None:
