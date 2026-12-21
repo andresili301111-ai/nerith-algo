@@ -24,7 +24,7 @@ on:
         type: string
 
 permissions:
-  actions: read
+  actions: write
   contents: write
   pull-requests: write
 
@@ -36,12 +36,15 @@ concurrency:
 jobs:
   schedule-preflight:
     name: Cheap scheduled checkpoint gate
+    permissions:
+      actions: read
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       should_run: ${{ steps.gate.outputs.should_run }}
     steps:
-      - name: Skip scheduled runs without a resumable checkpoint
+      - name: Resume pending work or start a fresh scheduled cycle
         id: gate
         env:
           GH_TOKEN: ${{ github.token }}
@@ -58,14 +61,17 @@ jobs:
             # Select the run that actually owns the latest checkpoint artifact.
             # A newer safe-preflight run has no artifact and must not hide it.
             if [ -z "$PREVIOUS_RUN_ID" ]; then
-              SHOULD_RUN=false
+              echo "No pending checkpoint; starting a fresh engineering cycle."
+              SHOULD_RUN=true
             else
               mkdir -p "$RUNNER_TEMP/nerith-schedule-checkpoint"
               if ! gh run download "$PREVIOUS_RUN_ID" --repo "$GITHUB_REPOSITORY" --name nerith-autopilot-checkpoint --dir "$RUNNER_TEMP/nerith-schedule-checkpoint" >/dev/null 2>&1; then
-                SHOULD_RUN=false
+                echo "Checkpoint download failed; starting a fresh cycle."
+                SHOULD_RUN=true
               elif [ ! -s "$RUNNER_TEMP/nerith-schedule-checkpoint/checkpoint.json" ]; then
+                echo "No pending checkpoint state; starting a fresh cycle."
                 # A consumed marker or an empty artifact is not resumable work.
-                SHOULD_RUN=false
+                SHOULD_RUN=true
               else
                 # Reject malformed/consumed checkpoints before the expensive job
                 # installs dependencies or performs provider preflight.
@@ -94,14 +100,14 @@ jobs:
               raise SystemExit("Checkpoint is malformed or has no resumable conversation state.")
           PY
                 then
-                  SHOULD_RUN=false
+                  SHOULD_RUN=true
                 fi
               fi
             fi
           fi
           echo "should_run=$SHOULD_RUN" >> "$GITHUB_OUTPUT"
           if [ "$SHOULD_RUN" = "false" ]; then
-            echo "Scheduled run skipped before checkout, dependency installation, browser setup, Cloudflare preflight, or model inference: no resumable checkpoint."
+            echo "Safe preflight mode selected; no engineering job or model inference will run."
           else
             echo "Run may proceed; manual dispatches are never blocked by this scheduled-only gate."
           fi
@@ -383,6 +389,47 @@ jobs:
             echo "The explicitly selected run has no resumable checkpoint."
             exit 1
           fi
+          if ! PYTHONPATH=scripts/cloud-autopilot python3 - "$RUNNER_TEMP/nerith-resume/checkpoint.json" <<'PY'
+          import json
+          import sys
+          from durable_state import validate_checkpoint
+
+          try:
+              with open(sys.argv[1], encoding="utf-8") as handle:
+                  payload = json.load(handle)
+              validate_checkpoint(payload, expected_version=1)
+          except (OSError, ValueError, TypeError, RecursionError) as error:
+              print(f"Checkpoint is not safely resumable: {error}")
+              raise SystemExit(1)
+          PY
+          then
+            if [ -z "$EXPLICIT_RESUME_RUN_ID" ]; then
+              echo "Ignoring malformed automatic checkpoint; starting a fresh engineering cycle."
+              exit 0
+            fi
+            echo "The explicitly selected checkpoint is invalid; refusing unsafe resume."
+            exit 1
+          fi
+          CHECKPOINT_STATUS="$(python3 - "$RUNNER_TEMP/nerith-resume/checkpoint.json" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              payload = json.load(handle)
+          report = payload.get("report") if isinstance(payload, dict) else {}
+          print(report.get("status", "") if isinstance(report, dict) else "")
+          PY
+          )"
+          case "$CHECKPOINT_STATUS" in
+            no_progress_loop|tool_error_loop|error|finished)
+              if [ -z "$EXPLICIT_RESUME_RUN_ID" ]; then
+                echo "Ignoring terminal checkpoint status '$CHECKPOINT_STATUS'; starting a fresh engineering cycle."
+                exit 0
+              fi
+              echo "The explicitly selected checkpoint is terminal ('$CHECKPOINT_STATUS') and cannot be resumed."
+              exit 1
+              ;;
+          esac
           test -f "$RUNNER_TEMP/nerith-resume/changes.patch"
           python - "$RUNNER_TEMP/nerith-resume/changes.patch" "$RUNNER_TEMP/nerith-resume/full-branch.patch" <<'PY'
           from pathlib import PurePosixPath
@@ -404,7 +451,9 @@ jobs:
                       continue
                   path = PurePosixPath(raw)
                   if (path.is_absolute() or ".." in path.parts or "\\" in raw or "\x00" in raw
-                          or not raw.startswith(("src/", "tests/", "docs/"))):
+                          or (path.parts[0] == "tests" and path.name.startswith("test_cloud_autopilot_"))
+                          or not (raw.startswith(("src/", "tests/", "docs/", "scripts/cloud-autopilot/"))
+                                  or raw == ".github/workflows/cloud-autopilot.yml")):
                       raise SystemExit("Checkpoint patch contains a path outside the permitted source roots.")
               if patch.strip() and not paths:
                   raise SystemExit("Checkpoint patch has no verifiable permitted file paths.")
@@ -512,29 +561,8 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Scheduled runs exist only to resume pending work after a quota reset.
-          # Never spend an inference request starting a fresh autonomous cycle.
-          if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ "$NERITH_CHECKPOINT_RESTORED" != "true" ]; then
-            REPORT_PATH="$RUNNER_TEMP/nerith-autopilot-report.json"
-            cat > "$REPORT_PATH" <<'JSON'
-          {
-            "status": "skipped_no_checkpoint",
-            "completed_iterations": 0,
-            "changed": [],
-            "checks": [],
-            "summary": "Scheduled run skipped: no resumable checkpoint was available.",
-            "stop_reason": "scheduled_no_checkpoint"
-          }
-          JSON
-            echo "branch=" >> "$GITHUB_OUTPUT"
-            echo "quota_exhausted=false" >> "$GITHUB_OUTPUT"
-            echo "completed_iterations=0" >> "$GITHUB_OUTPUT"
-            echo "stop_reason=scheduled_no_checkpoint" >> "$GITHUB_OUTPUT"
-            echo "agent_error=false" >> "$GITHUB_OUTPUT"
-            echo "checkpoint_saved=false" >> "$GITHUB_OUTPUT"
-            echo "Scheduled run skipped without a checkpoint; no model inference was started."
-            exit 0
-          fi
+          # Scheduled runs resume a checkpoint when one exists; otherwise they
+          # start a fresh engineering cycle rather than silently remaining idle.
 
           AUTOPILOT_BUDGET_SECONDS=$((235 * 60))
           AUTOPILOT_DEADLINE_EPOCH=$(( $(date +%s) + AUTOPILOT_BUDGET_SECONDS ))
@@ -715,7 +743,27 @@ jobs:
               if [ "$TURN_LIMIT_NO_PROGRESS" -ge "$MAX_NO_PROGRESS_TURN_LIMITS" ]; then
                 AGENT_ERROR=true
                 STOP_REASON="repeated_turn_limit_without_progress"
-                echo "Agent reached its bounded turn/tool limit twice without a verified change. Preserving checkpoint and stopping to prevent a no-progress quota loop."
+                echo "Agent reached its bounded turn/tool limit twice without a verified change. Marking this checkpoint terminal so scheduled runs start fresh instead of repeating the same no-progress task."
+                test -s "$NERITH_CHECKPOINT_PATH"
+                PYTHONPATH=scripts/cloud-autopilot python3 - "$NERITH_CHECKPOINT_PATH" <<'PY'
+          import json
+          import sys
+          from durable_state import atomic_write_json
+
+          checkpoint_path = sys.argv[1]
+          with open(checkpoint_path, encoding="utf-8") as handle:
+              payload = json.load(handle)
+          report = payload.get("report")
+          if not isinstance(report, dict):
+              raise SystemExit("Cannot terminalize a malformed no-progress checkpoint.")
+          report["status"] = "no_progress_loop"
+          report["stop_reason"] = "repeated_turn_limit_without_progress"
+          report["summary"] = (
+              "Stopped after two consecutive bounded sessions reached the turn/tool limit "
+              "without a real source edit. This checkpoint is terminal and must not be auto-resumed."
+          )
+          atomic_write_json(checkpoint_path, payload)
+          PY
                 break
               fi
               echo "Per-session turn/tool limit reached. Resuming checkpoint; consecutive no-progress sessions: $TURN_LIMIT_NO_PROGRESS/$MAX_NO_PROGRESS_TURN_LIMITS."
@@ -735,7 +783,7 @@ jobs:
                 STOP_REASON="invalid_checkpoint"
                 echo "Checkpoint validation failed. Refusing to re-upload or repeatedly resume corrupt state; discarding only the unfinished iteration."
                 git reset --hard HEAD
-                git clean -fd -- src tests docs
+                git clean -fd -- src tests docs scripts/cloud-autopilot .github/workflows/cloud-autopilot.yml
                 break
               fi
               if [ -s "$NERITH_CHECKPOINT_PATH" ] && [ "$RECOVERY_SESSIONS" -lt "$MAX_RECOVERY_SESSIONS" ] && [ "$AGENT_STATUS" = "tool_error_loop" ]; then
@@ -752,7 +800,7 @@ jobs:
               else
                 echo "Agent failed without a checkpoint; discarding only the unfinished iteration and preserving completed commits."
                 git reset --hard HEAD
-                git clean -fd -- src tests docs
+                git clean -fd -- src tests docs scripts/cloud-autopilot .github/workflows/cloud-autopilot.yml
                 STOP_REASON="agent_error_discarded_incomplete_iteration"
               fi
               break
@@ -769,17 +817,17 @@ jobs:
               raise SystemExit("Agent did not finish its iteration cleanly.")
           reported = set(report.get("changed", []))
           actual = set(subprocess.check_output(
-              ["git", "diff", "--name-only", "--", "src", "tests", "docs"], text=True
+              ["git", "diff", "--name-only", "--", "src", "tests", "docs", "scripts/cloud-autopilot", ".github/workflows/cloud-autopilot.yml"], text=True
           ).splitlines())
           actual.update(subprocess.check_output(
-              ["git", "ls-files", "--others", "--exclude-standard", "--", "src", "tests", "docs"],
+              ["git", "ls-files", "--others", "--exclude-standard", "--", "src", "tests", "docs", "scripts/cloud-autopilot", ".github/workflows/cloud-autopilot.yml"],
               text=True,
           ).splitlines())
           if reported != actual:
               raise SystemExit(
                   f"Iteration changes do not match its report: actual={sorted(actual)}, reported={sorted(reported)}"
               )
-          if any(not path.startswith(("src/", "tests/", "docs/")) for path in actual):
+          if any(not (path.startswith(("src/", "tests/", "docs/", "scripts/cloud-autopilot/")) or path == ".github/workflows/cloud-autopilot.yml") for path in actual):
               raise SystemExit("Iteration touched a path outside the permitted source roots.")
           if actual:
               passed = {
@@ -798,17 +846,17 @@ jobs:
               break
             fi
 
-            find src tests docs -type d -name __pycache__ -prune -exec rm -rf {} +
-            find src tests docs -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
-            git add src tests docs
+            find src tests docs scripts/cloud-autopilot .github/workflows/cloud-autopilot.yml -type d -name __pycache__ -prune -exec rm -rf {} +
+            find src tests docs scripts/cloud-autopilot .github/workflows/cloud-autopilot.yml -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
+            git add src tests docs scripts/cloud-autopilot .github/workflows/cloud-autopilot.yml
             git diff --cached --check
             if git diff --cached --quiet; then
               STOP_REASON="no_net_change"
               break
             fi
 
-            total_files="$(git diff --name-only origin/main -- src tests docs | sort -u | wc -l)"
-            total_bytes="$(git diff --binary origin/main -- src tests docs | wc -c)"
+            total_files="$(git diff --name-only origin/main -- src tests docs scripts/cloud-autopilot .github/workflows/cloud-autopilot.yml | sort -u | wc -l)"
+            total_bytes="$(git diff --binary origin/main -- src tests docs scripts/cloud-autopilot .github/workflows/cloud-autopilot.yml | wc -c)"
             SESSION_CAP_REACHED=false
             if [ "$total_files" -gt "$MAX_TOTAL_FILES" ] || [ "$total_bytes" -gt "$MAX_TOTAL_DIFF_BYTES" ]; then
               echo "Session-wide cap reached after a complete, verified iteration; preserving this iteration and stopping before another."
@@ -820,15 +868,15 @@ jobs:
             COMPLETED=$((COMPLETED + 1))
 
             # Publish every fully verified iteration immediately. This creates
-            # the draft PR after the first iteration, not after quota exhaustion.
+            # the PR after the first iteration, not after quota exhaustion.
             git -c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" push origin "HEAD:$BRANCH"
             ITERATION_SUMMARY="$(python -c 'import json,os; print(json.load(open(os.environ["NERITH_REPORT_PATH"], encoding="utf-8")).get("summary", "Verified engineering improvement."))')"
             ITERATION_PR_TITLE="NERITH Autopilot: verified engineering work"
-            ITERATION_PR_BODY="$(printf '## NERITH Cloud Autopilot (draft)\n\nThis PR is opened after the first complete iteration passes its checks. Further verified iterations may be added while the run continues.\n\n### Latest completed iteration\n%s\n\n- Completed iterations so far: %s\n- Every included iteration passed agent doctor + diff checks.\n- Independent final validation and repository-required CI remain in force.\n- Source changes are restricted to src/, tests/ and docs/.\n- This PR is not auto-merged.' "$ITERATION_SUMMARY" "$COMPLETED")"
+            ITERATION_PR_BODY="$(printf '## NERITH Cloud Autopilot\n\nThis PR is opened after the first complete iteration passes its checks. Further verified iterations may be added while the run continues.\n\n### Latest completed iteration\n%s\n\n- Completed iterations so far: %s\n- Every included iteration passed agent doctor + diff checks.\n- Independent final validation and repository-required CI remain in force.\n- Source changes are restricted to src/, tests/, docs/, scripts/cloud-autopilot/ and .github/workflows/cloud-autopilot.yml.\n- Automatic squash merge is handled by a separate guarded workflow after all required checks and review validation.' "$ITERATION_SUMMARY" "$COMPLETED")"
             if gh pr view "$BRANCH" --repo "$REPOSITORY" >/dev/null 2>&1; then
               gh pr edit "$BRANCH" --repo "$REPOSITORY" --title "$ITERATION_PR_TITLE" --body "$ITERATION_PR_BODY"
             else
-              gh pr create --draft --repo "$REPOSITORY" --base main --head "$BRANCH" --title "$ITERATION_PR_TITLE" --body "$ITERATION_PR_BODY" || {
+              gh pr create --repo "$REPOSITORY" --base main --head "$BRANCH" --title "$ITERATION_PR_TITLE" --body "$ITERATION_PR_BODY" || {
                 echo "::error::GitHub blocked PR creation. Enable Settings → Actions → General → Workflow permissions → Allow GitHub Actions to create and approve pull requests."
                 exit 1
               }
@@ -933,7 +981,7 @@ jobs:
               raise SystemExit(
                   f"Committed source does not match the aggregate report: committed={sorted(committed)}, reported={sorted(reported)}"
               )
-          if any(not path.startswith(("src/", "tests/", "docs/")) for path in committed):
+          if any(not (path.startswith(("src/", "tests/", "docs/", "scripts/cloud-autopilot/")) or path == ".github/workflows/cloud-autopilot.yml") for path in committed):
               raise SystemExit("A committed path is outside the permitted source roots.")
           if committed:
               passed = {
@@ -954,9 +1002,9 @@ jobs:
       - name: Ensure validation did not mutate source
         if: success() && steps.agent.outputs.completed_iterations != '0' && steps.agent.outputs.checkpoint_saved != 'true'
         run: |
-          if [ -n "$(git status --porcelain -- src tests docs)" ]; then
+          if [ -n "$(git status --porcelain -- src tests docs scripts/cloud-autopilot .github/workflows/cloud-autopilot.yml)" ]; then
             echo "Validation created or modified source files."
-            git status --short -- src tests docs
+            git status --short -- src tests docs scripts/cloud-autopilot .github/workflows/cloud-autopilot.yml
             exit 1
           fi
 
@@ -983,7 +1031,7 @@ jobs:
           COMPLETED="$(python -c 'import json,os; print(json.load(open(os.environ["REPORT_PATH"], encoding="utf-8")).get("completed_iterations", 0))')"
           STOP_REASON="$(python -c 'import json,os; print(json.load(open(os.environ["REPORT_PATH"], encoding="utf-8")).get("stop_reason", "unknown"))')"
           PR_TITLE="NERITH Autopilot: $COMPLETED completed engineering iterations"
-          PR_BODY="$(printf '## NERITH Cloud Autopilot\n\n%s\n\n### Run summary\n- Completed engineering iterations: %s\n- Stop reason: %s\n- Cumulative token and estimated Neuron usage are recorded in the workflow artifact.\n- Account-level usage can include other workloads; Cloudflare quota errors are authoritative.\n- Any unfinished iteration is kept only in a resumable artifact and is never included in the PR.\n- Agent doctor + diff checks passed for every included iteration.\n- Independent npm run doctor passed.\n- Source changes are restricted to src/, tests/ and docs/.\n\nThis PR is intentionally not auto-merged. All repository-required checks and human review remain in force.' "$SUMMARY" "$COMPLETED")"
+          PR_BODY="$(printf '## NERITH Cloud Autopilot\n\n%s\n\n### Run summary\n- Completed engineering iterations: %s\n- Stop reason: %s\n- Cumulative token and estimated Neuron usage are recorded in the workflow artifact.\n- Account-level usage can include other workloads; Cloudflare quota errors are authoritative.\n- Any unfinished iteration is kept only in a resumable artifact and is never included in the PR.\n- Agent doctor + diff checks passed for every included iteration.\n- Independent npm run doctor passed.\n- Source changes are restricted to src/, tests/, docs/, scripts/cloud-autopilot/ and .github/workflows/cloud-autopilot.yml.\n\nAutomatic squash merge is handled by a separate guarded workflow after all required checks succeed, the head SHA is unchanged, and no review blockers or unresolved threads remain.' "$SUMMARY" "$COMPLETED")"
           if gh pr view "$BRANCH" --repo "$REPOSITORY" >/dev/null 2>&1; then
             gh pr edit "$BRANCH" --repo "$REPOSITORY" --title "$PR_TITLE" --body "$PR_BODY"
           else
@@ -992,6 +1040,41 @@ jobs:
               exit 1
             }
           fi
+
+      - name: Request guarded automatic squash merge
+        if: success() && steps.changes.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          BRANCH: ${{ steps.agent.outputs.branch }}
+        run: |
+          set -euo pipefail
+          PR_NUMBER="$(gh pr view "$BRANCH" --repo "$REPOSITORY" --json number --jq '.number')"
+          EXPECTED_HEAD_SHA="$(gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json headRefOid --jq '.headRefOid')"
+          # GitHub only dispatches workflow_dispatch files already present on
+          # the default branch. The first PR bootstraps this guard, so it must
+          # be merged once by the repository owner after all required checks pass.
+          if ! gh api "repos/$REPOSITORY/contents/.github/workflows/autopilot-pr-merge.yml?ref=main" >/dev/null 2>&1; then
+            echo "::warning::The guarded merge workflow is not on main yet; this is its bootstrap PR. Required checks are complete, but the first merge must be performed by the repository owner."
+            echo "guard_bootstrap_required=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The guard workflow runs from main, not from the PR branch.
+          # Match its dispatched run to the exact main ref SHA and start window.
+          GUARD_REF_SHA="$(gh api "repos/$REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          STARTED_AT="$(date -u -d '10 seconds ago' +%Y-%m-%dT%H:%M:%SZ)"
+          gh workflow run autopilot-pr-merge.yml --repo "$REPOSITORY" --ref main -f pr_number="$PR_NUMBER" -f expected_head_sha="$EXPECTED_HEAD_SHA"
+          RUN_ID=""
+          for attempt in $(seq 1 30); do
+            RUN_ID="$(gh run list --workflow autopilot-pr-merge.yml --repo "$REPOSITORY" --event workflow_dispatch --limit 10 --json databaseId,createdAt,headSha --jq "[.[] | select(.headSha == \"$GUARD_REF_SHA\" and .createdAt >= \"$STARTED_AT\")] | first | .databaseId // empty")"
+            [ -n "$RUN_ID" ] && break
+            sleep 5
+          done
+          if [ -z "$RUN_ID" ]; then
+            echo "::error::Guarded merge workflow did not start."
+            exit 1
+          fi
+          timeout 95m gh run watch "$RUN_ID" --repo "$REPOSITORY" --exit-status
 
       - name: Prepare resumable quota checkpoint
         if: always() && steps.agent.outputs.checkpoint_saved == 'true'
@@ -1004,9 +1087,9 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/nerith-checkpoint-artifact"
           test -s "$NERITH_CHECKPOINT_PATH"
-          git add -N src tests docs || true
-          git diff --binary HEAD -- src tests docs > "$RUNNER_TEMP/nerith-checkpoint-artifact/changes.patch"
-          git diff --binary origin/main -- src tests docs > "$RUNNER_TEMP/nerith-checkpoint-artifact/full-branch.patch"
+          git add -N src tests docs scripts/cloud-autopilot .github/workflows/cloud-autopilot.yml || true
+          git diff --binary HEAD -- src tests docs scripts/cloud-autopilot .github/workflows/cloud-autopilot.yml > "$RUNNER_TEMP/nerith-checkpoint-artifact/changes.patch"
+          git diff --binary origin/main -- src tests docs scripts/cloud-autopilot .github/workflows/cloud-autopilot.yml > "$RUNNER_TEMP/nerith-checkpoint-artifact/full-branch.patch"
           cp "$NERITH_CHECKPOINT_PATH" "$RUNNER_TEMP/nerith-checkpoint-artifact/checkpoint.json"
           printf '%s\n' "$BRANCH" > "$RUNNER_TEMP/nerith-checkpoint-artifact/branch.txt"
           git rev-parse HEAD > "$RUNNER_TEMP/nerith-checkpoint-artifact/branch-head-sha.txt"

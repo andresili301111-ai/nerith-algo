@@ -250,7 +250,9 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             agent.safe_path("../README.md")
         with self.assertRaises(ValueError):
-            agent.safe_path(".github/workflows/ci.yml")
+            agent.safe_path(".github/workflows/ci.yml", writing=True)
+        with self.assertRaises(ValueError):
+            agent.safe_path(".github/workflows/autopilot-pr-merge.yml", writing=True)
         with self.assertRaises(ValueError):
             agent.safe_path("/tmp/secret.txt")
         with self.assertRaises(ValueError):
@@ -489,19 +491,60 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         count = 0
         for _ in range(agent.MAX_CONSECUTIVE_READ_ONLY_TOOLS):
             count = agent.update_read_only_progress(
-                count, "read_file", False, write_count=0, session_start_writes=0,
+                count, "read_file", False, write_count=0, write_count_before_tool=0,
             )
         self.assertEqual(count, agent.MAX_CONSECUTIVE_READ_ONLY_TOOLS)
 
     def test_read_only_progress_guard_resets_only_after_a_successful_write(self) -> None:
         count = agent.update_read_only_progress(
-            5, "edit_file", False, write_count=1, session_start_writes=0,
+            5, "edit_file", False, write_count=1, write_count_before_tool=0,
         )
         self.assertEqual(count, 0)
         count = agent.update_read_only_progress(
-            5, "edit_file", True, write_count=0, session_start_writes=0,
+            5, "edit_file", True, write_count=0, write_count_before_tool=0,
         )
         self.assertEqual(count, 5)
+
+    def test_successful_validation_counts_as_read_only_progress_after_an_edit(self) -> None:
+        count = agent.update_read_only_progress(
+            0, "run_check", False, write_count=1, write_count_before_tool=1,
+        )
+        self.assertEqual(count, 1)
+        count = agent.update_read_only_progress(
+            1, "edit_file", False, write_count=2, write_count_before_tool=1,
+        )
+        self.assertEqual(count, 0)
+
+    def test_no_op_write_does_not_reset_read_only_progress(self) -> None:
+        count = agent.update_read_only_progress(
+            5, "write_file", False, write_count=1, write_count_before_tool=1,
+        )
+        self.assertEqual(count, 5)
+
+    def test_post_plan_validation_does_not_consume_focused_discovery_read(self) -> None:
+        plan = {"plan": [{"step": "Implement a verified fix"}], "post_plan_read_only_tools": 0}
+        tools_before = {
+            item["function"]["name"]
+            for item in agent.active_tools(plan)
+            if isinstance(item, dict) and isinstance(item.get("function"), dict)
+        }
+        self.assertIn("run_check", tools_before)
+        self.assertIn("run_checks", tools_before)
+        self.assertIn("run_check", agent.READ_ONLY_PROGRESS_TOOLS)
+        self.assertNotIn("run_check", agent.DISCOVERY_PROGRESS_TOOLS)
+
+        # One focused read batch still closes further discovery, but must not
+        # remove the bounded validation tools from the coordinator.
+        plan["post_plan_read_only_tools"] = 1
+        tools_after = {
+            item["function"]["name"]
+            for item in agent.active_tools(plan)
+            if isinstance(item, dict) and isinstance(item.get("function"), dict)
+        }
+        self.assertNotIn("read_file", tools_after)
+        self.assertNotIn("read_files", tools_after)
+        self.assertIn("run_check", tools_after)
+        self.assertIn("run_checks", tools_after)
 
     def test_write_invalidates_cached_file_content(self) -> None:
         path = agent.ROOT / "src" / "cached.ts"
@@ -541,6 +584,8 @@ class DurableAutopilotStateTests(unittest.TestCase):
         self.original_file_read_calls = agent.FILE_READ_CALLS
         self.original_current_change_checks = list(agent.CURRENT_CHANGE_CHECKS)
         self.original_check_results = list(agent.CHECK_RESULTS)
+        self.original_list_files_called = agent.LIST_FILES_CALLED
+        agent.LIST_FILES_CALLED = False
         agent.WRITE_COUNT = 0
         agent.WRITTEN_BYTES = 0
         agent.READ_BYTES = 0
@@ -557,6 +602,7 @@ class DurableAutopilotStateTests(unittest.TestCase):
         agent.FILE_READ_CALLS = self.original_file_read_calls
         agent.CURRENT_CHANGE_CHECKS[:] = self.original_current_change_checks
         agent.CHECK_RESULTS[:] = self.original_check_results
+        agent.LIST_FILES_CALLED = self.original_list_files_called
         self.temp_dir.cleanup()
     def test_retry_after_accepts_delta_seconds(self) -> None:
         self.assertEqual(durable_state.parse_retry_after("12.5", now=100), 12.5)
@@ -630,6 +676,62 @@ class DurableAutopilotStateTests(unittest.TestCase):
     def test_checkpoint_validation_rejects_unsupported_versions(self) -> None:
         with self.assertRaises(ValueError):
             durable_state.validate_checkpoint({"version": 2, "messages": [{"role": "system"}], "report": {}}, 1)
+
+    def test_checkpoint_validation_rejects_changes_to_autopilot_safety_tests(self) -> None:
+        for path in (
+            "tests/test_cloud_autopilot_agent.py",
+            "tests/test_cloud_autopilot_workflow.py",
+            "tests/test_cloud_autopilot_workflow_contract.py",
+        ):
+            payload = {
+                "version": 1,
+                "messages": [{"role": "system"}, {"role": "user"}],
+                "report": {"changed": [path]},
+            }
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "changed paths"):
+                durable_state.validate_checkpoint(payload, 1)
+        allowed = {
+            "version": 1,
+            "messages": [{"role": "system"}, {"role": "user"}],
+            "report": {"changed": ["tests/test_strategy.py"]},
+        }
+        self.assertEqual(
+            durable_state.validate_checkpoint(allowed, 1)[1]["changed"],
+            ["tests/test_strategy.py"],
+        )
+
+    def test_checkpoint_validation_accepts_batched_check_history(self) -> None:
+        payload = {
+            "version": 1,
+            "messages": [{"role": "system"}, {"role": "user"}],
+            "report": {
+                "tool_history": [{
+                    "tool": "run_checks",
+                    "input": {"names": ["build", "bundle"]},
+                    "success": True,
+                    "source_changed": False,
+                    "repeat_blocked": False,
+                }]
+            },
+        }
+        self.assertEqual(
+            durable_state.validate_checkpoint(payload, 1)[1]["tool_history"][0]["input"]["names"],
+            ["build", "bundle"],
+        )
+
+    def test_checkpoint_validation_rejects_malformed_batched_check_history(self) -> None:
+        for history in (
+            {"tool": "run_checks", "input": {"names": ["build", 7]}, "success": True},
+            {"tool": "run_check", "input": {"name": "bundle"}, "success": True, "source_changed": "yes"},
+            {"tool": "run_check", "input": {"name": "bundle"}, "success": True, "repeat_blocked": 1},
+        ):
+            payload = {
+                "version": 1,
+                "messages": [{"role": "system"}, {"role": "user"}],
+                "report": {"tool_history": [history]},
+            }
+            with self.subTest(history=history), self.assertRaisesRegex(ValueError, "tool history"):
+                durable_state.validate_checkpoint(payload, 1)
 
     def test_agent_checkpoint_persists_each_tool_transition_and_event(self) -> None:
         checkpoint = Path(self.temp_dir.name) / "checkpoint.json"
@@ -766,7 +868,7 @@ class DurableAutopilotStateTests(unittest.TestCase):
                          captured["assignments"][1]["task_id"].split("-worker-")[0])
         self.assertEqual(result["parent_plan_task_id"], "T1")
 
-    def test_worker_tool_is_disabled_by_default_and_requires_explicit_opt_in(self) -> None:
+    def test_worker_tool_remains_disabled_for_single_coordinator_architecture(self) -> None:
         def tool_names():
             return {
                 item["function"]["name"] for item in agent.active_tools()
@@ -776,7 +878,7 @@ class DurableAutopilotStateTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {}, clear=True):
             self.assertNotIn("run_workers", tool_names())
         with mock.patch.dict(os.environ, {"NERITH_SWARM_ENABLED": "true"}):
-            self.assertIn("run_workers", tool_names())
+            self.assertNotIn("run_workers", tool_names())
         with mock.patch.dict(os.environ, {"NERITH_SWARM_ENABLED": "false"}):
             self.assertNotIn("run_workers", tool_names())
 
@@ -938,13 +1040,38 @@ class DurableAutopilotStateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Symlinks are blocked"):
             agent.safe_path("src/dangling")
 
+    def test_file_inventory_covers_the_full_read_only_repository_scope(self) -> None:
+        temporary_root = agent.ROOT
+        previous_list_files_called = agent.LIST_FILES_CALLED
+        agent.ROOT = self.original_root
+        agent.LIST_FILES_CALLED = False
+        try:
+            result = agent.list_files({})
+        finally:
+            agent.ROOT = temporary_root
+            agent.LIST_FILES_CALLED = previous_list_files_called
+        files = set(result["files"])
+        self.assertFalse(result["truncated"])
+        self.assertGreaterEqual(result["total_bytes"], 1_000_000)
+        self.assertIn("src-tauri/Cargo.toml", files)
+        self.assertIn("package.json", files)
+        self.assertIn(".github/workflows/native-ide.yml", files)
+        self.assertIn(".github/workflows/autopilot-pr-merge.yml", files)
+        self.assertLessEqual(len(files), agent.MAX_FILES)
+        self.assertLessEqual(result["total_bytes"], agent.MAX_INVENTORY_BYTES)
+
     def test_file_listing_does_not_follow_symlinked_allowed_root(self) -> None:
         external = Path(self.temp_dir.name) / "external"
         external.mkdir()
         (external / "secret.ts").write_text("export const safe = true;", encoding="utf-8")
         (agent.ROOT / "src").rmdir()
         (agent.ROOT / "src").symlink_to(external, target_is_directory=True)
-        result = agent.list_files({})
+        previous_list_files_called = agent.LIST_FILES_CALLED
+        agent.LIST_FILES_CALLED = False
+        try:
+            result = agent.list_files({})
+        finally:
+            agent.LIST_FILES_CALLED = previous_list_files_called
         self.assertNotIn("src/secret.ts", result["files"])
 
     def test_daily_budget_parser_defaults_safely_for_invalid_values(self) -> None:
@@ -1306,6 +1433,139 @@ class DurableAutopilotStateTests(unittest.TestCase):
         self.assertEqual(agent.TOKEN_USAGE["provider_reported_neurons"], provider_value)
         self.assertNotEqual(estimate, provider_value)
 
+
+class CloudAutopilotRepeatedCheckGuardTests(unittest.TestCase):
+    def test_identical_successful_check_is_detected_until_another_action(self) -> None:
+        history = [
+            {"tool": "run_check", "input": {"name": "bundle"}, "success": True},
+            {"tool": "run_check", "input": {"name": "bundle"}, "success": True},
+        ]
+        self.assertEqual(
+            agent.repeated_successful_check_count(history, "run_check", {"name": "bundle"}), 2
+        )
+        history.append({
+            "tool": "write_file", "input": {"path": "src/a.ts"},
+            "success": True, "source_changed": True,
+        })
+        self.assertEqual(
+            agent.repeated_successful_check_count(history, "run_check", {"name": "bundle"}), 0
+        )
+
+    def test_source_write_progress_requires_a_real_write_count_increase(self) -> None:
+        self.assertFalse(agent.source_write_changed("write_file", False, 4, 4))
+        self.assertFalse(agent.source_write_changed("edit_file", True, 4, 5))
+        self.assertTrue(agent.source_write_changed("write_file", False, 4, 5))
+        self.assertTrue(agent.source_write_changed("edit_file", False, 7, 8))
+
+    def test_unchanged_write_does_not_reset_successful_check_guard(self) -> None:
+        history = [
+            {"tool": "run_check", "input": {"name": "bundle"}, "success": True},
+            {"tool": "write_file", "input": {"path": "src/a.ts"},
+             "success": True, "source_changed": False},
+        ]
+        self.assertEqual(
+            agent.repeated_successful_check_count(history, "run_check", {"name": "bundle"}), 1
+        )
+
+    def test_different_check_does_not_count_as_a_repeat(self) -> None:
+        history = [{"tool": "run_check", "input": {"name": "build"}, "success": True}]
+        self.assertEqual(
+            agent.repeated_successful_check_count(history, "run_check", {"name": "bundle"}), 0
+        )
+
+    def test_read_and_other_validation_do_not_reset_successful_check_guard(self) -> None:
+        history = [
+            {"tool": "run_check", "input": {"name": "bundle"}, "success": True},
+            {"tool": "read_file", "input": {"path": "src/a.ts"}, "success": True},
+            {"tool": "run_check", "input": {"name": "build"}, "success": True},
+        ]
+        self.assertEqual(
+            agent.repeated_successful_check_count(history, "run_check", {"name": "bundle"}), 1
+        )
+
+    def test_single_and_batched_check_calls_share_the_same_guard(self) -> None:
+        history = [
+            {"tool": "run_check", "input": {"name": "bundle"}, "success": True},
+        ]
+        self.assertEqual(
+            agent.repeated_successful_check_count(
+                history, "run_checks", {"names": ["build", "bundle"]}
+            ), 1
+        )
+        history.append({
+            "tool": "run_checks", "input": {"names": ["build", "bundle"]}, "success": True,
+        })
+        self.assertEqual(
+            agent.repeated_successful_check_count(
+                history, "run_check", {"name": "build"}
+            ), 1
+        )
+
+    def test_failed_validation_is_not_recorded_as_successful_tool_action(self) -> None:
+        self.assertTrue(agent.tool_result_failed(
+            "run_check", {"check": "bundle", "success": False, "output": "missing dist"}
+        ))
+        self.assertTrue(agent.tool_result_failed(
+            "run_checks", {"passed": ["build"], "failed": ["bundle"]}
+        ))
+        self.assertFalse(agent.tool_result_failed(
+            "run_check", {"check": "bundle", "success": True, "output": "ok"}
+        ))
+
+    def test_ordinary_tool_error_remains_a_failure(self) -> None:
+        self.assertTrue(agent.tool_result_failed("read_file", {"error": "not found"}))
+        self.assertFalse(agent.tool_result_failed("write_file", {"path": "src/a.ts"}))
+
+class CloudAutopilotMaintenanceScopeTests(unittest.TestCase):
+    def test_control_plane_paths_are_allowed_but_other_workflows_are_not(self) -> None:
+        self.assertEqual(
+            agent.safe_path("scripts/cloud-autopilot/agent.py"),
+            agent.ROOT / "scripts" / "cloud-autopilot" / "agent.py",
+        )
+        self.assertEqual(
+            agent.safe_path(".github/workflows/cloud-autopilot.yml"),
+            agent.ROOT / ".github" / "workflows" / "cloud-autopilot.yml",
+        )
+        self.assertEqual(
+            agent.safe_path(".github/workflows/ci.yml"),
+            agent.ROOT / ".github" / "workflows" / "ci.yml",
+        )
+        self.assertEqual(
+            agent.safe_path("src-tauri/Cargo.toml"),
+            agent.ROOT / "src-tauri" / "Cargo.toml",
+        )
+        self.assertEqual(
+            agent.safe_path("package.json"),
+            agent.ROOT / "package.json",
+        )
+        self.assertEqual(
+            agent.safe_path(".github/workflows/autopilot-pr-merge.yml"),
+            agent.ROOT / ".github" / "workflows" / "autopilot-pr-merge.yml",
+        )
+        for path in (
+            ".github/workflows/ci.yml",
+            ".github/workflows/autopilot-pr-merge.yml",
+            "src-tauri/Cargo.toml",
+            "package.json",
+            "scripts/doctor.mjs",
+            "tests/test_cloud_autopilot_agent.py",
+            "tests/test_cloud_autopilot_workflow.py",
+        ):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                agent.safe_path(path, writing=True)
+
+    def test_one_coordinator_hides_specialist_worker_tool(self) -> None:
+        names = {
+            item["function"]["name"]
+            for item in agent.active_tools({})
+            if isinstance(item, dict) and isinstance(item.get("function"), dict)
+        }
+        self.assertNotIn("run_workers", names)
+        self.assertNotIn("run_implementation_workers", agent.main.__code__.co_names)
+
+    def test_self_maintenance_file_limits_cover_agent_source(self) -> None:
+        self.assertGreaterEqual(agent.MAX_FILE_BYTES, 180_000)
+        self.assertGreaterEqual(agent.MAX_WRITE_BYTES, 180_000)
 
 if __name__ == "__main__":
     unittest.main()

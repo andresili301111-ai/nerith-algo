@@ -56,16 +56,19 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         ):
             self.assertNotIn(expensive, preflight)
 
-    def test_scheduled_run_skips_fresh_cycles_without_a_restored_checkpoint(self) -> None:
+    def test_scheduled_run_starts_a_fresh_cycle_without_a_checkpoint(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
         agent_step = workflow.split(
             "- name: Run Cloud Autopilot", 1
         )[1].split("- name: Prepare daily Neuron usage ledger artifact", 1)[0]
-        self.assertIn('if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ "$NERITH_CHECKPOINT_RESTORED" != "true" ]; then', agent_step)
-        self.assertIn('"stop_reason": "scheduled_no_checkpoint"', agent_step)
-        self.assertIn('echo "completed_iterations=0" >> "$GITHUB_OUTPUT"', agent_step)
-        self.assertIn("no model inference was started", agent_step)
-        self.assertLess(agent_step.index("scheduled_no_checkpoint"), agent_step.index("AUTOPILOT_BUDGET_SECONDS="))
+        self.assertNotIn('if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ "$NERITH_CHECKPOINT_RESTORED" != "true" ]; then', agent_step)
+        self.assertNotIn('"stop_reason": "scheduled_no_checkpoint"', agent_step)
+        self.assertIn("AUTOPILOT_BUDGET_SECONDS=$((235 * 60))", agent_step)
+        gate = workflow.split("  schedule-preflight:", 1)[1].split(
+            "  safe-preflight:", 1
+        )[0]
+        self.assertIn("No pending checkpoint; starting a fresh engineering cycle.", gate)
+        self.assertIn('SHOULD_RUN=true', gate)
 
 
     def test_cloud_autopilot_supports_manual_and_scheduled_checkpoint_resume(self) -> None:
@@ -110,7 +113,7 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn("github.event.inputs.mode || 'preflight'", workflow)
         self.assertIn("github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'", workflow)
 
-    def test_cloud_only_changes_skip_web_doctor_but_keep_agent_tests(self) -> None:
+    def test_autopilot_changes_run_both_agent_tests_and_required_doctor(self) -> None:
         ci = CI_WORKFLOW.read_text(encoding="utf-8")
         web_doctor = ci.split("  web-doctor:", 1)[1].split(
             "  write-summary:", 1
@@ -119,13 +122,15 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
             "if: needs.detect-changes.outputs.web_app == 'true'",
             web_doctor,
         )
-        self.assertNotIn("outputs.cloud_agent", web_doctor)
         self.assertIn(
             "if: needs.detect-changes.outputs.cloud_agent == 'true'",
             ci,
         )
+        cloud_filter = ci.split("case \"$file\" in", 1)[1].split("esac", 1)[0]
+        self.assertIn("scripts/cloud-autopilot/*", cloud_filter)
+        self.assertIn("web=true ;;", cloud_filter)
         self.assertIn(
-            "scripts/cloud-autopilot/*|tests/test_cloud_autopilot_*.py|.github/workflows/cloud-autopilot.yml|.github/workflows/ci.yml",
+            "required Doctor status must execute, not be skipped",
             ci,
         )
 
@@ -205,7 +210,7 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn('if not has_plan:', agent)
         self.assertIn('unavailable.update({"search_open_source", "inspect_open_source", "read_open_source_file"})', agent)
         self.assertIn('if not has_plan and FILE_READ_CALLS >= MAX_DISCOVERY_FILE_READS:', agent)
-        self.assertIn('unavailable.update(READ_ONLY_PROGRESS_TOOLS)', agent)
+        self.assertIn('unavailable.update(DISCOVERY_PROGRESS_TOOLS)', agent)
 
     def test_github_research_http_errors_are_actionable_not_bare_http_errors(self):
         agent = (WORKFLOW.parents[2] / "scripts" / "cloud-autopilot" / "agent.py").read_text(encoding="utf-8")
@@ -272,6 +277,33 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertNotIn("steps.restore.outputs.restored", marker)
         self.assertIn("name: nerith-autopilot-checkpoint", marker)
 
+    def test_terminal_automatic_checkpoints_are_not_resumed(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        restore = workflow.split(
+            "- name: Restore a previous quota checkpoint", 1
+        )[1].split("- name: Run Cloud Autopilot", 1)[0]
+        self.assertIn("CHECKPOINT_STATUS", restore)
+        self.assertIn("no_progress_loop|tool_error_loop|error|finished", restore)
+        self.assertIn("Ignoring terminal checkpoint status", restore)
+        self.assertIn("cannot be resumed", restore)
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        turn_limit = workflow.split(
+            'if [ "$TURN_LIMIT_NO_PROGRESS" -ge "$MAX_NO_PROGRESS_TURN_LIMITS" ]; then', 1
+        )[1].split('echo "Per-session turn/tool limit reached.', 1)[0]
+        self.assertIn('report["status"] = "no_progress_loop"', turn_limit)
+        self.assertIn('report["stop_reason"] = "repeated_turn_limit_without_progress"', turn_limit)
+        self.assertIn("atomic_write_json(checkpoint_path, payload)", turn_limit)
+
+    def test_invalid_automatic_checkpoint_falls_back_to_fresh_cycle(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        restore = workflow.split(
+            "- name: Restore a previous quota checkpoint", 1
+        )[1].split("- name: Run Cloud Autopilot", 1)[0]
+        self.assertIn("from durable_state import validate_checkpoint", restore)
+        self.assertIn("validate_checkpoint(payload, expected_version=1)", restore)
+        self.assertIn("Ignoring malformed automatic checkpoint; starting a fresh engineering cycle.", restore)
+        self.assertIn("The explicitly selected checkpoint is invalid; refusing unsafe resume.", restore)
+
     def test_checkpoint_ancestry_checks_unshallow_main_history(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
         safe = workflow.split("  safe-preflight:", 1)[1].split(
@@ -284,6 +316,56 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertLess(safe.index('--unshallow origin main'), safe.index('git merge-base --is-ancestor'))
         self.assertIn('git fetch --no-tags --unshallow origin main', restore)
         self.assertLess(restore.index('--unshallow origin main'), restore.index('git merge-base --is-ancestor'))
+
+class CloudAutopilotControlPlaneTests(unittest.TestCase):
+    def test_autopilot_can_edit_only_its_control_plane_not_its_safety_tests(self) -> None:
+        agent = (WORKFLOW.parents[2] / "scripts" / "cloud-autopilot" / "agent.py").read_text(encoding="utf-8")
+        self.assertIn('READ_ALLOWED_ROOTS = ("src", "src-tauri", "tests", "docs", "scripts", "public")', agent)
+        self.assertIn('WRITE_ALLOWED_ROOTS = ("src", "tests", "docs", "scripts/cloud-autopilot")', agent)
+        self.assertIn('WRITE_ALLOWED_FILES = frozenset({".github/workflows/cloud-autopilot.yml"})', agent)
+        self.assertIn('".github/workflows/autopilot-pr-merge.yml"', agent)
+        self.assertIn('rel.name.startswith("test_cloud_autopilot_")', agent)
+        self.assertIn('unavailable.add("run_workers")', agent)
+        self.assertIn("Use one coordinator only.", agent)
+
+    def test_autopilot_merge_is_isolated_and_checks_every_required_context(self) -> None:
+        merge_workflow = (WORKFLOW.parent / "autopilot-pr-merge.yml").read_text(encoding="utf-8")
+        for required in (
+            "Cloud agent safety tests",
+            "Doctor validation suite",
+            "Rust workspace backend",
+            "Scan repository for secrets",
+            "Audit npm dependencies",
+            "Build and deploy web app",
+        ):
+            self.assertIn(required, merge_workflow)
+        self.assertIn("expected_head_sha", merge_workflow)
+        self.assertIn("reviewThreads(first:100)", merge_workflow)
+        self.assertIn("reviewDecision", merge_workflow)
+        self.assertEqual(merge_workflow.count('item.get("created_at") or ""'), 2)
+        self.assertNotIn('item.get("started_at") or ""', merge_workflow)
+        self.assertIn("merge_method=squash", merge_workflow)
+        self.assertIn("main does not contain the confirmed merge commit", merge_workflow)
+        self.assertIn("actions: write", merge_workflow)
+        self.assertIn("checks: read", merge_workflow)
+        self.assertIn("timeout-minutes: 90", merge_workflow)
+        self.assertEqual(merge_workflow.count("deadline=$((SECONDS + 2400))"), 2)
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("timeout 95m gh run watch", workflow)
+        self.assertIn("actions: write", workflow.split("concurrency:", 1)[0])
+        schedule_gate = workflow.split("  schedule-preflight:", 1)[1].split(
+            "  safe-preflight:", 1
+        )[0]
+        self.assertIn("actions: read", schedule_gate)
+        self.assertIn("contents: read", schedule_gate)
+        self.assertIn("autopilot-pr-merge.yml", workflow)
+        self.assertIn("contents/.github/workflows/autopilot-pr-merge.yml?ref=main", workflow)
+        self.assertIn("guard_bootstrap_required=true", workflow)
+        self.assertIn("first merge must be performed by the repository owner", workflow.lower())
+        self.assertIn('path.parts[0] == "tests" and path.name.startswith("test_cloud_autopilot_")', workflow)
+        native_workflow = (WORKFLOW.parent / "native-ide.yml").read_text(encoding="utf-8")
+        self.assertIn("workflow_dispatch:", native_workflow)
+        self.assertIn('echo "required=true" >> "$GITHUB_OUTPUT"', native_workflow)
 
 if __name__ == "__main__":
     unittest.main()

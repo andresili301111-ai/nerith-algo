@@ -1,0 +1,207 @@
+name: NERITH Autopilot PR merge guard
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Open NERITH Autopilot pull request number"
+        required: true
+        type: string
+      expected_head_sha:
+        description: "Exact head SHA produced by the engineering run"
+        required: true
+        type: string
+
+permissions:
+  actions: write
+  checks: read
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: nerith-autopilot-merge-${{ inputs.pr_number }}
+  cancel-in-progress: false
+
+jobs:
+  guarded-merge:
+    name: Validate required checks and merge exact PR head
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Validate PR identity and dispatch required suites
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || { echo "::error::Invalid PR number"; exit 1; }
+          [[ "$EXPECTED_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Invalid expected head SHA"; exit 1; }
+
+          PR="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER")"
+          BASE="$(printf '%s' "$PR" | jq -r '.base.ref')"
+          STATE="$(printf '%s' "$PR" | jq -r '.state')"
+          DRAFT="$(printf '%s' "$PR" | jq -r '.draft')"
+          HEAD_SHA="$(printf '%s' "$PR" | jq -r '.head.sha')"
+          HEAD_BRANCH="$(printf '%s' "$PR" | jq -r '.head.ref')"
+          HEAD_REPO="$(printf '%s' "$PR" | jq -r '.head.repo.full_name // empty')"
+          TITLE="$(printf '%s' "$PR" | jq -r '.title')"
+
+          if [ "$BASE" != "main" ] || [ "$STATE" != "open" ] || [ "$DRAFT" = "true" ] \
+              || [ "$HEAD_SHA" != "$EXPECTED_HEAD_SHA" ] || [ "$HEAD_REPO" != "$REPOSITORY" ] \
+              || [[ "$TITLE" != "NERITH Autopilot:"* ]]; then
+            echo "::error::PR identity, state, base, source, title or head SHA does not match the guarded merge request."
+            exit 1
+          fi
+
+          # The push/PR was created with GITHUB_TOKEN, so explicitly dispatch
+          # every workflow that supplies a branch-protection-required context.
+          for workflow in ci.yml native-ide.yml security.yml pages.yml; do
+            gh workflow run "$workflow" --repo "$REPOSITORY" --ref "$HEAD_BRANCH"
+          done
+
+          echo "Required validation suites dispatched for $EXPECTED_HEAD_SHA."
+
+      - name: Wait for all required PR checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+        run: |
+          set -euo pipefail
+          export REQUIRED_CHECKS='["Cloud agent safety tests","Doctor validation suite","Rust workspace backend","Scan repository for secrets","Audit npm dependencies","Build and deploy web app"]'
+          deadline=$((SECONDS + 2400))
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            payload="$(gh api "repos/$REPOSITORY/commits/$EXPECTED_HEAD_SHA/check-runs?per_page=100")"
+            state="$(printf '%s' "$payload" | python3 -c '
+          import json, os, sys
+          data=json.load(sys.stdin)
+          required=json.loads(os.environ["REQUIRED_CHECKS"])
+          latest={}
+          for item in data.get("check_runs", []):
+              name=item.get("name")
+              if name in required and (name not in latest or (item.get("created_at") or "") > (latest[name].get("created_at") or "")):
+                  latest[name]=item
+          if any(name not in latest for name in required):
+              print("pending")
+          elif any(latest[name].get("status") != "completed" for name in required):
+              print("pending")
+          elif any(latest[name].get("conclusion") != "success" for name in required):
+              print("failed")
+          else:
+              print("success")
+          ')"
+            if [ "$state" = "success" ]; then
+              echo "All five required checks succeeded on $EXPECTED_HEAD_SHA."
+              exit 0
+            fi
+            if [ "$state" = "failed" ]; then
+              echo "::error::A required check failed or was skipped. Automatic merge is blocked."
+              exit 1
+            fi
+            sleep 20
+          done
+          echo "::error::Timed out waiting for all required checks."
+          exit 1
+
+      - name: Verify review state, head SHA and squash-merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+        run: |
+          set -euo pipefail
+          PR="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER")"
+          if [ "$(printf '%s' "$PR" | jq -r '.state')" != "open" ] \
+              || [ "$(printf '%s' "$PR" | jq -r '.draft')" = "true" ] \
+              || [ "$(printf '%s' "$PR" | jq -r '.head.sha')" != "$EXPECTED_HEAD_SHA" ] \
+              || [ "$(printf '%s' "$PR" | jq -r '.base.ref')" != "main" ] \
+              || [ "$(printf '%s' "$PR" | jq -r '.mergeable')" != "true" ]; then
+            echo "::error::PR changed, is not mergeable, or is no longer ready."
+            exit 1
+          fi
+
+          OWNER="${REPOSITORY%%/*}"
+          NAME="${REPOSITORY#*/}"
+          REVIEW_DATA="$(gh api graphql -f query='query($owner:String!, $name:String!, $number:Int!) { repository(owner:$owner, name:$name) { pullRequest(number:$number) { reviewDecision reviewThreads(first:100) { nodes { isResolved } pageInfo { hasNextPage } } } } }' -F owner="$OWNER" -F name="$NAME" -F number="$PR_NUMBER")"
+          REVIEW_DECISION="$(printf '%s' "$REVIEW_DATA" | jq -r '.data.repository.pullRequest.reviewDecision // "UNKNOWN"')"
+          if [ "$REVIEW_DECISION" = "CHANGES_REQUESTED" ]; then
+            echo "::error::The latest effective review decision requests changes; automatic merge is blocked."
+            exit 1
+          fi
+          PENDING_REVIEWERS="$(printf '%s' "$PR" | jq '(.requested_reviewers // [] | length) + (.requested_teams // [] | length)')"
+          if [ "$PENDING_REVIEWERS" -gt 0 ]; then
+            echo "::error::Requested human reviews are still pending; automatic merge is blocked."
+            exit 1
+          fi
+
+          UNRESOLVED="$(printf '%s' "$REVIEW_DATA" | jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved == false)] | length')"
+          MORE_THREADS="$(printf '%s' "$REVIEW_DATA" | jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage')"
+          if [ "$UNRESOLVED" -gt 0 ] || [ "$MORE_THREADS" = "true" ]; then
+            echo "::error::Unresolved or uninspected review threads block automatic merge."
+            exit 1
+          fi
+
+          RESULT="$(gh api --method PUT "repos/$REPOSITORY/pulls/$PR_NUMBER/merge" -f sha="$EXPECTED_HEAD_SHA" -f merge_method=squash)"
+          if [ "$(printf '%s' "$RESULT" | jq -r '.merged')" != "true" ]; then
+            echo "::error::GitHub did not confirm the squash merge: $RESULT"
+            exit 1
+          fi
+          MERGE_SHA="$(printf '%s' "$RESULT" | jq -r '.sha')"
+          echo "PR #$PR_NUMBER squash-merged as $MERGE_SHA."
+
+          MAIN_SHA="$(gh api "repos/$REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          RELATION="$(gh api "repos/$REPOSITORY/compare/$MERGE_SHA...$MAIN_SHA" --jq '.status')"
+          if [ "$RELATION" != "ahead" ] && [ "$RELATION" != "identical" ]; then
+            echo "::error::main does not contain the confirmed merge commit."
+            exit 1
+          fi
+          echo "$MAIN_SHA" > "$RUNNER_TEMP/nerith-main-sha"
+
+      - name: Run post-merge validation on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          MAIN_SHA="$(cat "$RUNNER_TEMP/nerith-main-sha")"
+          for workflow in ci.yml native-ide.yml security.yml pages.yml; do
+            gh workflow run "$workflow" --repo "$REPOSITORY" --ref main
+          done
+
+          export REQUIRED_CHECKS='["Cloud agent safety tests","Doctor validation suite","Rust workspace backend","Scan repository for secrets","Audit npm dependencies","Build and deploy web app"]'
+          deadline=$((SECONDS + 2400))
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            payload="$(gh api "repos/$REPOSITORY/commits/$MAIN_SHA/check-runs?per_page=100")"
+            state="$(printf '%s' "$payload" | python3 -c '
+          import json, os, sys
+          data=json.load(sys.stdin)
+          required=json.loads(os.environ["REQUIRED_CHECKS"])
+          latest={}
+          for item in data.get("check_runs", []):
+              name=item.get("name")
+              if name in required and (name not in latest or (item.get("created_at") or "") > (latest[name].get("created_at") or "")):
+                  latest[name]=item
+          if any(name not in latest for name in required):
+              print("pending")
+          elif any(latest[name].get("status") != "completed" for name in required):
+              print("pending")
+          elif any(latest[name].get("conclusion") != "success" for name in required):
+              print("failed")
+          else:
+              print("success")
+          ')"
+            if [ "$state" = "success" ]; then
+              echo "All required post-merge checks succeeded on main ($MAIN_SHA)."
+              exit 0
+            fi
+            if [ "$state" = "failed" ]; then
+              echo "::error::A required post-merge check failed on main."
+              exit 1
+            fi
+            sleep 20
+          done
+          echo "::error::Timed out waiting for post-merge checks on main."
+          exit 1

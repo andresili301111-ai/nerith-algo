@@ -247,12 +247,22 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
                     ))):
                 raise ValueError(f"Autopilot checkpoint {field} entry is malformed")
     changed = report.get("changed") or []
-    if len(changed) > 500 or any(
-        not isinstance(path, str) or not path or "\\" in path or "\x00" in path
-        or Path(path).is_absolute() or len(Path(path).parts) < 2
-        or ".." in Path(path).parts or Path(path).parts[0] not in {"src", "tests", "docs"}
-        for path in changed
-    ):
+    def allowed_changed_path(raw: Any) -> bool:
+        if not isinstance(raw, str) or not raw or "\\" in raw or "\x00" in raw:
+            return False
+        candidate = Path(raw)
+        if candidate.is_absolute() or len(candidate.parts) < 2 or ".." in candidate.parts:
+            return False
+        normalized = candidate.as_posix()
+        if candidate.parts[0] == "tests" and candidate.name.startswith("test_cloud_autopilot_"):
+            return False
+        return (
+            candidate.parts[0] in {"src", "tests", "docs"}
+            or candidate.parts[:2] == ("scripts", "cloud-autopilot")
+            or normalized == ".github/workflows/cloud-autopilot.yml"
+        )
+
+    if len(changed) > 500 or any(not allowed_changed_path(path) for path in changed):
         raise ValueError("Autopilot checkpoint changed paths are invalid")
     if len(set(changed)) != len(changed):
         raise ValueError("Autopilot checkpoint contains duplicate changed paths")
@@ -370,10 +380,26 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
             raise ValueError("Autopilot checkpoint provider retry state is invalid")
 
     for item in report.get("tool_history") or []:
+        tool_input = item.get("input", {})
+        valid_input = (
+            isinstance(tool_input, dict)
+            and all(
+                isinstance(key, str) and (
+                    isinstance(value, str)
+                    or (
+                        key == "names" and isinstance(value, list)
+                        and 1 <= len(value) <= 5
+                        and all(isinstance(name, str) and name in {"doctor", "build", "e2e", "bundle", "diff"}
+                                for name in value)
+                    )
+                )
+                for key, value in tool_input.items()
+            )
+        )
         if (not isinstance(item.get("tool"), str) or not isinstance(item.get("success"), bool)
-                or not isinstance(item.get("input", {}), dict)
-                or any(not isinstance(key, str) or not isinstance(value, str)
-                       for key, value in item.get("input", {}).items())
+                or not valid_input
+                or (item.get("source_changed") is not None and not isinstance(item.get("source_changed"), bool))
+                or (item.get("repeat_blocked") is not None and not isinstance(item.get("repeat_blocked"), bool))
                 or (item.get("error_type") is not None and not isinstance(item.get("error_type"), str))
                 or (item.get("error_message") is not None and (
                     not isinstance(item.get("error_message"), str) or len(item.get("error_message")) > 600

@@ -60,6 +60,8 @@ class CloudAutopilotWorkflowContractTests(unittest.TestCase):
         self.assertNotIn("read_files", next_names)
         self.assertNotIn("list_files", next_names)
         self.assertNotIn("search_open_source", next_names)
+        self.assertIn("run_check", next_names)
+        self.assertIn("run_checks", next_names)
         self.assertIn("edit_file", next_names)
 
     def test_turn_and_tool_limits_remain_resumable(self) -> None:
@@ -86,6 +88,33 @@ class CloudAutopilotWorkflowContractTests(unittest.TestCase):
         }
         with self.assertRaisesRegex(ValueError, "post-plan read counter"):
             durable_state.validate_checkpoint(payload, agent.CHECKPOINT_VERSION)
+
+    def test_checkpoint_accepts_only_allowlisted_self_maintenance_paths(self) -> None:
+        payload = {
+            "version": agent.CHECKPOINT_VERSION,
+            "messages": [
+                {"role": "system", "content": "system"},
+                {"role": "user", "content": "task"},
+            ],
+            "report": {
+                "changed": [
+                    "scripts/cloud-autopilot/agent.py",
+                    ".github/workflows/cloud-autopilot.yml",
+                ],
+            },
+        }
+        durable_state.validate_checkpoint(payload, agent.CHECKPOINT_VERSION)
+
+        for blocked_path in (
+            "scripts/other.py",
+            ".github/workflows/ci.yml",
+            ".github/workflows/autopilot-pr-merge.yml",
+        ):
+            invalid = json.loads(json.dumps(payload))
+            invalid["report"]["changed"] = [blocked_path]
+            with self.subTest(path=blocked_path):
+                with self.assertRaisesRegex(ValueError, "changed paths"):
+                    durable_state.validate_checkpoint(invalid, agent.CHECKPOINT_VERSION)
 
     def test_legacy_checkpoint_with_existing_plan_migrates_to_implementation(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

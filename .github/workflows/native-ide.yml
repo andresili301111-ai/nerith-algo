@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -43,7 +44,7 @@ jobs:
             echo "required=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if printf '%s\n' "$changed" | grep -Eq '^(src-tauri/|package\.json$|package-lock\.json$|vite\.config\.|scripts/desktop-|scripts/.*icon)'; then
+          if printf '%s\n' "$changed" | grep -Eq '^(src-tauri/|package\.json$|package-lock\.json$|vite\.config\.|scripts/desktop-|scripts/.*icon|scripts/cloud-autopilot/|tests/test_cloud_autopilot_)'; then
             echo "required=true" >> "$GITHUB_OUTPUT"
           else
             echo "required=false" >> "$GITHUB_OUTPUT"
