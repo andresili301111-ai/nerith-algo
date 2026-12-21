@@ -410,6 +410,26 @@ jobs:
             echo "The explicitly selected checkpoint is invalid; refusing unsafe resume."
             exit 1
           fi
+          CHECKPOINT_STATUS="$(python3 - "$RUNNER_TEMP/nerith-resume/checkpoint.json" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              payload = json.load(handle)
+          report = payload.get("report") if isinstance(payload, dict) else {}
+          print(report.get("status", "") if isinstance(report, dict) else "")
+          PY
+          )"
+          case "$CHECKPOINT_STATUS" in
+            no_progress_loop|tool_error_loop|error|finished)
+              if [ -z "$EXPLICIT_RESUME_RUN_ID" ]; then
+                echo "Ignoring terminal checkpoint status '$CHECKPOINT_STATUS'; starting a fresh engineering cycle."
+                exit 0
+              fi
+              echo "The explicitly selected checkpoint is terminal ('$CHECKPOINT_STATUS') and cannot be resumed."
+              exit 1
+              ;;
+          esac
           test -f "$RUNNER_TEMP/nerith-resume/changes.patch"
           python - "$RUNNER_TEMP/nerith-resume/changes.patch" "$RUNNER_TEMP/nerith-resume/full-branch.patch" <<'PY'
           from pathlib import PurePosixPath
