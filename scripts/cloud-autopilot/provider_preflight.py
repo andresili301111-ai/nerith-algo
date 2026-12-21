@@ -17,6 +17,9 @@ from typing import Any, Callable, Mapping
 
 API_BASE = "https://api.cloudflare.com/client/v4"
 DEFAULT_MODEL_ID = "@cf/zai-org/glm-4.7-flash"
+# Ordered, function-calling-capable Workers AI fallbacks. Every candidate is
+# verified against the live account catalog before it can be selected.
+DEFAULT_MODEL_FALLBACKS = ("@cf/qwen/qwen3.8-27b",)
 MAX_ACCOUNTS = 9
 ACCOUNT_ID_PATTERN = re.compile(r"^[0-9a-fA-F]{32}$")
 
@@ -149,17 +152,60 @@ def verify_account(
         return False, "model_detail_returned_an_unexpected_response"
     return False, f"model_detail_check_failed_http_{status or 'network'}"
 
-def write_github_environment(valid_ids: list[str], environ: Mapping[str, str]) -> None:
-    """Pass only verified account IDs to subsequent workflow steps."""
+def model_candidates(environ: Mapping[str, str]) -> list[str]:
+    """Return unique, syntactically valid models in operator-preferred order."""
+    preferred = str(environ.get("NERITH_MODEL", DEFAULT_MODEL_ID)).strip() or DEFAULT_MODEL_ID
+    configured = str(environ.get("NERITH_MODEL_FALLBACKS", "")).strip()
+    fallbacks = [item.strip() for item in configured.split(",") if item.strip()] if configured else list(DEFAULT_MODEL_FALLBACKS)
+    result: list[str] = []
+    for model_id in [preferred, *fallbacks]:
+        if not re.fullmatch(r"@cf/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", model_id):
+            raise ValueError("A configured Workers AI model ID is invalid.")
+        if model_id not in result:
+            result.append(model_id)
+    return result
+
+
+def select_model(accounts: list[AccountCredential], candidates: list[str], *, request: Callable[[str, str], tuple[int, dict[str, Any]]] = request_json) -> tuple[str | None, list[str], list[str]]:
+    """Choose the preferred model with the broadest verified account failover pool."""
+    best_model: str | None = None
+    best_accounts: list[str] = []
+    failures: list[str] = []
+    for model_id in candidates:
+        verified_ids: list[str] = []
+        model_failures: list[str] = []
+        for account in accounts:
+            valid, reason = verify_account(account, model_id=model_id, request=request)
+            if valid:
+                verified_ids.append(account.account_id)
+            else:
+                model_failures.append(f"slot {account.slot}: {reason}")
+        print(
+            f"Cloudflare preflight: model {model_id} verified on "
+            f"{len(verified_ids)}/{len(accounts)} account(s)."
+        )
+        if len(verified_ids) > len(best_accounts):
+            best_model, best_accounts, failures = model_id, verified_ids, model_failures
+        if len(verified_ids) == len(accounts):
+            break
+    return best_model, best_accounts, failures
+
+
+def write_github_environment(valid_ids: list[str], model_id: str, environ: Mapping[str, str]) -> None:
+    """Pass only verified account IDs and the selected model to later steps."""
+    if not re.fullmatch(r"@cf/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", model_id):
+        raise ValueError("Selected Workers AI model ID is invalid.")
     github_env = str(environ.get("GITHUB_ENV", "")).strip()
     if github_env:
         with open(github_env, "a", encoding="utf-8") as handle:
             handle.write("NERITH_PROVIDER_VALID_ACCOUNT_IDS=" + ",".join(valid_ids) + "\n")
+            handle.write("NERITH_MODEL=" + model_id + "\n")
 
     github_output = str(environ.get("GITHUB_OUTPUT", "")).strip()
     if github_output:
         with open(github_output, "a", encoding="utf-8") as handle:
             handle.write(f"verified_account_count={len(valid_ids)}\n")
+            handle.write(f"selected_model={model_id}\n")
 
 
 def main() -> int:
@@ -170,29 +216,24 @@ def main() -> int:
         print(f"Cloudflare preflight: FAIL — {error}")
         return 1
 
-    model_id = str(environ.get("NERITH_MODEL", DEFAULT_MODEL_ID)).strip()
-    valid_ids: list[str] = []
-    failures: list[str] = []
+    try:
+        candidates = model_candidates(environ)
+    except ValueError as error:
+        print(f"Cloudflare preflight: FAIL — {error}")
+        return 1
     print(
         f"Cloudflare preflight: checking {len(accounts)} configured account(s) "
-        f"against model {model_id}; no inference requests will be sent."
+        f"against {len(candidates)} ordered model candidate(s); no inference requests will be sent."
     )
-
-    for account in accounts:
-        valid, reason = verify_account(account, model_id=model_id)
-        if valid:
-            valid_ids.append(account.account_id)
-            print(f"Account slot {account.slot}: PASS — token active and exact model catalog access verified.")
-        else:
-            failures.append(f"slot {account.slot}: {reason}")
-            print(f"Account slot {account.slot}: SKIP — {reason}.")
-
-    if not valid_ids:
-        print("Cloudflare preflight: FAIL — no account passed token and model-access checks.")
+    model_id, valid_ids, failures = select_model(accounts, candidates)
+    if not valid_ids or not model_id:
+        print("Cloudflare preflight: FAIL — no account exposes any configured function-calling model candidate.")
+        print("Set the repository Actions variable NERITH_MODEL to a model visible in the account Workers AI catalog.")
         return 1
+    print(f"Cloudflare preflight: selected {model_id} for {len(valid_ids)}/{len(accounts)} verified account(s).")
 
     try:
-        write_github_environment(valid_ids, environ)
+        write_github_environment(valid_ids, model_id, environ)
     except OSError as error:
         print(f"Cloudflare preflight: FAIL — could not persist verified account allowlist ({type(error).__name__}).")
         return 1

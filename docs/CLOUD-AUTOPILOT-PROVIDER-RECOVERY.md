@@ -31,7 +31,9 @@ No third-party source code was copied into NERITH by this change. The implementa
 ## Changes in this update
 
 - Classify provider failures into daily quota, transient, authentication/permission, and fatal categories. A bare HTTP 429 is treated as transient; it is not reported as daily quota without explicit quota evidence.
-- Preserve a small, bounded provider diagnostic history: status, sanitized error detail, attempt number, and an allowlist of non-secret headers such as `Retry-After`, `CF-Ray`, and rate-limit reset/remaining values. Authorization and other credential headers are never persisted.
+- Preserve a small, bounded provider diagnostic history: status, sanitized error detail, attempt number, and an allowlist of non-secret headers such as `Retry-After`, `CF-Ray`, and rate-limit reset/remaining values.
+- Discover a configured Workers AI model against each account before inference. Prefer the configured model, then try the documented Qwen 3.8 27B function-calling fallback; select the candidate with the widest verified account pool and pass that exact model to the agent through `GITHUB_ENV`.
+- Allow the preferred model to be overridden with the repository Actions variable `NERITH_MODEL`; optional comma-separated `NERITH_MODEL_FALLBACKS` can be supplied to the preflight environment for operator-controlled alternatives. Authorization and other credential headers are never persisted.
 - Honor `Retry-After` as seconds or HTTP-date and parse common rate-limit reset values as seconds, epoch seconds, or epoch milliseconds.
 - Increase the bounded transient attempt window to five attempts with exponential waits when the provider supplies no hint. If the provider continues refusing requests, or asks for a wait longer than the runner should occupy, save a checkpoint and defer rather than mark the agent as broken.
 - Persist `provider_not_before_epoch` before every retry sleep and refuse to issue another inference request before that time, including after a crash or manual resume.
@@ -41,7 +43,8 @@ No third-party source code was copied into NERITH by this change. The implementa
 
 ## Preserved constraints and limitations
 
-- Model remains `@cf/zai-org/glm-4.7-flash` on Cloudflare Workers AI.
+- Cloudflare Workers AI remains the only inference provider. The model is selected from the account catalog before inference; no model is assumed to exist on every configured account.
+- Catalog visibility is a metadata check, not a guarantee of inference entitlement, plan eligibility, or available Neurons. The first actual model request can still be rejected by Cloudflare; that failure must remain checkpointed and must not silently switch to a paid provider.
 - No provider switch, paid fallback, alternate account, new runtime dependency, or local neuron cap was introduced.
 - Explicit daily quota evidence still stops the run and preserves the checkpoint; it does not retry repeatedly or bypass the provider allowance.
 - This update cannot guarantee Cloudflare availability. If the account has actually exhausted its shared daily allowance, a new run will remain blocked until Cloudflare restores capacity. If the 429 is a short-lived request/concurrency limit, the new classification, bounded retry, and enforced resume delay give the next attempt a materially better chance of starting.
