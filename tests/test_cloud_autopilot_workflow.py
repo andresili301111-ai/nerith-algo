@@ -277,6 +277,16 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertNotIn("steps.restore.outputs.restored", marker)
         self.assertIn("name: nerith-autopilot-checkpoint", marker)
 
+    def test_terminal_automatic_checkpoints_are_not_resumed(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        restore = workflow.split(
+            "- name: Restore a previous quota checkpoint", 1
+        )[1].split("- name: Run Cloud Autopilot", 1)[0]
+        self.assertIn("CHECKPOINT_STATUS", restore)
+        self.assertIn("no_progress_loop|tool_error_loop|error|finished", restore)
+        self.assertIn("Ignoring terminal checkpoint status", restore)
+        self.assertIn("cannot be resumed", restore)
+
     def test_invalid_automatic_checkpoint_falls_back_to_fresh_cycle(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
         restore = workflow.split(
