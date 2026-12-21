@@ -33,7 +33,7 @@ def load_provider_accounts(environ: Mapping[str, str]) -> list[ProviderAccount]:
     )
     if numbered_present:
         for index in range(1, MAX_PROVIDER_ACCOUNTS + 1):
-            account_id = str(environ.get(f"CF_ACCOUNT_{index}_ID", "")).strip()
+            account_id = str(environ.get(f"CF_ACCOUNT_{index}_ID", "")).strip().lower()
             api_token = str(environ.get(f"CF_ACCOUNT_{index}_TOKEN", "")).strip()
             if bool(account_id) != bool(api_token):
                 raise ValueError(
@@ -48,7 +48,7 @@ def load_provider_accounts(environ: Mapping[str, str]) -> list[ProviderAccount]:
         valid_ids_raw = environ.get("NERITH_PROVIDER_VALID_ACCOUNT_IDS")
         if valid_ids_raw is not None:
             raw_items = str(valid_ids_raw).split(",")
-            valid_ids = [item.strip() for item in raw_items if item.strip()]
+            valid_ids = [item.strip().lower() for item in raw_items if item.strip()]
             if not valid_ids or len(valid_ids) != len(set(valid_ids)):
                 raise ValueError("Verified Cloudflare account allowlist is empty or contains duplicates.")
             configured_ids = {item.account_id for item in accounts}

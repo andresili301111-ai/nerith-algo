@@ -39,7 +39,7 @@ def collect_accounts(environ: Mapping[str, str]) -> list[AccountCredential]:
     accounts: list[AccountCredential] = []
     seen: set[str] = set()
     for slot in range(1, MAX_ACCOUNTS + 1):
-        account_id = str(environ.get(f"CF_ACCOUNT_{slot}_ID", "")).strip()
+        account_id = str(environ.get(f"CF_ACCOUNT_{slot}_ID", "")).strip().lower()
         token = str(environ.get(f"CF_ACCOUNT_{slot}_TOKEN", "")).strip()
         if bool(account_id) != bool(token):
             raise ValueError(f"Cloudflare account slot {slot} is incomplete.")

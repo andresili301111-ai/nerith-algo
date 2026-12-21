@@ -37,6 +37,13 @@ class ProviderPreflightTests(unittest.TestCase):
                 "CF_ACCOUNT_2_ID": ACCOUNT_ID, "CF_ACCOUNT_2_TOKEN": "other-token",
             })
 
+    def test_collect_accounts_normalizes_hex_account_ids(self):
+        accounts = collect_accounts({
+            "CF_ACCOUNT_1_ID": "ABCDEF0123456789ABCDEF0123456789",
+            "CF_ACCOUNT_1_TOKEN": TOKEN,
+        })
+        self.assertEqual(accounts[0].account_id, "abcdef0123456789abcdef0123456789")
+
     def test_verifies_active_token_and_exact_model_without_inference(self):
         calls = []
         def request(path, token):

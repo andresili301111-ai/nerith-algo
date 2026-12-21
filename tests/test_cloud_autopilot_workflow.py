@@ -33,12 +33,47 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         )
 
 
-    def test_cloud_autopilot_requires_manual_workflow_dispatch(self) -> None:
+    def test_scheduled_checkpoint_gate_runs_before_expensive_setup(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        preflight = workflow.split("  schedule-preflight:", 1)[1].split(
+            "  autonomous-engineering:", 1
+        )[0]
+        engineering = workflow.split("  autonomous-engineering:", 1)[1]
+        self.assertIn("should_run: ${{ steps.gate.outputs.should_run }}", preflight)
+        self.assertIn('if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then', preflight)
+        self.assertIn('gh run download "$PREVIOUS_RUN_ID"', preflight)
+        self.assertIn('! -s "$RUNNER_TEMP/nerith-schedule-checkpoint/checkpoint.json"', preflight)
+        self.assertIn("needs: schedule-preflight", engineering)
+        self.assertIn("if: needs.schedule-preflight.outputs.should_run == 'true'", engineering)
+        for expensive in (
+            "actions/checkout@",
+            "actions/setup-python@",
+            "actions/setup-node@",
+            "npm ci",
+            "playwright install",
+            "provider_preflight.py",
+        ):
+            self.assertNotIn(expensive, preflight)
+
+    def test_scheduled_run_skips_fresh_cycles_without_a_restored_checkpoint(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        agent_step = workflow.split(
+            "- name: Run Cloud Autopilot", 1
+        )[1].split("- name: Prepare daily Neuron usage ledger artifact", 1)[0]
+        self.assertIn('if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ "$NERITH_CHECKPOINT_RESTORED" != "true" ]; then', agent_step)
+        self.assertIn('"stop_reason": "scheduled_no_checkpoint"', agent_step)
+        self.assertIn('echo "completed_iterations=0" >> "$GITHUB_OUTPUT"', agent_step)
+        self.assertIn("no model inference was started", agent_step)
+        self.assertLess(agent_step.index("scheduled_no_checkpoint"), agent_step.index("AUTOPILOT_BUDGET_SECONDS="))
+
+
+    def test_cloud_autopilot_supports_manual_and_scheduled_checkpoint_resume(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:", workflow)
-        self.assertNotIn("  schedule:", workflow)
+        self.assertIn("  schedule:", workflow)
+        self.assertIn('    - cron: "23 */6 * * *"', workflow)
+        self.assertIn("github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'", workflow)
         self.assertNotIn("  issues:", workflow)
-        self.assertNotIn("github.event_name == 'schedule'", workflow)
         self.assertNotIn("github.event_name == 'issues'", workflow)
 
     def test_cloud_autopilot_changes_also_run_doctor_validation(self) -> None:
@@ -128,6 +163,19 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         agent = (WORKFLOW.parents[2] / "scripts" / "cloud-autopilot" / "agent.py").read_text(encoding="utf-8")
         self.assertIn("GitHub API request failed with HTTP", agent)
         self.assertIn("Stop external research", agent)
+
+    def test_manual_dispatch_is_not_blocked_by_scheduled_checkpoint_gate(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        gate = workflow.split("  schedule-preflight:", 1)[1].split(
+            "  autonomous-engineering:", 1
+        )[0]
+        self.assertIn('SHOULD_RUN=true', gate)
+        self.assertIn('if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then', gate)
+        self.assertIn('echo "should_run=$SHOULD_RUN" >> "$GITHUB_OUTPUT"', gate)
+        self.assertNotIn('SHOULD_RUN=false', gate.split(
+            'if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then', 1
+        )[0])
+
 
 if __name__ == "__main__":
     unittest.main()

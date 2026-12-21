@@ -44,6 +44,25 @@ class ProviderAccountConfigurationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Duplicate"):
             load_provider_accounts(env)
 
+    def test_account_ids_are_case_insensitive_for_duplicate_detection(self):
+        env = {
+            "CF_ACCOUNT_1_ID": "ABCDEF0123456789ABCDEF0123456789",
+            "CF_ACCOUNT_1_TOKEN": "token-1",
+            "CF_ACCOUNT_2_ID": "abcdef0123456789abcdef0123456789",
+            "CF_ACCOUNT_2_TOKEN": "token-2",
+        }
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            load_provider_accounts(env)
+
+    def test_verified_allowlist_matches_account_ids_case_insensitively(self):
+        accounts = load_provider_accounts({
+            "CF_ACCOUNT_1_ID": "ABCDEF0123456789ABCDEF0123456789",
+            "CF_ACCOUNT_1_TOKEN": "token-1",
+            "NERITH_PROVIDER_VALID_ACCOUNT_IDS": "abcdef0123456789abcdef0123456789",
+        })
+        self.assertEqual(len(accounts), 1)
+        self.assertEqual(accounts[0].account_id, "abcdef0123456789abcdef0123456789")
+
     def test_rejects_legacy_single_account_instead_of_silent_single_account_mode(self):
         with self.assertRaisesRegex(ValueError, "Legacy single-account.*no longer supported"):
             load_provider_accounts({

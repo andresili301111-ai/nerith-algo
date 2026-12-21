@@ -1,6 +1,9 @@
 name: NERITH Cloud Autopilot
 
 on:
+  # Re-check provider availability and resume saved work after quota resets.
+  schedule:
+    - cron: "23 */6 * * *"
   workflow_dispatch:
     inputs:
       task:
@@ -23,7 +26,44 @@ concurrency:
   queue: max
 
 jobs:
+  schedule-preflight:
+    name: Cheap scheduled checkpoint gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      should_run: ${{ steps.gate.outputs.should_run }}
+    steps:
+      - name: Skip scheduled runs without a resumable checkpoint
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          SHOULD_RUN=true
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+            PREVIOUS_RUN_ID="$(gh run list --workflow cloud-autopilot.yml --repo "$GITHUB_REPOSITORY" --status completed --limit 10 --json databaseId --jq ".[] | select(.databaseId != $GITHUB_RUN_ID) | .databaseId" | head -n 1)"
+            if [ -z "$PREVIOUS_RUN_ID" ]; then
+              SHOULD_RUN=false
+            else
+              mkdir -p "$RUNNER_TEMP/nerith-schedule-checkpoint"
+              if ! gh run download "$PREVIOUS_RUN_ID" --repo "$GITHUB_REPOSITORY" --name nerith-autopilot-checkpoint --dir "$RUNNER_TEMP/nerith-schedule-checkpoint" >/dev/null 2>&1; then
+                SHOULD_RUN=false
+              elif [ ! -s "$RUNNER_TEMP/nerith-schedule-checkpoint/checkpoint.json" ]; then
+                # A consumed marker or an empty artifact is not resumable work.
+                SHOULD_RUN=false
+              fi
+            fi
+          fi
+          echo "should_run=$SHOULD_RUN" >> "$GITHUB_OUTPUT"
+          if [ "$SHOULD_RUN" = "false" ]; then
+            echo "Scheduled run skipped before checkout, dependency installation, browser setup, Cloudflare preflight, or model inference: no resumable checkpoint."
+          else
+            echo "Run may proceed; manual dispatches are never blocked by this scheduled-only gate."
+          fi
+
   autonomous-engineering:
+    needs: schedule-preflight
+    if: needs.schedule-preflight.outputs.should_run == 'true'
     name: Cloud AI engineering cycle
     runs-on: ubuntu-latest
     timeout-minutes: 330
@@ -34,22 +74,10 @@ jobs:
           ref: main
           persist-credentials: false
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-
-      - name: Install project dependencies
-        run: npm ci --no-audit --no-fund
-
-      - name: Install browser for the full regression suite
-        run: npx playwright install --with-deps chromium
 
       - name: Validate the agent before execution
         run: python3 -B -c "import ast, pathlib; ast.parse(pathlib.Path('scripts/cloud-autopilot/agent.py').read_text(encoding='utf-8'))"
@@ -100,6 +128,19 @@ jobs:
           fi
           echo "Validated $configured configured Cloudflare account pair(s)."
           python3 scripts/cloud-autopilot/provider_preflight.py
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install project dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Install browser for the full regression suite
+        run: npx playwright install --with-deps chromium
+
       - name: Restore daily Neuron usage ledger
         env:
           GH_TOKEN: ${{ github.token }}
@@ -126,7 +167,7 @@ jobs:
 
       - name: Restore a previous quota checkpoint
         id: restore
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
           RESUME_RUN_ID: ${{ github.event.inputs.resume_run_id || '' }}
@@ -273,6 +314,30 @@ jobs:
           NERITH_TASK: ${{ github.event.inputs.task || '' }}
         run: |
           set -euo pipefail
+
+          # Scheduled runs exist only to resume pending work after a quota reset.
+          # Never spend an inference request starting a fresh autonomous cycle.
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ "$NERITH_CHECKPOINT_RESTORED" != "true" ]; then
+            REPORT_PATH="$RUNNER_TEMP/nerith-autopilot-report.json"
+            cat > "$REPORT_PATH" <<'JSON'
+          {
+            "status": "skipped_no_checkpoint",
+            "completed_iterations": 0,
+            "changed": [],
+            "checks": [],
+            "summary": "Scheduled run skipped: no resumable checkpoint was available.",
+            "stop_reason": "scheduled_no_checkpoint"
+          }
+          JSON
+            echo "branch=" >> "$GITHUB_OUTPUT"
+            echo "quota_exhausted=false" >> "$GITHUB_OUTPUT"
+            echo "completed_iterations=0" >> "$GITHUB_OUTPUT"
+            echo "stop_reason=scheduled_no_checkpoint" >> "$GITHUB_OUTPUT"
+            echo "agent_error=false" >> "$GITHUB_OUTPUT"
+            echo "checkpoint_saved=false" >> "$GITHUB_OUTPUT"
+            echo "Scheduled run skipped without a checkpoint; no model inference was started."
+            exit 0
+          fi
 
           AUTOPILOT_BUDGET_SECONDS=$((235 * 60))
           AUTOPILOT_DEADLINE_EPOCH=$(( $(date +%s) + AUTOPILOT_BUDGET_SECONDS ))
