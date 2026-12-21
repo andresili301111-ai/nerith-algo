@@ -117,6 +117,7 @@ jobs:
         run: |
           set -euo pipefail
           PR="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER")"
+          HEAD_BRANCH="$(printf '%s' "$PR" | jq -r '.head.ref')"
           if [ "$(printf '%s' "$PR" | jq -r '.state')" != "open" ] \
               || [ "$(printf '%s' "$PR" | jq -r '.draft')" = "true" ] \
               || [ "$(printf '%s' "$PR" | jq -r '.head.sha')" != "$EXPECTED_HEAD_SHA" ] \
