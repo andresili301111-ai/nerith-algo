@@ -72,7 +72,7 @@ jobs:
                   and isinstance(report, dict)
                   and isinstance(report.get("changed"), list)
               )
-          except (OSError, ValueError, TypeError):
+          except (OSError, ValueError, TypeError, AttributeError):
               valid = False
 
           if not valid:
