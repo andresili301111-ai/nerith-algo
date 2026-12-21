@@ -247,12 +247,20 @@ def validate_checkpoint(payload: Any, expected_version: int) -> tuple[list, dict
                     ))):
                 raise ValueError(f"Autopilot checkpoint {field} entry is malformed")
     changed = report.get("changed") or []
-    if len(changed) > 500 or any(
-        not isinstance(path, str) or not path or "\\" in path or "\x00" in path
-        or Path(path).is_absolute() or len(Path(path).parts) < 2
-        or ".." in Path(path).parts or Path(path).parts[0] not in {"src", "tests", "docs"}
-        for path in changed
-    ):
+    def allowed_changed_path(raw: Any) -> bool:
+        if not isinstance(raw, str) or not raw or "\\" in raw or "\x00" in raw:
+            return False
+        candidate = Path(raw)
+        if candidate.is_absolute() or len(candidate.parts) < 2 or ".." in candidate.parts:
+            return False
+        normalized = candidate.as_posix()
+        return (
+            candidate.parts[0] in {"src", "tests", "docs"}
+            or candidate.parts[:2] == ("scripts", "cloud-autopilot")
+            or normalized == ".github/workflows/cloud-autopilot.yml"
+        )
+
+    if len(changed) > 500 or any(not allowed_changed_path(path) for path in changed):
         raise ValueError("Autopilot checkpoint changed paths are invalid")
     if len(set(changed)) != len(changed):
         raise ValueError("Autopilot checkpoint contains duplicate changed paths")
