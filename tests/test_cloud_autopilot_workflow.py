@@ -286,6 +286,13 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn("no_progress_loop|tool_error_loop|error|finished", restore)
         self.assertIn("Ignoring terminal checkpoint status", restore)
         self.assertIn("cannot be resumed", restore)
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        turn_limit = workflow.split(
+            'if [ "$TURN_LIMIT_NO_PROGRESS" -ge "$MAX_NO_PROGRESS_TURN_LIMITS" ]; then', 1
+        )[1].split('echo "Per-session turn/tool limit reached.', 1)[0]
+        self.assertIn('report["status"] = "no_progress_loop"', turn_limit)
+        self.assertIn('report["stop_reason"] = "repeated_turn_limit_without_progress"', turn_limit)
+        self.assertIn("atomic_write_json(checkpoint_path, payload)", turn_limit)
 
     def test_invalid_automatic_checkpoint_falls_back_to_fresh_cycle(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
