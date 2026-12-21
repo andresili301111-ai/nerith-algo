@@ -1345,3 +1345,32 @@ class CloudAutopilotRepeatedCheckGuardTests(unittest.TestCase):
     def test_ordinary_tool_error_remains_a_failure(self) -> None:
         self.assertTrue(agent.tool_result_failed("read_file", {"error": "not found"}))
         self.assertFalse(agent.tool_result_failed("write_file", {"path": "src/a.ts"}))
+
+class CloudAutopilotMaintenanceScopeTests(unittest.TestCase):
+    def test_control_plane_paths_are_allowed_but_other_workflows_are_not(self) -> None:
+        self.assertEqual(
+            agent.safe_path("scripts/cloud-autopilot/agent.py"),
+            agent.ROOT / "scripts" / "cloud-autopilot" / "agent.py",
+        )
+        self.assertEqual(
+            agent.safe_path(".github/workflows/cloud-autopilot.yml"),
+            agent.ROOT / ".github" / "workflows" / "cloud-autopilot.yml",
+        )
+        with self.assertRaises(ValueError):
+            agent.safe_path(".github/workflows/ci.yml")
+        with self.assertRaises(ValueError):
+            agent.safe_path("tests/test_cloud_autopilot_agent.py", writing=True)
+        with self.assertRaises(ValueError):
+            agent.safe_path("tests/test_cloud_autopilot_workflow.py", writing=True)
+
+    def test_one_coordinator_hides_specialist_worker_tool(self) -> None:
+        names = {
+            item["function"]["name"]
+            for item in agent.active_tools({})
+            if isinstance(item, dict) and isinstance(item.get("function"), dict)
+        }
+        self.assertNotIn("run_workers", names)
+
+    def test_self_maintenance_file_limits_cover_agent_source(self) -> None:
+        self.assertGreaterEqual(agent.MAX_FILE_BYTES, 180_000)
+        self.assertGreaterEqual(agent.MAX_WRITE_BYTES, 180_000)
