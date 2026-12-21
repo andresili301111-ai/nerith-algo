@@ -1,7 +1,7 @@
-"""No-inference Cloudflare Workers AI preflight for NERITH Cloud Autopilot.
+"""No-inference Cloudflare credential preflight for NERITH Cloud Autopilot.
 
-Verifies token activity and access to the exact configured model before the
-agent can spend Neurons. Only verified account IDs are passed to the runner.
+Verifies token activity only. Model catalog visibility is not an inference
+permission check; the agent validates model access with its first real request.
 """
 from __future__ import annotations
 
@@ -101,61 +101,26 @@ def verify_account(
     model_id: str,
     request: Callable[[str, str], tuple[int, dict[str, Any]]] = request_json,
 ) -> tuple[bool, str]:
-    """Verify token activity and resolve the exact account-scoped Workers AI model."""
-    status, payload = request(f"/accounts/{account.account_id}/tokens/verify", account.token)
-    token_valid = status == 200 and _active_token(payload)
+    """Verify only that the configured token is active.
 
-    if not token_valid:
-        status, payload = request("/user/tokens/verify", account.token)
-        token_valid = status == 200 and _active_token(payload)
-
-    if not token_valid:
-        return False, "token_not_active_or_not_verifiable"
-
-    match = re.fullmatch(r"@cf/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)", model_id)
-    if not match:
+    Model metadata/catalog endpoints are deliberately not used as a launch gate:
+    an empty or permission-restricted catalog does not prove that inference is
+    unavailable. The actual chat-completions request is the authoritative
+    model/Workers AI permission check and is handled by the agent's bounded
+    provider error and checkpoint logic.
+    """
+    if not re.fullmatch(r"@cf/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", model_id):
         return False, "configured_model_id_is_invalid"
 
-    author, name = match.groups()
-    model_path = (
-        f"/accounts/{account.account_id}/ai/models/@cf/"
-        f"{urllib.parse.quote(author, safe='')}/{urllib.parse.quote(name, safe='')}"
-    )
-    status, payload = request(model_path, account.token)
-    result = payload.get("result")
-    if (status == 200 and payload.get("success") is True
-            and isinstance(result, dict) and result.get("model_id") == model_id):
-        return True, "verified"
-    if status == 403:
-        # Catalog metadata access is not required to invoke Workers AI.
-        # Cloudflare's inference endpoint accepts Workers AI Read/Write, while
-        # model metadata can require a separate Metadata Read permission.
-        # Do not reject an otherwise active token here: the first real inference
-        # request is the authoritative check for model execution access.
-        return True, "model_metadata_unavailable_inference_will_verify_access"
-    if status == 404:
-        # Cloudflare exposes both a detail route and an account model-list route.
-        # Some accounts/API deployments return 404 for the detail route while
-        # still exposing the model in the account catalog. Confirm via the
-        # documented list endpoint before excluding an otherwise valid account.
-        query = urllib.parse.urlencode({"search": name})
-        list_status, list_payload = request(
-            f"/accounts/{account.account_id}/ai/models?{query}", account.token
-        )
-        listed = list_payload.get("result")
-        if (list_status == 200 and list_payload.get("success") is True
-                and isinstance(listed, list)
-                and any(isinstance(item, dict) and item.get("model_id") == model_id
-                        for item in listed)):
-            return True, "verified_via_account_model_catalog"
-        if list_status == 403:
-            return False, "workers_ai_model_metadata_read_permission_missing"
-        if list_status == 200 and list_payload.get("success") is True and isinstance(listed, list):
-            return False, "configured_workers_ai_model_not_available_for_account"
-        return False, f"model_catalog_fallback_failed_http_{list_status or 'network'}"
-    if status == 200:
-        return False, "model_detail_returned_an_unexpected_response"
-    return False, f"model_detail_check_failed_http_{status or 'network'}"
+    status, payload = request(f"/accounts/{account.account_id}/tokens/verify", account.token)
+    if status == 200 and _active_token(payload):
+        return True, "active_token_inference_will_verify_model_access"
+
+    status, payload = request("/user/tokens/verify", account.token)
+    if status == 200 and _active_token(payload):
+        return True, "active_token_inference_will_verify_model_access"
+
+    return False, "token_not_active_or_not_verifiable"
 
 
 def diagnose_account_catalog(
@@ -265,7 +230,7 @@ def model_candidates(environ: Mapping[str, str]) -> list[str]:
 
 
 def select_model(accounts: list[AccountCredential], candidates: list[str], *, request: Callable[[str, str], tuple[int, dict[str, Any]]] = request_json) -> tuple[str | None, list[str], list[str]]:
-    """Choose the preferred model with the broadest verified account failover pool."""
+    """Choose the first configured candidate and pass all active-token accounts to the agent."""
     best_model: str | None = None
     best_accounts: list[str] = []
     failures: list[str] = []
@@ -290,7 +255,7 @@ def select_model(accounts: list[AccountCredential], candidates: list[str], *, re
 
 
 def write_github_environment(valid_ids: list[str], model_id: str, environ: Mapping[str, str]) -> None:
-    """Pass only verified account IDs and the selected model to later steps."""
+    """Pass active-token account IDs and the preferred model to the agent."""
     if not re.fullmatch(r"@cf/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", model_id):
         raise ValueError("Selected Workers AI model ID is invalid.")
     github_env = str(environ.get("GITHUB_ENV", "")).strip()
@@ -344,7 +309,7 @@ def main() -> int:
     )
     if failures:
         print(f"Cloudflare preflight: {len(failures)} account(s) excluded from failover.")
-    print("This check uses Cloudflare metadata GET requests only; it does not test inference or consume Neurons.")
+    print("This check uses token-verification GET requests only; model access is checked by the agent inference request. No Neurons are consumed here.")
     return 0
 
 
