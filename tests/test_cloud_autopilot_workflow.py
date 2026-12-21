@@ -253,5 +253,18 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertNotIn("steps.restore.outputs.restored", marker)
         self.assertIn("name: nerith-autopilot-checkpoint", marker)
 
+    def test_checkpoint_ancestry_checks_unshallow_main_history(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        safe = workflow.split("  safe-preflight:", 1)[1].split(
+            "  autonomous-engineering:", 1
+        )[0]
+        restore = workflow.split("- name: Restore a previous quota checkpoint", 1)[1].split(
+            "- name: Run Cloud Autopilot", 1
+        )[0]
+        self.assertIn('git fetch --no-tags --unshallow origin main', safe)
+        self.assertLess(safe.index('--unshallow origin main'), safe.index('git merge-base --is-ancestor'))
+        self.assertIn('git fetch --no-tags --unshallow origin main', restore)
+        self.assertLess(restore.index('--unshallow origin main'), restore.index('git merge-base --is-ancestor'))
+
 if __name__ == "__main__":
     unittest.main()
