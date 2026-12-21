@@ -1364,6 +1364,34 @@ class CloudAutopilotRepeatedCheckGuardTests(unittest.TestCase):
             agent.repeated_successful_check_count(history, "run_check", {"name": "bundle"}), 0
         )
 
+    def test_read_and_other_validation_do_not_reset_successful_check_guard(self) -> None:
+        history = [
+            {"tool": "run_check", "input": {"name": "bundle"}, "success": True},
+            {"tool": "read_file", "input": {"path": "src/a.ts"}, "success": True},
+            {"tool": "run_check", "input": {"name": "build"}, "success": True},
+        ]
+        self.assertEqual(
+            agent.repeated_successful_check_count(history, "run_check", {"name": "bundle"}), 1
+        )
+
+    def test_single_and_batched_check_calls_share_the_same_guard(self) -> None:
+        history = [
+            {"tool": "run_check", "input": {"name": "bundle"}, "success": True},
+        ]
+        self.assertEqual(
+            agent.repeated_successful_check_count(
+                history, "run_checks", {"names": ["build", "bundle"]}
+            ), 1
+        )
+        history.append({
+            "tool": "run_checks", "input": {"names": ["build", "bundle"]}, "success": True,
+        })
+        self.assertEqual(
+            agent.repeated_successful_check_count(
+                history, "run_check", {"name": "build"}
+            ), 1
+        )
+
     def test_failed_validation_is_not_recorded_as_successful_tool_action(self) -> None:
         self.assertTrue(agent.tool_result_failed(
             "run_check", {"check": "bundle", "success": False, "output": "missing dist"}
