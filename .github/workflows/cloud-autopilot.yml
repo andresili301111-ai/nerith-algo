@@ -180,7 +180,13 @@ jobs:
           print(f"Checkpoint {sys.argv[1]} is structurally valid; base SHA={head}; recorded branch={branch or '(none)'}.")
           print("No Cloudflare credentials were read. No provider preflight or model inference was performed.")
           PY
-          git fetch --no-tags origin main
+          # actions/checkout defaults to a shallow clone. Fetch full main history
+          # before ancestry checks so older, still-reachable checkpoint bases exist locally.
+          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+            git fetch --no-tags --unshallow origin main
+          else
+            git fetch --no-tags origin main
+          fi
           HEAD_SHA="$(cat "$RUNNER_TEMP/nerith-safe-preflight/branch-head-sha.txt")"
           git merge-base --is-ancestor "$HEAD_SHA" origin/main
           echo "Checkpoint base is an ancestor of current main; a fresh branch can safely be created if the recorded branch is absent."
@@ -384,6 +390,13 @@ jobs:
               if patch.strip() and not paths:
                   raise SystemExit("Checkpoint patch has no verifiable permitted file paths.")
           PY
+          # The default checkout is shallow; clean-checkpoint recovery needs
+          # the full main ancestry to prove the saved base is still reachable.
+          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+            git fetch --no-tags --unshallow origin main
+          else
+            git fetch --no-tags origin main
+          fi
           if [ -s "$RUNNER_TEMP/nerith-resume/branch.txt" ]; then
             RESUME_BRANCH="$(cat "$RUNNER_TEMP/nerith-resume/branch.txt")"
             [[ "$RESUME_BRANCH" =~ ^nerith-autopilot/[0-9]+-[0-9]+$ ]] || { echo "Invalid checkpoint branch"; exit 1; }
