@@ -318,7 +318,10 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
 
     def test_malformed_write_payload_disables_only_whole_file_write_tool(self) -> None:
         agent.WRITE_FILE_DISABLED = True
-        names = {item["function"]["name"] for item in agent.active_tools()}
+        names = {
+            item["function"]["name"]
+            for item in agent.active_tools({"plan": [{"id": "T1", "description": "Implement a verified fix"}]})
+        }
         self.assertNotIn("write_file", names)
         self.assertIn("edit_file", names)
         self.assertIn("read_file", names)
@@ -416,15 +419,28 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             agent.run_check({"name": "diff"})
 
-    def test_doctor_is_not_exposed_until_a_source_edit_exists(self) -> None:
-        tools = {item["function"]["name"]: item for item in agent.active_tools()}
-        run_check = tools["run_check"]["function"]["parameters"]["properties"]["name"]["enum"]
-        run_checks = tools["run_checks"]["function"]["parameters"]["properties"]["names"]["items"]["enum"]
-        self.assertEqual(run_check, ["build", "e2e", "bundle"])
-        self.assertEqual(run_checks, ["build", "e2e", "bundle"])
+    def test_plan_and_source_edit_are_required_before_write_and_validation_tools(self) -> None:
+        names_before_plan = {
+            item["function"]["name"] for item in agent.active_tools()
+        }
+        self.assertNotIn("write_file", names_before_plan)
+        self.assertNotIn("edit_file", names_before_plan)
+        self.assertNotIn("run_check", names_before_plan)
+        self.assertNotIn("run_checks", names_before_plan)
+
+        plan = {"plan": [{"id": "T1", "description": "Implement a verified fix"}]}
+        names_after_plan = {
+            item["function"]["name"] for item in agent.active_tools(plan)
+        }
+        self.assertIn("write_file", names_after_plan)
+        self.assertIn("edit_file", names_after_plan)
+        self.assertNotIn("run_check", names_after_plan)
+        self.assertNotIn("run_checks", names_after_plan)
 
         agent.WRITE_COUNT = 1
-        tools_after_write = {item["function"]["name"]: item for item in agent.active_tools()}
+        tools_after_write = {
+            item["function"]["name"]: item for item in agent.active_tools(plan)
+        }
         run_check_after_write = tools_after_write["run_check"]["function"]["parameters"]["properties"]["name"]["enum"]
         run_checks_after_write = tools_after_write["run_checks"]["function"]["parameters"]["properties"]["names"]["items"]["enum"]
         self.assertEqual(run_check_after_write, ["doctor", "build", "e2e", "bundle", "diff"])
@@ -521,8 +537,12 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         )
         self.assertEqual(count, 5)
 
-    def test_post_plan_validation_does_not_consume_focused_discovery_read(self) -> None:
+    def test_post_plan_validation_stays_available_after_source_edit_and_read_budget(self) -> None:
         plan = {"plan": [{"step": "Implement a verified fix"}], "post_plan_read_only_tools": 0}
+        self.assertNotIn(
+            "run_check", {item["function"]["name"] for item in agent.active_tools(plan)}
+        )
+        agent.WRITE_COUNT = 1
         tools_before = {
             item["function"]["name"]
             for item in agent.active_tools(plan)
@@ -1374,7 +1394,8 @@ class DurableAutopilotStateTests(unittest.TestCase):
         self.assertNotIn("write_file", names)
         self.assertNotIn("edit_file", names)
         self.assertIn("finish", names)
-        self.assertIn("run_check", names)
+        self.assertNotIn("run_check", names)
+        self.assertNotIn("run_checks", names)
 
     def test_request_composition_reports_extra_field_names_without_values(self) -> None:
         result = agent.request_composition([
@@ -1435,6 +1456,34 @@ class DurableAutopilotStateTests(unittest.TestCase):
 
 
 class CloudAutopilotRepeatedCheckGuardTests(unittest.TestCase):
+    def test_repeated_check_guard_uses_live_in_session_history(self) -> None:
+        original = list(agent.TOOL_HISTORY)
+        agent.TOOL_HISTORY.clear()
+        try:
+            self.assertFalse(
+                agent.should_block_repeated_successful_check("run_check", {"name": "bundle"})
+            )
+            agent.TOOL_HISTORY.append({
+                "tool": "run_check",
+                "input": {"name": "bundle"},
+                "success": True,
+                "source_changed": False,
+            })
+            self.assertTrue(
+                agent.should_block_repeated_successful_check("run_check", {"name": "bundle"})
+            )
+            agent.TOOL_HISTORY.append({
+                "tool": "edit_file",
+                "input": {"path": "src/fix.ts"},
+                "success": True,
+                "source_changed": True,
+            })
+            self.assertFalse(
+                agent.should_block_repeated_successful_check("run_check", {"name": "bundle"})
+            )
+        finally:
+            agent.TOOL_HISTORY[:] = original
+
     def test_identical_successful_check_is_detected_until_another_action(self) -> None:
         history = [
             {"tool": "run_check", "input": {"name": "bundle"}, "success": True},
