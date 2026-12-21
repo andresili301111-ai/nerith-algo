@@ -13,7 +13,7 @@ on:
         options:
           - preflight
           - execute
-        default: preflight
+        default: execute
       task:
         description: "Optional engineering task for NERITH Autopilot (leave empty for autonomous maintenance)"
         required: false
