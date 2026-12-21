@@ -217,6 +217,23 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn("GitHub API request failed with HTTP", agent)
         self.assertIn("Stop external research", agent)
 
+    def test_manual_launch_starts_fresh_unless_resume_run_id_is_explicit(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        restore = workflow.split(
+            "- name: Restore a previous quota checkpoint", 1
+        )[1].split("- name: Run Cloud Autopilot", 1)[0]
+        self.assertIn(
+            'if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ -z "$EXPLICIT_RESUME_RUN_ID" ]; then',
+            restore,
+        )
+        manual_branch = restore.split(
+            'if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]', 1
+        )[1].split('if [ "$GITHUB_EVENT_NAME" = "schedule" ]', 1)[0]
+        self.assertIn("Manual launch starts a fresh engineering cycle", manual_branch)
+        self.assertNotIn("actions/artifacts?name=nerith-autopilot-checkpoint", manual_branch)
+        self.assertIn('if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ -z "$RESUME_RUN_ID" ]; then', restore)
+        self.assertIn('EXPLICIT_RESUME_RUN_ID="$RESUME_RUN_ID"', restore)
+
     def test_manual_dispatch_is_not_blocked_by_scheduled_checkpoint_gate(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
         gate = workflow.split("  schedule-preflight:", 1)[1].split(
