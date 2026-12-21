@@ -36,7 +36,7 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
     def test_scheduled_checkpoint_gate_runs_before_expensive_setup(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
         preflight = workflow.split("  schedule-preflight:", 1)[1].split(
-            "  autonomous-engineering:", 1
+            "  safe-preflight:", 1
         )[0]
         engineering = workflow.split("  autonomous-engineering:", 1)[1]
         self.assertIn("should_run: ${{ steps.gate.outputs.should_run }}", preflight)
@@ -93,7 +93,8 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn("gh run download", safe)
         self.assertIn("git merge-base --is-ancestor", safe)
         self.assertNotIn("CF_ACCOUNT_", safe)
-        self.assertNotIn("provider_preflight.py", safe)
+        self.assertNotIn("python scripts/cloud-autopilot/provider_preflight.py", safe)
+        self.assertIn("does not run provider_preflight.py", safe)
         self.assertNotIn("Run Cloud Autopilot", safe)
 
     def test_manual_execute_mode_remains_explicit(self) -> None:
@@ -192,14 +193,16 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
     def test_manual_dispatch_is_not_blocked_by_scheduled_checkpoint_gate(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
         gate = workflow.split("  schedule-preflight:", 1)[1].split(
-            "  autonomous-engineering:", 1
+            "  safe-preflight:", 1
         )[0]
         self.assertIn('SHOULD_RUN=true', gate)
-        self.assertIn('if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then', gate)
-        self.assertIn('echo "should_run=$SHOULD_RUN" >> "$GITHUB_OUTPUT"', gate)
-        self.assertNotIn('SHOULD_RUN=false', gate.split(
+        self.assertIn('if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]', gate)
+        self.assertIn("github.event.inputs.mode || 'preflight'", gate)
+        self.assertIn('SHOULD_RUN=false', gate.split(
             'if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then', 1
         )[0])
+        self.assertIn('if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then', gate)
+        self.assertIn('echo "should_run=$SHOULD_RUN" >> "$GITHUB_OUTPUT"', gate)
 
 
     def test_clean_checkpoint_with_missing_branch_resumes_on_fresh_branch(self) -> None:
