@@ -36,6 +36,9 @@ concurrency:
 jobs:
   schedule-preflight:
     name: Cheap scheduled checkpoint gate
+    permissions:
+      actions: read
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
