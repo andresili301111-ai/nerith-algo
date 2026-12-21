@@ -6,16 +6,19 @@ powered on.
 
 ## Runtime
 
-- Trigger: manual GitHub Actions workflow dispatch only. No cron schedule or issue-created trigger is enabled; an operator must explicitly start each run.
+- Trigger: manual GitHub Actions dispatch and a six-hour scheduled recovery check.
+- Manual default: `execute` — starts the engineering agent and may consume Cloudflare Workers AI Neurons.
+- Optional `preflight`: runs syntax, regression and checkpoint checks only; it does not call model inference.
+- Scheduled runs only resume a valid, unconsumed checkpoint. They do not start unrelated maintenance work when no checkpoint exists.
 - Compute: GitHub-hosted Ubuntu runner.
-- Model: Cloudflare Workers AI @cf/zai-org/glm-4.7-flash.
-- Credentials: up to nine numbered CF_ACCOUNT_1_ID / CF_ACCOUNT_1_TOKEN
-  through CF_ACCOUNT_9_ID / CF_ACCOUNT_9_TOKEN repository secrets.
+- Preferred model: Cloudflare Workers AI `@cf/zai-org/glm-4.7-flash`; the no-inference provider preflight may select a configured, verified fallback model when the preferred model is unavailable.
+- Credentials: up to nine numbered `CF_ACCOUNT_1_ID` / `CF_ACCOUNT_1_TOKEN`
+  through `CF_ACCOUNT_9_ID` / `CF_ACCOUNT_9_TOKEN` repository secrets.
 - Legacy single-account secrets are not supported.
 - Output: a reviewable pull request only after the agent's completion gates and
   workflow validation pass. The agent does not merge its own PR.
 
-See CLOUDFLARE-MULTI-ACCOUNT.md for credential configuration and the strict
+See `CLOUDFLARE-MULTI-ACCOUNT.md` for credential configuration and the strict
 per-account quota failover rules.
 
 ## Setup
@@ -36,7 +39,8 @@ treat every HTTP 429 as daily quota exhaustion and does not switch accounts for
 transient throttling, authentication errors, malformed requests, timeouts, or
 ambiguous outcomes. Failover requires account-specific quota confirmation.
 When all configured accounts are confirmed exhausted, the agent saves a
-checkpoint and stops; it does not switch to a paid model or enable billing.
+checkpoint and stops; a later scheduled run can resume it after quota becomes
+available. It does not switch to a paid model or enable billing.
 
 Neuron usage written to reports is a computed estimate from token counts, not
 an account-level provider invoice. Account usage may be shared outside this
@@ -44,51 +48,34 @@ workflow, so the estimate must not be presented as exact billing. Configuring
 nine credential pairs does not establish nine additive quotas or confirm that
 all nine can complete inference requests.
 
-## Multi-agent implementation workers
+## Agent execution
 
-The coordinator does not spend inference quota on an automatic specialist fan-out
-before repository inspection. It first inspects the task and creates a durable
-engineering plan. It may then split one in-progress plan milestone into one
-to four non-overlapping specialist sub-tasks; the default limit is two. The
-parent plan retains the project's one-active-milestone rule.
+The coordinator is the default and only required implementation path. Specialist
+workers are disabled by default because they add inference requests and
+coordination overhead; they must not be required for a normal engineering task.
 
-Each worker receives only selected read-only source excerpts and returns a
-strict, text-only unified diff. It has no filesystem, shell, GitHub, or credential
-tools. The coordinator checks actual diff paths, task ownership, approved roots,
-file modes, size limits, and patch conflicts. Separate QA and Security review
-contexts must both explicitly approve the complete patch bundle before the
-coordinator applies it with guarded Git patch operations. Failed partial
-application triggers rollback; an unverified rollback blocks completion.
-
-Workers run sequentially through the existing shared Cloudflare account pool
-and usage ledger. They are separate model contexts, not independent processes
-with private worktrees. Parallel inference and worker-side tool execution are
-disabled. The roster defines 20 specialties, but only relevant roles are
-selected for each task; the system does not call all 20 on every run. This is a
-bounded implementation-worker foundation, not a promise of error-free code.
+The coordinator inspects a bounded amount of repository context, creates a
+durable plan, implements directly, runs allowlisted checks, and preserves a
+checkpoint when execution is interrupted. Each completed iteration is
+validated and committed to an isolated run branch. The workflow opens or updates
+a reviewable PR; it never pushes directly to `main` or merges its own PR.
 
 ## Agent safety and scope
 
 The coordinator can list and read bounded UTF-8 files and create or
-compare-and-replace files only under src/, tests/ and docs/. It cannot
-access .github/, .env, credentials, keys, dependencies, build output, the
+compare-and-replace files only under `src/`, `tests/` and `docs/`. It cannot
+access `.github/`, `.env`, credentials, keys, dependencies, build output, the
 Git directory, or the Rust/Tauri backend. Existing-file writes require the exact
 SHA-256 from the read tool.
-
-Delegated worker patches are restricted to approved text files under those roots.
-Workers cannot modify Cloud Autopilot safety tests, credentials, workflow files,
-dependency manifests, secrets, branch protection, or release configuration.
-Binary patches, renames, deletions, executable or symlink file modes, path
-traversal, undeclared file changes, and overlapping worker ownership are rejected.
 
 The coordinator can request only fixed validation checks: Doctor, frontend
 build, Playwright E2E, bundle budget, and diff validation. No arbitrary shell
 command is exposed to the model. The workflow performs independent validation
-before publishing a branch. It cannot merge its own PR.
+before publishing a branch.
 
 Whole-file writes require non-empty UTF-8 text. If the provider returns a
 malformed null/missing write payload, the whole-file write tool is disabled for
-the remainder of that resumable session; localized edit_file remains
+the remainder of that resumable session; localized `edit_file` remains
 available. If a safe edit cannot be formed from inspected source, the agent
 must stop and preserve its checkpoint rather than retrying the same malformed
 call indefinitely.
