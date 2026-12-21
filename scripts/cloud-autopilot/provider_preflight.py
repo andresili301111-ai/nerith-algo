@@ -127,7 +127,12 @@ def verify_account(
             and isinstance(result, dict) and result.get("model_id") == model_id):
         return True, "verified"
     if status == 403:
-        return False, "workers_ai_model_metadata_read_permission_missing"
+        # Catalog metadata access is not required to invoke Workers AI.
+        # Cloudflare's inference endpoint accepts Workers AI Read/Write, while
+        # model metadata can require a separate Metadata Read permission.
+        # Do not reject an otherwise active token here: the first real inference
+        # request is the authoritative check for model execution access.
+        return True, "model_metadata_unavailable_inference_will_verify_access"
     if status == 404:
         # Cloudflare exposes both a detail route and an account model-list route.
         # Some accounts/API deployments return 404 for the detail route while
