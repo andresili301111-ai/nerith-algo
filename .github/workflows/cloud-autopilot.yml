@@ -138,9 +138,15 @@ jobs:
         run: |
           set -euo pipefail
           RUN_ID="$REQUESTED_RUN_ID"
+          AUTO_SELECTED=false
           if [ -z "$RUN_ID" ]; then
+            AUTO_SELECTED=true
             RUN_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=nerith-autopilot-checkpoint&per_page=100" --jq '.artifacts | map(select(.expired == false)) | sort_by(.created_at) | last | .workflow_run.id // empty')"
             # Find the latest checkpoint artifact, not merely the latest workflow run.
+          fi
+          if [ -z "$RUN_ID" ]; then
+            echo "No checkpoint artifact exists; safe preflight completed without Cloudflare access."
+            exit 0
           fi
           [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::No valid prior Autopilot run ID was found."; exit 1; }
           CURRENT_WORKFLOW_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/cloud-autopilot.yml" --jq '.id')"
@@ -151,7 +157,14 @@ jobs:
           fi
           mkdir -p "$RUNNER_TEMP/nerith-safe-preflight"
           gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name nerith-autopilot-checkpoint --dir "$RUNNER_TEMP/nerith-safe-preflight"
-          test -s "$RUNNER_TEMP/nerith-safe-preflight/checkpoint.json"
+          if [ ! -s "$RUNNER_TEMP/nerith-safe-preflight/checkpoint.json" ]; then
+            if [ "$AUTO_SELECTED" = "true" ]; then
+              echo "The newest checkpoint artifact is a consumed marker; no resumable work remains."
+              exit 0
+            fi
+            echo "::error::The explicitly selected run does not contain a resumable checkpoint."
+            exit 1
+          fi
           python3 - "$RUNNER_TEMP/nerith-safe-preflight" <<'PY'
           import json
           import pathlib
