@@ -139,6 +139,14 @@ def repeated_successful_check_count(history: list, tool_name: str, tool_input: d
     return count
 
 
+def should_block_repeated_successful_check(tool_name: str, tool_input: dict) -> bool:
+    """Consult the live in-session history, not the checkpoint snapshot."""
+    return (
+        tool_name in {"run_check", "run_checks"}
+        and repeated_successful_check_count(TOOL_HISTORY, tool_name, tool_input) >= 1
+    )
+
+
 def tool_result_failed(tool_name: str, output: dict) -> bool:
     """Treat unsuccessful validation results as failed tool actions, not successes."""
     if not isinstance(output, dict):
@@ -269,6 +277,7 @@ PLAN AND IMPLEMENTATION
 - Never remove, hide, stub or silently degrade working features, user data, design, navigation or compatibility.
 - Read exact targets before editing. Use returned SHA-256 values with edit_file; use write_file for new/coherent files. Keep changes scoped and maintainable.
 - Add meaningful unit/integration/e2e tests, including failure paths. Never weaken, delete or bypass tests, security checks, types, lint or quality gates.
+- Never run baseline checks during discovery. Validation tools stay hidden until a real source edit exists; plan first, implement first, then run one focused run_checks batch. Do not use tests as a substitute for implementation or repeat a successful check without a new source edit.
 - Run relevant run_checks, diagnose root causes, fix and retest. Audit the final diff for regressions and incomplete states.
 - Mark tasks done only after acceptance criteria pass. finish is allowed only when all plan tasks and required checks are complete. If blocked, preserve state and report the exact blocker; never claim unfinished work is complete.
 
@@ -1354,7 +1363,10 @@ def active_tools(report: dict | None = None) -> list[dict]:
     # searches/inspections from consuming turns before a plan exists.
     has_plan = isinstance(report, dict) and isinstance(report.get("plan"), list) and bool(report["plan"])
     if not has_plan:
-        unavailable.update({"search_open_source", "inspect_open_source", "read_open_source_file"})
+        unavailable.update({
+            "search_open_source", "inspect_open_source", "read_open_source_file",
+            "write_file", "edit_file",
+        })
     if SEARCH_CALLS >= MAX_SEARCH_CALLS:
         unavailable.add("search_open_source")
     if REPO_INSPECTIONS >= MAX_REPO_INSPECTIONS:
@@ -1383,37 +1395,19 @@ def active_tools(report: dict | None = None) -> list[dict]:
     # One-coordinator architecture: specialist workers are never exposed.
     unavailable.add("run_workers")
 
-    # Hide final verification checks until this iteration has a source edit.
-    # Baseline build/e2e/bundle checks remain available during discovery.
+    # Validation before implementation is a quota trap: hide every check until
+    # a real source edit exists. This also prevents repeated baseline build/e2e/bundle loops.
     source_edit_available = WRITE_COUNT > 0 or bool(
         isinstance(report, dict) and report.get("changed")
     )
+    if not source_edit_available:
+        unavailable.update({"run_check", "run_checks"})
     available = []
     for item in TOOLS:
         if (not isinstance(item, dict) or not isinstance(item.get("function"), dict)
                 or item["function"].get("name") in unavailable):
             continue
-        tool = json.loads(json.dumps(item))
-        function = tool["function"]
-        if not source_edit_available and function.get("name") == "run_check":
-            function["parameters"]["properties"]["name"]["enum"] = [
-                name for name in function["parameters"]["properties"]["name"]["enum"]
-                if name not in {"doctor", "diff"}
-            ]
-            function["description"] = (
-                "Run baseline checks: build, e2e or bundle. Doctor and diff "
-                "become available only after a source edit."
-            )
-        elif not source_edit_available and function.get("name") == "run_checks":
-            function["parameters"]["properties"]["names"]["items"]["enum"] = [
-                name for name in function["parameters"]["properties"]["names"]["items"]["enum"]
-                if name not in {"doctor", "diff"}
-            ]
-            function["description"] = (
-                "Run baseline checks: build, e2e or bundle. Doctor and diff "
-                "become available only after a source edit."
-            )
-        available.append(tool)
+        available.append(json.loads(json.dumps(item)))
     return available
 
 
