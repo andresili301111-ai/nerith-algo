@@ -156,6 +156,7 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
 
         with mock.patch.object(agent, "ACCOUNT", "test-account"), \
              mock.patch.object(agent, "TOKEN", "test-token"), \
+             mock.patch.object(agent, "MODEL", "@cf/qwen/qwen3.8-27b"), \
              mock.patch.object(agent.urllib.request, "urlopen", side_effect=fake_urlopen):
             message = agent.call_model([
                 {"role": "system", "content": "system"},
@@ -163,7 +164,9 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
             ], {})
 
         self.assertEqual(message["content"], "ok")
+        self.assertGreaterEqual(agent.MAX_COMPLETION_TOKENS, 4096)
         self.assertEqual(captured["payload"]["max_completion_tokens"], agent.MAX_COMPLETION_TOKENS)
+        self.assertEqual(captured["payload"]["reasoning_effort"], "medium")
         self.assertNotIn("max_tokens", captured["payload"])
         self.assertEqual(agent.TOKEN_USAGE["prompt_tokens"], 1000)
         self.assertEqual(agent.TOKEN_USAGE["completion_tokens"], 20)
