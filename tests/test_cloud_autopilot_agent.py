@@ -1038,7 +1038,12 @@ class DurableAutopilotStateTests(unittest.TestCase):
             agent.safe_path("src/dangling")
 
     def test_file_inventory_covers_the_full_read_only_repository_scope(self) -> None:
-        result = agent.list_files({})
+        temporary_root = agent.ROOT
+        agent.ROOT = self.original_root
+        try:
+            result = agent.list_files({})
+        finally:
+            agent.ROOT = temporary_root
         files = set(result["files"])
         self.assertFalse(result["truncated"])
         self.assertGreaterEqual(result["total_bytes"], 1_000_000)
