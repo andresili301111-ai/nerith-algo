@@ -1456,6 +1456,12 @@ class DurableAutopilotStateTests(unittest.TestCase):
 
 
 class CloudAutopilotRepeatedCheckGuardTests(unittest.TestCase):
+    def test_main_dispatch_uses_live_repeat_guard_helper(self) -> None:
+        self.assertIn(
+            "should_block_repeated_successful_check",
+            agent.main.__code__.co_names,
+        )
+
     def test_repeated_check_guard_uses_live_in_session_history(self) -> None:
         original = list(agent.TOOL_HISTORY)
         agent.TOOL_HISTORY.clear()
