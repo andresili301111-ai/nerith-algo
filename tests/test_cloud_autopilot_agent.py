@@ -548,24 +548,28 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         agent.WRITE_COUNT = 0
         self.addCleanup(setattr, agent, "WRITE_COUNT", previous_write_count)
         plan = {"plan": [{"step": "Implement a verified fix"}], "post_plan_read_only_tools": 0}
-        self.assertNotIn(
-            "run_check", {item["function"]["name"] for item in agent.active_tools(plan)}
-        )
-        agent.WRITE_COUNT = 1
-        tools_before = {
+
+        tools_before_edit = {
             item["function"]["name"]
             for item in agent.active_tools(plan)
             if isinstance(item, dict) and isinstance(item.get("function"), dict)
         }
-        self.assertIn("read_file", tools_before)
-        self.assertIn("read_files", tools_before)
-        self.assertNotIn("run_check", tools_before)
-        self.assertNotIn("run_checks", tools_before)
+        self.assertNotIn("run_check", tools_before_edit)
+        self.assertNotIn("run_checks", tools_before_edit)
         self.assertIn("run_check", agent.READ_ONLY_PROGRESS_TOOLS)
         self.assertNotIn("run_check", agent.DISCOVERY_PROGRESS_TOOLS)
 
-        # One focused read batch closes further discovery; validation remains
-        # unavailable until implementation creates a real source change.
+        # A real write makes validation available. A focused post-plan read
+        # batch can close discovery without hiding validation for that change.
+        agent.WRITE_COUNT = 1
+        tools_after_edit = {
+            item["function"]["name"]
+            for item in agent.active_tools(plan)
+            if isinstance(item, dict) and isinstance(item.get("function"), dict)
+        }
+        self.assertIn("run_check", tools_after_edit)
+        self.assertIn("run_checks", tools_after_edit)
+
         plan["post_plan_read_only_tools"] = 1
         tools_after_read = {
             item["function"]["name"]
@@ -574,17 +578,20 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         }
         self.assertNotIn("read_file", tools_after_read)
         self.assertNotIn("read_files", tools_after_read)
-        self.assertNotIn("run_check", tools_after_read)
-        self.assertNotIn("run_checks", tools_after_read)
+        self.assertIn("run_check", tools_after_read)
+        self.assertIn("run_checks", tools_after_read)
 
+        # A checkpoint carrying a prior real change also permits validation
+        # after the process restarts and the in-memory write counter resets.
+        agent.WRITE_COUNT = 0
         plan["changed"] = ["src/fix.ts"]
-        tools_after_edit = {
+        tools_after_checkpointed_edit = {
             item["function"]["name"]
             for item in agent.active_tools(plan)
             if isinstance(item, dict) and isinstance(item.get("function"), dict)
         }
-        self.assertIn("run_check", tools_after_edit)
-        self.assertIn("run_checks", tools_after_edit)
+        self.assertIn("run_check", tools_after_checkpointed_edit)
+        self.assertIn("run_checks", tools_after_checkpointed_edit)
 
     def test_write_invalidates_cached_file_content(self) -> None:
         path = agent.ROOT / "src" / "cached.ts"
