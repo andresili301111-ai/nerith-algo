@@ -674,6 +674,29 @@ class DurableAutopilotStateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             durable_state.validate_checkpoint({"version": 2, "messages": [{"role": "system"}], "report": {}}, 1)
 
+    def test_checkpoint_validation_rejects_changes_to_autopilot_safety_tests(self) -> None:
+        for path in (
+            "tests/test_cloud_autopilot_agent.py",
+            "tests/test_cloud_autopilot_workflow.py",
+            "tests/test_cloud_autopilot_workflow_contract.py",
+        ):
+            payload = {
+                "version": 1,
+                "messages": [{"role": "system"}, {"role": "user"}],
+                "report": {"changed": [path]},
+            }
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "changed paths"):
+                durable_state.validate_checkpoint(payload, 1)
+        allowed = {
+            "version": 1,
+            "messages": [{"role": "system"}, {"role": "user"}],
+            "report": {"changed": ["tests/test_strategy.py"]},
+        }
+        self.assertEqual(
+            durable_state.validate_checkpoint(allowed, 1)[1]["changed"],
+            ["tests/test_strategy.py"],
+        )
+
     def test_checkpoint_validation_accepts_batched_check_history(self) -> None:
         payload = {
             "version": 1,
