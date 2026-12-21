@@ -124,7 +124,7 @@ def has_repeated_successful_check(history: list) -> bool:
         if (item.get("tool") in WRITE_PROGRESS_TOOLS and item.get("success") is True
                 and item.get("source_changed", True) is True):
             break
-        if item.get("success") is not True:
+        if item.get("success") is not True or item.get("skipped") is True:
             continue
         names = _check_names(item.get("tool"), item.get("input", {}))
         if seen & names:
@@ -137,6 +137,14 @@ def update_validation_repeat_block(report: dict, source_changed: bool) -> None:
     """Re-enable checks only after an actual source write/edit."""
     if source_changed:
         report["repeat_check_blocked"] = False
+
+
+def should_block_repeated_successful_check(tool_name: str, tool_input: dict) -> bool:
+    """Consult the live in-session history, not only the checkpoint snapshot."""
+    return (
+        tool_name in {"run_check", "run_checks"}
+        and repeated_successful_check_count(TOOL_HISTORY, tool_name, tool_input) >= 1
+    )
 
 
 def repeated_successful_check_count(history: list, tool_name: str, tool_input: dict) -> int:
@@ -158,7 +166,8 @@ def repeated_successful_check_count(history: list, tool_name: str, tool_input: d
         if (item.get("tool") in WRITE_PROGRESS_TOOLS and item.get("success") is True
                 and item.get("source_changed", True) is True):
             break
-        if item.get("success") is not True and item.get("repeat_blocked") is not True:
+        if ((item.get("success") is not True and item.get("repeat_blocked") is not True)
+                or item.get("skipped") is True):
             continue
         previous = _check_names(item.get("tool"), item.get("input", {}))
         count += len(requested & previous)
@@ -295,6 +304,7 @@ PLAN AND IMPLEMENTATION
 - Use one coordinator only. Do not delegate to specialist agents or spawn additional model workers; keep the complete engineering loop under one reasoning process and avoid extra inference.
 - Deliver one complete vertical slice: UX, logic, state/data, validation, errors, accessibility and tests as relevant. Avoid stubs or disconnected demos.
 - Never remove, hide, stub or silently degrade working features, user data, design, navigation or compatibility.
+- Never run baseline checks during discovery. Validation tools stay hidden until a real source edit exists; plan first, implement first, then run one focused run_checks batch. Do not use tests as a substitute for implementation or repeat a successful check without a new source edit.
 - Read exact targets before editing. Use returned SHA-256 values with edit_file; use write_file for new/coherent files. Keep changes scoped and maintainable.
 - Add meaningful unit/integration/e2e tests, including failure paths. Never weaken, delete or bypass tests, security checks, types, lint or quality gates.
 - Run relevant run_checks, diagnose root causes, fix and retest. Audit the final diff for regressions and incomplete states.
@@ -1388,7 +1398,10 @@ def active_tools(report: dict | None = None) -> list[dict]:
     # searches/inspections from consuming turns before a plan exists.
     has_plan = isinstance(report, dict) and isinstance(report.get("plan"), list) and bool(report["plan"])
     if not has_plan:
-        unavailable.update({"search_open_source", "inspect_open_source", "read_open_source_file"})
+        unavailable.update({
+            "search_open_source", "inspect_open_source", "read_open_source_file",
+            "write_file", "edit_file", "run_check", "run_checks",
+        })
     if SEARCH_CALLS >= MAX_SEARCH_CALLS:
         unavailable.add("search_open_source")
     if REPO_INSPECTIONS >= MAX_REPO_INSPECTIONS:
@@ -1417,37 +1430,19 @@ def active_tools(report: dict | None = None) -> list[dict]:
     # One-coordinator architecture: specialist workers are never exposed.
     unavailable.add("run_workers")
 
-    # Hide final verification checks until this iteration has a source edit.
-    # Baseline build/e2e/bundle checks remain available during discovery.
+    # Validation before implementation is a quota trap. Hide every check until
+    # a real source edit exists; stale or hallucinated calls are safely deferred.
     source_edit_available = WRITE_COUNT > 0 or bool(
         isinstance(report, dict) and report.get("changed")
     )
+    if not source_edit_available:
+        unavailable.update({"run_check", "run_checks"})
     available = []
     for item in TOOLS:
         if (not isinstance(item, dict) or not isinstance(item.get("function"), dict)
                 or item["function"].get("name") in unavailable):
             continue
-        tool = json.loads(json.dumps(item))
-        function = tool["function"]
-        if not source_edit_available and function.get("name") == "run_check":
-            function["parameters"]["properties"]["name"]["enum"] = [
-                name for name in function["parameters"]["properties"]["name"]["enum"]
-                if name not in {"doctor", "diff"}
-            ]
-            function["description"] = (
-                "Run baseline checks: build, e2e or bundle. Doctor and diff "
-                "become available only after a source edit."
-            )
-        elif not source_edit_available and function.get("name") == "run_checks":
-            function["parameters"]["properties"]["names"]["items"]["enum"] = [
-                name for name in function["parameters"]["properties"]["names"]["items"]["enum"]
-                if name not in {"doctor", "diff"}
-            ]
-            function["description"] = (
-                "Run baseline checks: build, e2e or bundle. Doctor and diff "
-                "become available only after a source edit."
-            )
-        available.append(tool)
+        available.append(json.loads(json.dumps(item)))
     return available
 
 
@@ -2691,16 +2686,21 @@ def main() -> int:
                         for key, value in args.items()
                         if key in {"name", "names"}
                     }
-                    if (name in {"run_check", "run_checks"}
-                            and repeated_successful_check_count(
-                                report.get("tool_history", []), name, safe_check_input
-                            ) >= 1):
+                    has_source_edit = WRITE_COUNT > 0 or bool(report.get("changed"))
+                    if should_block_repeated_successful_check(name, safe_check_input):
                         repeat_guard_blocked = True
                         raise ValueError(
                             "This exact validation call already succeeded without an intervening source edit. "
                             "Do not repeat it; inspect the result, implement a meaningful change, or finish with a justified no-change reason."
                         )
-                    if name == "list_files":
+                    if name in {"run_check", "run_checks"} and not has_source_edit:
+                        output = {
+                            "check": "deferred",
+                            "success": True,
+                            "skipped": True,
+                            "output": "Validation is deferred until after the first real source edit. Create the plan and implement first.",
+                        }
+                    elif name == "list_files":
                         output = list_files(args)
                     elif name == "read_files":
                         output = read_files(args)
@@ -2777,6 +2777,8 @@ def main() -> int:
                 if repeat_guard_blocked:
                     history_item["repeat_blocked"] = True
                     report["repeat_check_blocked"] = True
+                if output.get("skipped") is True:
+                    history_item["skipped"] = True
                 report["github_cache"] = {"hits": GITHUB_CACHE_HITS, "misses": GITHUB_CACHE_MISSES}
                 if not failed and name in {"read_file", "read_files"}:
                     file_items = [output] if name == "read_file" else output.get("files", [])
@@ -2826,13 +2828,17 @@ def main() -> int:
                     last_tool_error_signature = None
                     consecutive_tool_errors = 0
                 TOOL_HISTORY.append(history_item)
+                report["tool_history"] = TOOL_HISTORY[-36:]
                 tool_counts = report.setdefault("tool_counts_by_name", {})
                 tool_counts[name] = int(tool_counts.get(name, 0)) + 1
                 if name == "set_plan":
                     report["set_plan_calls"] = int(report.get("set_plan_calls", 0)) + 1
                 if name in {"set_plan", "update_plan"}:
                     report["plan_update_calls"] = int(report.get("plan_update_calls", 0)) + 1
-                phase_target = phase_for_tool(report.get("phase_state"), name or "", not failed, output)
+                phase_target = (
+                    None if output.get("skipped") else
+                    phase_for_tool(report.get("phase_state"), name or "", not failed, output)
+                )
                 if phase_target:
                     report["phase_state"] = transition_phase(
                         report.get("phase_state"), phase_target,
