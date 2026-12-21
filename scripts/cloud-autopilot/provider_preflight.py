@@ -18,7 +18,6 @@ API_BASE = "https://api.cloudflare.com/client/v4"
 DEFAULT_MODEL_ID = "@cf/zai-org/glm-4.7-flash"
 # Ordered, function-calling-capable Workers AI fallbacks. Every candidate is
 # verified against the live account catalog before it can be selected.
-DEFAULT_MODEL_FALLBACKS = ("@cf/qwen/qwen3.8-27b",)
 MAX_ACCOUNTS = 9
 ACCOUNT_ID_PATTERN = re.compile(r"^[0-9a-fA-F]{32}$")
 
@@ -123,17 +122,11 @@ def verify_account(
 
 
 def model_candidates(environ: Mapping[str, str]) -> list[str]:
-    """Return unique, syntactically valid models in operator-preferred order."""
+    """Return the single configured model; model fallback is not implemented by the runner."""
     preferred = str(environ.get("NERITH_MODEL", DEFAULT_MODEL_ID)).strip() or DEFAULT_MODEL_ID
-    configured = str(environ.get("NERITH_MODEL_FALLBACKS", "")).strip()
-    fallbacks = [item.strip() for item in configured.split(",") if item.strip()] if configured else list(DEFAULT_MODEL_FALLBACKS)
-    result: list[str] = []
-    for model_id in [preferred, *fallbacks]:
-        if not re.fullmatch(r"@cf/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", model_id):
-            raise ValueError("A configured Workers AI model ID is invalid.")
-        if model_id not in result:
-            result.append(model_id)
-    return result
+    if not re.fullmatch(r"@cf/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", preferred):
+        raise ValueError("A configured Workers AI model ID is invalid.")
+    return [preferred]
 
 
 def select_model(
