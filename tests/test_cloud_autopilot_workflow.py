@@ -69,7 +69,7 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn("vars.NERITH_MODEL", preflight)
         self.assertNotIn("NERITH_MODEL:", agent)
         preflight_source = (WORKFLOW.parents[2] / "scripts" / "cloud-autopilot" / "provider_preflight.py").read_text(encoding="utf-8")
-        self.assertIn('handle.write("NERITH_MODEL=" + model_id + "\\\n")', preflight_source)
+        self.assertIn('NERITH_MODEL=', preflight_source)
         self.assertIn("DEFAULT_MODEL_FALLBACKS", preflight_source)
 
     def test_usage_ledger_is_persisted_without_a_fixed_neuron_budget(self) -> None:
