@@ -515,7 +515,7 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         )
         self.assertEqual(count, 1)
 
-    def test_post_plan_successful_validation_requires_an_edit_before_next_check(self) -> None:
+    def test_post_plan_validation_does_not_consume_focused_discovery_read(self) -> None:
         plan = {"plan": [{"step": "Implement a verified fix"}], "post_plan_read_only_tools": 0}
         tools_before = {
             item["function"]["name"]
@@ -524,14 +524,21 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         }
         self.assertIn("run_check", tools_before)
         self.assertIn("run_checks", tools_before)
+        self.assertIn("run_check", agent.READ_ONLY_PROGRESS_TOOLS)
+        self.assertNotIn("run_check", agent.DISCOVERY_PROGRESS_TOOLS)
+
+        # One focused read batch still closes further discovery, but must not
+        # remove the bounded validation tools from the coordinator.
         plan["post_plan_read_only_tools"] = 1
         tools_after = {
             item["function"]["name"]
             for item in agent.active_tools(plan)
             if isinstance(item, dict) and isinstance(item.get("function"), dict)
         }
-        self.assertNotIn("run_check", tools_after)
-        self.assertNotIn("run_checks", tools_after)
+        self.assertNotIn("read_file", tools_after)
+        self.assertNotIn("read_files", tools_after)
+        self.assertIn("run_check", tools_after)
+        self.assertIn("run_checks", tools_after)
 
     def test_write_invalidates_cached_file_content(self) -> None:
         path = agent.ROOT / "src" / "cached.ts"
