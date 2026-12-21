@@ -313,8 +313,10 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
 class CloudAutopilotControlPlaneTests(unittest.TestCase):
     def test_autopilot_can_edit_only_its_control_plane_not_its_safety_tests(self) -> None:
         agent = (WORKFLOW.parents[2] / "scripts" / "cloud-autopilot" / "agent.py").read_text(encoding="utf-8")
-        self.assertIn('ALLOWED_ROOTS = ("src", "tests", "docs", "scripts/cloud-autopilot")', agent)
-        self.assertIn('ALLOWED_FILES = frozenset({".github/workflows/cloud-autopilot.yml"})', agent)
+        self.assertIn('READ_ALLOWED_ROOTS = ("src", "src-tauri", "tests", "docs", "scripts", "public")', agent)
+        self.assertIn('WRITE_ALLOWED_ROOTS = ("src", "tests", "docs", "scripts/cloud-autopilot")', agent)
+        self.assertIn('WRITE_ALLOWED_FILES = frozenset({".github/workflows/cloud-autopilot.yml"})', agent)
+        self.assertIn('".github/workflows/autopilot-pr-merge.yml"', agent)
         self.assertIn('rel.name.startswith("test_cloud_autopilot_")', agent)
         self.assertIn('unavailable.add("run_workers")', agent)
         self.assertIn("Use one coordinator only.", agent)
