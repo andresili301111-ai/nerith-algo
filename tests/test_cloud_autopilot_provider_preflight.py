@@ -214,9 +214,9 @@ class ProviderPreflightTests(unittest.TestCase):
             })
             self.assertEqual(
                 env_path.read_text(encoding="utf-8"),
-                f"NERITH_PROVIDER_VALID_ACCOUNT_IDS={ACCOUNT_ID}\n",
+                f"NERITH_PROVIDER_VALID_ACCOUNT_IDS={ACCOUNT_ID}\nNERITH_MODEL={MODEL}\n",
             )
-            self.assertEqual(output_path.read_text(encoding="utf-8"), "verified_account_count=1\n")
+            self.assertEqual(output_path.read_text(encoding="utf-8"), f"verified_account_count=1\nselected_model={MODEL}\n")
             self.assertNotIn(TOKEN, env_path.read_text(encoding="utf-8"))
 
 
