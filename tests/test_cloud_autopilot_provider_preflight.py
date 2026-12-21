@@ -100,14 +100,12 @@ class ProviderPreflightTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(reason, "configured_model_id_is_invalid")
 
-    def test_model_candidates_prioritize_configured_model_and_deduplicate_fallbacks(self):
+    def test_model_candidates_returns_only_the_configured_model(self):
         candidates = model_candidates({
             "NERITH_MODEL": MODEL,
-            "NERITH_MODEL_FALLBACKS": "@cf/qwen/qwen3.8-27b,@cf/zai-org/glm-5.3," + MODEL,
+            "NERITH_MODEL_FALLBACKS": "@cf/qwen/qwen3.8-27b",
         })
-        self.assertEqual(candidates, [
-            MODEL, "@cf/qwen/qwen3.8-27b", "@cf/zai-org/glm-5.3",
-        ])
+        self.assertEqual(candidates, [MODEL])
 
     def test_model_candidates_reject_invalid_ids(self):
         with self.assertRaisesRegex(ValueError, "model ID is invalid"):
