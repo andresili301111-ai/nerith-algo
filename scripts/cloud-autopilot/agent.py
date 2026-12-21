@@ -104,6 +104,15 @@ def _check_names(tool_name: str, tool_input: dict) -> set[str]:
     return set()
 
 
+def source_write_changed(tool_name: str, failed: bool, write_count_before: int, write_count_after: int) -> bool:
+    """Only a real successful source write resets the validation repeat guard."""
+    return (
+        tool_name in WRITE_PROGRESS_TOOLS
+        and not failed
+        and write_count_after > write_count_before
+    )
+
+
 def repeated_successful_check_count(history: list, tool_name: str, tool_input: dict) -> int:
     """Count checks already passed since the last successful source edit.
 
@@ -118,7 +127,10 @@ def repeated_successful_check_count(history: list, tool_name: str, tool_input: d
     for item in reversed(history):
         if not isinstance(item, dict):
             continue
-        if item.get("tool") in WRITE_PROGRESS_TOOLS and item.get("source_changed") is True:
+        # Older checkpoints predate source_changed; treat their successful
+        # write records as progress so they can resume without false blocking.
+        if (item.get("tool") in WRITE_PROGRESS_TOOLS and item.get("success") is True
+                and item.get("source_changed", True) is True):
             break
         if item.get("success") is not True and item.get("repeat_blocked") is not True:
             continue
@@ -2601,6 +2613,7 @@ def main() -> int:
                 error_type = None
                 error_message = None
                 repeat_guard_blocked = False
+                write_count_before_tool = WRITE_COUNT
                 try:
                     args = _strict_json_loads(call["function"].get("arguments") or "{}")
                     if not isinstance(args, dict):
@@ -2688,9 +2701,8 @@ def main() -> int:
                 safe_input = {key: (str(value)[:180] if isinstance(value, str) else value)
                               for key, value in args.items()
                               if key in {"path", "name", "query", "full_name", "names"}}
-                source_changed = (
-                    name in WRITE_PROGRESS_TOOLS and not failed
-                    and WRITE_COUNT > session_start_writes
+                source_changed = source_write_changed(
+                    name, failed, write_count_before_tool, WRITE_COUNT
                 )
                 history_item = {
                     "tool": name, "input": safe_input, "success": not failed,
