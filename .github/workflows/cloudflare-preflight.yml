@@ -1,0 +1,51 @@
+name: NERITH Cloudflare Preflight
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nerith-cloudflare-preflight
+  cancel-in-progress: false
+
+jobs:
+  verify-provider:
+    name: Verify Cloudflare model access (no inference)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Check Cloudflare tokens and model catalog
+        env:
+          CF_ACCOUNT_1_ID: ${{ secrets.CF_ACCOUNT_1_ID }}
+          CF_ACCOUNT_1_TOKEN: ${{ secrets.CF_ACCOUNT_1_TOKEN }}
+          CF_ACCOUNT_2_ID: ${{ secrets.CF_ACCOUNT_2_ID }}
+          CF_ACCOUNT_2_TOKEN: ${{ secrets.CF_ACCOUNT_2_TOKEN }}
+          CF_ACCOUNT_3_ID: ${{ secrets.CF_ACCOUNT_3_ID }}
+          CF_ACCOUNT_3_TOKEN: ${{ secrets.CF_ACCOUNT_3_TOKEN }}
+          CF_ACCOUNT_4_ID: ${{ secrets.CF_ACCOUNT_4_ID }}
+          CF_ACCOUNT_4_TOKEN: ${{ secrets.CF_ACCOUNT_4_TOKEN }}
+          CF_ACCOUNT_5_ID: ${{ secrets.CF_ACCOUNT_5_ID }}
+          CF_ACCOUNT_5_TOKEN: ${{ secrets.CF_ACCOUNT_5_TOKEN }}
+          CF_ACCOUNT_6_ID: ${{ secrets.CF_ACCOUNT_6_ID }}
+          CF_ACCOUNT_6_TOKEN: ${{ secrets.CF_ACCOUNT_6_TOKEN }}
+          CF_ACCOUNT_7_ID: ${{ secrets.CF_ACCOUNT_7_ID }}
+          CF_ACCOUNT_7_TOKEN: ${{ secrets.CF_ACCOUNT_7_TOKEN }}
+          CF_ACCOUNT_8_ID: ${{ secrets.CF_ACCOUNT_8_ID }}
+          CF_ACCOUNT_8_TOKEN: ${{ secrets.CF_ACCOUNT_8_TOKEN }}
+          CF_ACCOUNT_9_ID: ${{ secrets.CF_ACCOUNT_9_ID }}
+          CF_ACCOUNT_9_TOKEN: ${{ secrets.CF_ACCOUNT_9_TOKEN }}
+          NERITH_MODEL: ${{ vars.NERITH_MODEL || '@cf/zai-org/glm-4.7-flash' }}
+        run: python3 -B scripts/cloud-autopilot/provider_preflight.py
