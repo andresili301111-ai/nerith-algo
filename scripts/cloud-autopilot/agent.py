@@ -185,6 +185,7 @@ MAX_DISCOVERY_ENTRIES = 15_000
 MAX_FILE_BYTES = 200_000
 MAX_WRITE_BYTES = 220_000
 MAX_TOTAL_CONTEXT = 500_000
+MAX_INVENTORY_BYTES = 2_000_000
 MAX_READ_FILES_RESPONSE_BYTES = 100_000
 TARGET_PROMPT_CHARS = 64_000  # lower repeated prompt cost without discarding the latest complete tool cycle
 MAX_WRITES = 8
@@ -375,7 +376,7 @@ def list_files(_args: dict) -> dict:
         for path in base.rglob("*"):
             visited_entries += 1
             if (visited_entries > MAX_DISCOVERY_ENTRIES
-                    or len(found) >= MAX_FILES or total >= MAX_TOTAL_CONTEXT):
+                    or len(found) >= MAX_FILES or total >= MAX_INVENTORY_BYTES):
                 return {"files": found, "truncated": True, "total_bytes": total}
             if not path.is_file() or path.is_symlink():
                 continue
@@ -399,7 +400,7 @@ def list_files(_args: dict) -> dict:
                 size = path.stat().st_size
             except OSError:
                 continue
-            if size > MAX_FILE_BYTES or total + size > MAX_TOTAL_CONTEXT:
+            if size > MAX_FILE_BYTES or total + size > MAX_INVENTORY_BYTES:
                 continue
             found.append(rel.as_posix())
             total += size
@@ -410,12 +411,12 @@ def list_files(_args: dict) -> dict:
                 size = path.stat().st_size
             except OSError:
                 continue
-            if size <= MAX_FILE_BYTES and total + size <= MAX_TOTAL_CONTEXT:
+            if size <= MAX_FILE_BYTES and total + size <= MAX_INVENTORY_BYTES:
                 found.append(relative)
                 total += size
     return {
         "files": found,
-        "truncated": len(found) >= MAX_FILES or total >= MAX_TOTAL_CONTEXT
+        "truncated": len(found) >= MAX_FILES or total >= MAX_INVENTORY_BYTES
                     or visited_entries >= MAX_DISCOVERY_ENTRIES,
         "total_bytes": total,
     }
