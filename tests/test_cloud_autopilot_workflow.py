@@ -290,9 +290,7 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn('git fetch --no-tags --unshallow origin main', restore)
         self.assertLess(restore.index('--unshallow origin main'), restore.index('git merge-base --is-ancestor'))
 
-if __name__ == "__main__":
-    unittest.main()
-
+class CloudAutopilotControlPlaneTests(unittest.TestCase):
     def test_autopilot_can_edit_only_its_control_plane_not_its_safety_tests(self) -> None:
         agent = (WORKFLOW.parents[2] / "scripts" / "cloud-autopilot" / "agent.py").read_text(encoding="utf-8")
         self.assertIn('ALLOWED_ROOTS = ("src", "tests", "docs", "scripts/cloud-autopilot")', agent)
@@ -317,3 +315,6 @@ if __name__ == "__main__":
         self.assertIn("main does not contain the confirmed merge commit", merge_workflow)
         self.assertIn("actions: write", merge_workflow)
         self.assertIn("autopilot-pr-merge.yml", WORKFLOW.read_text(encoding="utf-8"))
+
+if __name__ == "__main__":
+    unittest.main()
