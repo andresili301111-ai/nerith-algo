@@ -336,6 +336,9 @@ class CloudAutopilotControlPlaneTests(unittest.TestCase):
         self.assertIn("actions: read", schedule_gate)
         self.assertIn("contents: read", schedule_gate)
         self.assertIn("autopilot-pr-merge.yml", workflow)
+        native_workflow = (WORKFLOW.parent / "native-ide.yml").read_text(encoding="utf-8")
+        self.assertIn("workflow_dispatch:", native_workflow)
+        self.assertIn('echo "required=true" >> "$GITHUB_OUTPUT"', native_workflow)
 
 if __name__ == "__main__":
     unittest.main()
