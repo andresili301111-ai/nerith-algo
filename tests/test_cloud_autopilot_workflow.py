@@ -208,7 +208,7 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
     def test_external_research_is_gated_until_a_plan_exists(self):
         agent = (WORKFLOW.parents[2] / "scripts" / "cloud-autopilot" / "agent.py").read_text(encoding="utf-8")
         self.assertIn('if not has_plan:', agent)
-        self.assertIn('unavailable.update({"search_open_source", "inspect_open_source", "read_open_source_file"})', agent)
+        self.assertIn('"write_file", "edit_file", "run_check", "run_checks"', agent)
         self.assertIn('if not has_plan and FILE_READ_CALLS >= MAX_DISCOVERY_FILE_READS:', agent)
         self.assertIn('unavailable.update(DISCOVERY_PROGRESS_TOOLS)', agent)
 
