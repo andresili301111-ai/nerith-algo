@@ -766,7 +766,7 @@ class DurableAutopilotStateTests(unittest.TestCase):
                          captured["assignments"][1]["task_id"].split("-worker-")[0])
         self.assertEqual(result["parent_plan_task_id"], "T1")
 
-    def test_worker_tool_is_disabled_by_default_and_requires_explicit_opt_in(self) -> None:
+    def test_worker_tool_remains_disabled_for_single_coordinator_architecture(self) -> None:
         def tool_names():
             return {
                 item["function"]["name"] for item in agent.active_tools()
@@ -776,7 +776,7 @@ class DurableAutopilotStateTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {}, clear=True):
             self.assertNotIn("run_workers", tool_names())
         with mock.patch.dict(os.environ, {"NERITH_SWARM_ENABLED": "true"}):
-            self.assertIn("run_workers", tool_names())
+            self.assertNotIn("run_workers", tool_names())
         with mock.patch.dict(os.environ, {"NERITH_SWARM_ENABLED": "false"}):
             self.assertNotIn("run_workers", tool_names())
 
