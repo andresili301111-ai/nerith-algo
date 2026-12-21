@@ -66,16 +66,17 @@ jobs:
             else
               mkdir -p "$RUNNER_TEMP/nerith-schedule-checkpoint"
               if ! gh run download "$PREVIOUS_RUN_ID" --repo "$GITHUB_REPOSITORY" --name nerith-autopilot-checkpoint --dir "$RUNNER_TEMP/nerith-schedule-checkpoint" >/dev/null 2>&1; then
-                echo "Checkpoint download failed; starting a fresh cycle."
-                SHOULD_RUN=true
+                echo "::warning::Checkpoint download failed; pausing the scheduled run to avoid losing unfinished work."
+                SHOULD_RUN=false
               elif [ ! -s "$RUNNER_TEMP/nerith-schedule-checkpoint/checkpoint.json" ]; then
                 echo "No pending checkpoint state; starting a fresh cycle."
                 # A consumed marker or an empty artifact is not resumable work.
                 SHOULD_RUN=true
               else
-                # Reject malformed/consumed checkpoints before the expensive job
-                # installs dependencies or performs provider preflight.
-                if ! python3 - "$RUNNER_TEMP/nerith-schedule-checkpoint/checkpoint.json" <<'PY'
+                # A malformed or terminal checkpoint is a stop condition, not
+                # permission to start another billable run. Manual execute can
+                # still start fresh after the user reviews the failure.
+                if ! CHECKPOINT_STATE="$(python3 - "$RUNNER_TEMP/nerith-schedule-checkpoint/checkpoint.json" <<'PY'
           import json
           import sys
 
@@ -95,12 +96,24 @@ jobs:
               )
           except (OSError, ValueError, TypeError, AttributeError):
               valid = False
+              report = {}
 
           if not valid:
               raise SystemExit("Checkpoint is malformed or has no resumable conversation state.")
+          if report.get("status") in {"no_progress_loop", "tool_error_loop", "error", "finished"}:
+              print("terminal")
+          else:
+              print("resumable")
           PY
-                then
+                )"; then
+                  SHOULD_RUN=false
+                  echo "::warning::Malformed checkpoint; scheduled execution paused for manual review."
+                elif [ "$CHECKPOINT_STATE" = "terminal" ]; then
+                  SHOULD_RUN=false
+                  echo "::warning::Terminal checkpoint detected; scheduled execution paused. Use manual execute after reviewing the failure."
+                else
                   SHOULD_RUN=true
+                  echo "Valid resumable checkpoint found; scheduled execution will resume it."
                 fi
               fi
             fi
