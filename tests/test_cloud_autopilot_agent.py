@@ -1309,10 +1309,6 @@ class DurableAutopilotStateTests(unittest.TestCase):
         self.assertNotEqual(estimate, provider_value)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class CloudAutopilotRepeatedCheckGuardTests(unittest.TestCase):
     def test_identical_successful_check_is_detected_until_another_action(self) -> None:
         history = [
@@ -1376,3 +1372,6 @@ class CloudAutopilotMaintenanceScopeTests(unittest.TestCase):
     def test_self_maintenance_file_limits_cover_agent_source(self) -> None:
         self.assertGreaterEqual(agent.MAX_FILE_BYTES, 180_000)
         self.assertGreaterEqual(agent.MAX_WRITE_BYTES, 180_000)
+
+if __name__ == "__main__":
+    unittest.main()
