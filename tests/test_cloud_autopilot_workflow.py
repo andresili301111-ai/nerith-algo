@@ -277,6 +277,16 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertNotIn("steps.restore.outputs.restored", marker)
         self.assertIn("name: nerith-autopilot-checkpoint", marker)
 
+    def test_invalid_automatic_checkpoint_falls_back_to_fresh_cycle(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        restore = workflow.split(
+            "- name: Restore a previous quota checkpoint", 1
+        )[1].split("- name: Run Cloud Autopilot", 1)[0]
+        self.assertIn("from durable_state import validate_checkpoint", restore)
+        self.assertIn("validate_checkpoint(payload, expected_version=1)", restore)
+        self.assertIn("Ignoring malformed automatic checkpoint; starting a fresh engineering cycle.", restore)
+        self.assertIn("The explicitly selected checkpoint is invalid; refusing unsafe resume.", restore)
+
     def test_checkpoint_ancestry_checks_unshallow_main_history(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
         safe = workflow.split("  safe-preflight:", 1)[1].split(
