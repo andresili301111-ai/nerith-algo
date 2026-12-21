@@ -33,6 +33,28 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         )
 
 
+    def test_scheduled_checkpoint_gate_runs_before_expensive_setup(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        preflight = workflow.split("  schedule-preflight:", 1)[1].split(
+            "  autonomous-engineering:", 1
+        )[0]
+        engineering = workflow.split("  autonomous-engineering:", 1)[1]
+        self.assertIn("should_run: ${{ steps.gate.outputs.should_run }}", preflight)
+        self.assertIn('if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then', preflight)
+        self.assertIn('gh run download "$PREVIOUS_RUN_ID"', preflight)
+        self.assertIn('! -s "$RUNNER_TEMP/nerith-schedule-checkpoint/checkpoint.json"', preflight)
+        self.assertIn("needs: schedule-preflight", engineering)
+        self.assertIn("if: needs.schedule-preflight.outputs.should_run == 'true'", engineering)
+        for expensive in (
+            "actions/checkout@",
+            "actions/setup-python@",
+            "actions/setup-node@",
+            "npm ci",
+            "playwright install",
+            "provider_preflight.py",
+        ):
+            self.assertNotIn(expensive, preflight)
+
     def test_scheduled_run_skips_fresh_cycles_without_a_restored_checkpoint(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
         agent_step = workflow.split(
