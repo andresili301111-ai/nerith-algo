@@ -544,6 +544,9 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         self.assertEqual(count, 5)
 
     def test_post_plan_validation_waits_for_a_real_source_edit(self) -> None:
+        previous_write_count = agent.WRITE_COUNT
+        agent.WRITE_COUNT = 0
+        self.addCleanup(setattr, agent, "WRITE_COUNT", previous_write_count)
         plan = {"plan": [{"step": "Implement a verified fix"}], "post_plan_read_only_tools": 0}
         self.assertNotIn(
             "run_check", {item["function"]["name"] for item in agent.active_tools(plan)}
