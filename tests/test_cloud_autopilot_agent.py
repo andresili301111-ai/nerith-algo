@@ -447,7 +447,7 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         self.assertEqual(run_checks_after_write, ["doctor", "build", "e2e", "bundle", "diff"])
 
     def test_resumed_source_changes_unlock_doctor_without_session_writes(self) -> None:
-        tools = {item["function"]["name"]: item for item in agent.active_tools({"changed": ["src/fix.ts"]})}
+        tools = {item["function"]["name"]: item for item in agent.active_tools({"plan": [{"id": "T1", "description": "Resume verified fix"}], "changed": ["src/fix.ts"]})}
         run_check = tools["run_check"]["function"]["parameters"]["properties"]["name"]["enum"]
         self.assertIn("doctor", run_check)
         self.assertIn("diff", run_check)
