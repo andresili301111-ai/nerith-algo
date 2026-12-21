@@ -266,6 +266,29 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn("resuming conversation on a fresh branch", restore)
         self.assertIn('echo "restored=true" >> "$GITHUB_OUTPUT"', restore)
 
+    def test_squash_merged_checkpoint_branch_resumes_only_unfinished_patch(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        restore = workflow.split(
+            "- name: Restore a previous quota checkpoint", 1
+        )[1].split("- name: Run Cloud Autopilot", 1)[0]
+        self.assertIn(
+            'pulls?state=closed&head=$GITHUB_REPOSITORY:$RESUME_BRANCH',
+            restore,
+        )
+        self.assertIn('if [ -n "$MERGED_PR_NUMBER" ]; then', restore)
+        self.assertIn('RESUME_BRANCH=""', restore)
+        self.assertIn("Checkpoint branch was merged in PR", restore)
+        self.assertIn("git ref/heads/main", restore)
+        run_step = workflow.split("- name: Run Cloud Autopilot", 1)[1]
+        self.assertIn(
+            'RESUME_PATCH="$RUNNER_TEMP/nerith-resume/changes.patch"',
+            run_step,
+        )
+        self.assertIn(
+            'git merge-base --is-ancestor "$RESUME_HEAD_SHA" origin/main',
+            run_step,
+        )
+
     def test_missing_branch_with_unrestorable_changes_is_rejected(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
         restore = workflow.split(
