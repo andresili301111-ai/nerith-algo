@@ -1434,7 +1434,18 @@ class DurableAutopilotStateTests(unittest.TestCase):
         self.assertNotIn("run_workers", names)
         self.assertIn("read_files", names)
         self.assertIn("edit_file", names)
-        self.assertIn("run_checks", names)
+        # Validation stays unavailable until the agent has made a real source edit.
+        self.assertNotIn("run_check", names)
+        self.assertNotIn("run_checks", names)
+        after_edit = {
+            "plan": [{"id": "T1", "description": "Fix one real issue"}],
+            "changed": ["src/verified-fix.ts"],
+        }
+        verified_names = {
+            item["function"]["name"] for item in agent.active_tools(after_edit)
+        }
+        self.assertIn("run_check", verified_names)
+        self.assertIn("run_checks", verified_names)
         self.assertIn("finish", names)
 
     def test_active_tool_schemas_drop_only_exhausted_capabilities(self) -> None:
