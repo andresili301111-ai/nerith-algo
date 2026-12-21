@@ -68,10 +68,11 @@ def workflow_exit_code(status: str) -> int:
     return 1
 
 
-READ_ONLY_PROGRESS_TOOLS = frozenset({
+DISCOVERY_PROGRESS_TOOLS = frozenset({
     "read_file", "read_files", "list_files", "search_open_source",
-    "inspect_open_source", "read_open_source_file", "run_check", "run_checks",
+    "inspect_open_source", "read_open_source_file",
 })
+READ_ONLY_PROGRESS_TOOLS = DISCOVERY_PROGRESS_TOOLS | frozenset({"run_check", "run_checks"})
 WRITE_PROGRESS_TOOLS = frozenset({"write_file", "edit_file", "run_workers"})
 
 
@@ -1315,12 +1316,12 @@ def active_tools(report: dict | None = None) -> list[dict]:
     if not has_plan and FILE_READ_CALLS >= MAX_DISCOVERY_FILE_READS:
         # After the initial three project reads, planning is mandatory. Hide every
         # discovery capability (including list/research above) until set_plan exists.
-        unavailable.update(READ_ONLY_PROGRESS_TOOLS)
+        unavailable.update(DISCOVERY_PROGRESS_TOOLS)
     if isinstance(report, dict) and isinstance(report.get("plan"), list) and report["plan"]:
         post_plan_reads = report.get("post_plan_read_only_tools", 0)
         if (isinstance(post_plan_reads, int) and not isinstance(post_plan_reads, bool)
                 and post_plan_reads >= MAX_POST_PLAN_READ_ONLY_TOOLS):
-            unavailable.update(READ_ONLY_PROGRESS_TOOLS)
+            unavailable.update(DISCOVERY_PROGRESS_TOOLS)
     if WRITE_FILE_DISABLED:
         unavailable.add("write_file")
     if WRITE_COUNT >= MAX_WRITES or WRITTEN_BYTES >= MAX_TOTAL_WRITTEN:
@@ -2747,7 +2748,7 @@ def main() -> int:
                 )
                 report["consecutive_read_only_tools"] = consecutive_read_only_tools
                 if isinstance(report.get("plan"), list) and report["plan"]:
-                    if name in READ_ONLY_PROGRESS_TOOLS and not failed:
+                    if name in DISCOVERY_PROGRESS_TOOLS and not failed:
                         report["post_plan_read_only_tools"] = int(
                             report.get("post_plan_read_only_tools", 0) or 0
                         ) + 1
