@@ -321,6 +321,7 @@ class CloudAutopilotControlPlaneTests(unittest.TestCase):
             self.assertIn(required, merge_workflow)
         self.assertIn("expected_head_sha", merge_workflow)
         self.assertIn("reviewThreads(first:100)", merge_workflow)
+        self.assertIn("reviewDecision", merge_workflow)
         self.assertEqual(merge_workflow.count('item.get("created_at") or ""'), 2)
         self.assertNotIn('item.get("started_at") or ""', merge_workflow)
         self.assertIn("merge_method=squash", merge_workflow)
