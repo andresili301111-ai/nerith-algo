@@ -1527,6 +1527,54 @@ class CloudAutopilotRepeatedCheckGuardTests(unittest.TestCase):
             "run_check", {"check": "bundle", "success": True, "output": "ok"}
         ))
 
+    def test_legacy_checkpoint_repeated_check_is_migrated_and_hidden(self) -> None:
+        history = [
+            {"tool": "run_check", "input": {"name": "bundle"}, "success": True},
+            {"tool": "run_check", "input": {"name": "bundle"}, "success": True},
+        ]
+        payload = {
+            "version": agent.CHECKPOINT_VERSION,
+            "messages": [
+                {"role": "system", "content": "system"},
+                {"role": "user", "content": "continue the existing task"},
+            ],
+            "report": {
+                "model": agent.MODEL,
+                "status": "quota_exhausted",
+                "changed": [],
+                "tool_history": history,
+            },
+        }
+        original = agent.CHECKPOINT
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                checkpoint = Path(temp) / "checkpoint.json"
+                checkpoint.write_text(json.dumps(payload), encoding="utf-8")
+                agent.CHECKPOINT = checkpoint
+                _, restored = agent.load_checkpoint()
+        finally:
+            agent.CHECKPOINT = original
+        self.assertTrue(restored["repeat_check_blocked"])
+        names = {item["function"]["name"] for item in agent.active_tools(restored)}
+        self.assertNotIn("run_check", names)
+        self.assertNotIn("run_checks", names)
+
+    def test_repeat_block_is_cleared_only_after_a_real_source_edit(self) -> None:
+        report = {"repeat_check_blocked": True}
+        agent.update_validation_repeat_block(report, source_changed=False)
+        self.assertTrue(report["repeat_check_blocked"])
+        agent.update_validation_repeat_block(report, source_changed=True)
+        self.assertFalse(report["repeat_check_blocked"])
+
+    def test_repeated_check_recovery_hint_requires_implementation(self) -> None:
+        hint = agent.tool_recovery_hint(
+            "run_check",
+            "ValueError",
+            "This exact validation call already succeeded without an intervening source edit.",
+        )
+        self.assertIn("disabled until a real source edit", hint)
+        self.assertIn("engineering plan", hint)
+
     def test_ordinary_tool_error_remains_a_failure(self) -> None:
         self.assertTrue(agent.tool_result_failed("read_file", {"error": "not found"}))
         self.assertFalse(agent.tool_result_failed("write_file", {"path": "src/a.ts"}))
