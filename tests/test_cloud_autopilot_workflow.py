@@ -402,6 +402,8 @@ class CloudAutopilotControlPlaneTests(unittest.TestCase):
         self.assertIn("All six required checks succeeded", merge_workflow)
         self.assertNotIn('item.get("started_at") or ""', merge_workflow)
         self.assertIn("merge_method=squash", merge_workflow)
+        self.assertIn('if [[ "$HEAD_BRANCH" == nerith-autopilot/* ]]; then', merge_workflow)
+        self.assertIn("git/refs/heads/$HEAD_BRANCH", merge_workflow)
         self.assertIn("main does not contain the confirmed merge commit", merge_workflow)
         self.assertIn("actions: write", merge_workflow)
         self.assertIn("checks: read", merge_workflow)
