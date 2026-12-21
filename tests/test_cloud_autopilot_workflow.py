@@ -177,5 +177,39 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         )[0])
 
 
+    def test_clean_checkpoint_with_missing_branch_resumes_on_fresh_branch(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        restore = workflow.split(
+            "- name: Restore a previous quota checkpoint", 1
+        )[1].split("- name: Run Cloud Autopilot", 1)[0]
+        self.assertIn('BRANCH_AVAILABLE=false', restore)
+        self.assertIn('if [ ! -s "$RUNNER_TEMP/nerith-resume/changes.patch" ]', restore)
+        self.assertIn('git merge-base --is-ancestor "$RESUME_HEAD_SHA" origin/main', restore)
+        self.assertIn('changed = report.get("changed")', restore)
+        self.assertIn('if not isinstance(changed, list) or changed:', restore)
+        self.assertIn("resuming conversation on a fresh branch", restore)
+        self.assertIn('echo "restored=true" >> "$GITHUB_OUTPUT"', restore)
+
+    def test_missing_branch_with_unrestorable_changes_is_rejected(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        restore = workflow.split(
+            "- name: Restore a previous quota checkpoint", 1
+        )[1].split("- name: Run Cloud Autopilot", 1)[0]
+        self.assertIn('elif [ -n "$EXPLICIT_RESUME_RUN_ID" ]; then', restore)
+        self.assertIn("source state cannot be reconstructed", restore)
+        self.assertIn("Ignoring stale automatic checkpoint", restore)
+
+    def test_schedule_gate_validates_checkpoint_json_before_expensive_setup(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        preflight = workflow.split("  schedule-preflight:", 1)[1].split(
+            "  autonomous-engineering:", 1
+        )[0]
+        self.assertIn("python3 -", preflight)
+        self.assertIn('checkpoint.get("version") == 1', preflight)
+        self.assertIn('isinstance(messages, list)', preflight)
+        self.assertIn('isinstance(report.get("changed"), list)', preflight)
+        self.assertIn("Checkpoint is malformed or has no resumable conversation state.", preflight)
+
+
 if __name__ == "__main__":
     unittest.main()
