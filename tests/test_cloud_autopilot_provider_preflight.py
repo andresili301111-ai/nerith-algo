@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts" / "cloud-autopilot"))
-from provider_preflight import (AccountCredential, collect_accounts, model_candidates, select_model, verify_account, write_github_environment)
+from provider_preflight import (AccountCredential, collect_accounts, diagnose_account_catalog, model_candidates, select_model, verify_account, write_github_environment)
 
 MODEL = "@cf/zai-org/glm-4.7-flash"
 ACCOUNT_ID = "a" * 32
@@ -170,6 +170,49 @@ class ProviderPreflightTests(unittest.TestCase):
             verify_account(account, model_id=MODEL, request=catalog_missing),
             (False, "configured_workers_ai_model_not_available_for_account"),
         )
+
+
+    def test_diagnostics_distinguish_missing_catalog_permission(self):
+        def denied(path, token):
+            if path.endswith("/tokens/verify"):
+                return 200, {"success": True, "result": {"status": "active"}}
+            return 403, {"success": False, "errors": [{"code": 10000}]}
+
+        reason, models = diagnose_account_catalog(AccountCredential(4, ACCOUNT_ID, TOKEN), request=denied)
+        self.assertEqual(reason, "workers_ai_catalog_permission_missing")
+        self.assertEqual(models, [])
+
+    def test_diagnostics_list_visible_models_and_follow_catalog_pages(self):
+        calls = []
+        def catalog(path, token):
+            calls.append(path)
+            if path.endswith("/tokens/verify"):
+                return 200, {"success": True, "result": {"status": "active"}}
+            if "page=1" in path:
+                return 200, {
+                    "success": True,
+                    "result": [{"model_id": "@cf/vendor/model-a"}],
+                    "result_info": {"page": 1, "per_page": 1, "total_count": 2},
+                }
+            return 200, {
+                "success": True,
+                "result": [{"model_id": "@cf/vendor/model-b"}],
+                "result_info": {"page": 2, "per_page": 1, "total_count": 2},
+            }
+
+        reason, models = diagnose_account_catalog(AccountCredential(5, ACCOUNT_ID, TOKEN), request=catalog)
+        self.assertEqual(reason, "catalog_readable")
+        self.assertEqual(models, ["@cf/vendor/model-a", "@cf/vendor/model-b"])
+        self.assertTrue(any("page=2" in path for path in calls))
+        self.assertNotIn(TOKEN, repr((reason, models)))
+
+    def test_diagnostics_do_not_confuse_invalid_token_with_missing_model(self):
+        def invalid(path, token):
+            return 401, {"success": False}
+
+        reason, models = diagnose_account_catalog(AccountCredential(6, ACCOUNT_ID, TOKEN), request=invalid)
+        self.assertEqual(reason, "token_invalid_or_token_verify_permission_missing")
+        self.assertEqual(models, [])
 
     def test_model_candidates_prioritize_configured_model_and_deduplicate_fallbacks(self):
         candidates = model_candidates({
