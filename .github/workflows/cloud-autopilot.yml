@@ -411,7 +411,7 @@ jobs:
                   path = PurePosixPath(raw)
                   if (path.is_absolute() or ".." in path.parts or "\\" in raw or "\x00" in raw
                           or not (raw.startswith(("src/", "tests/", "docs/", "scripts/cloud-autopilot/"))
-                                  or raw == ".github/workflows/cloud-autopilot.yml"))):
+                                  or raw == ".github/workflows/cloud-autopilot.yml")):
                       raise SystemExit("Checkpoint patch contains a path outside the permitted source roots.")
               if patch.strip() and not paths:
                   raise SystemExit("Checkpoint patch has no verifiable permitted file paths.")
@@ -776,10 +776,10 @@ jobs:
               raise SystemExit("Agent did not finish its iteration cleanly.")
           reported = set(report.get("changed", []))
           actual = set(subprocess.check_output(
-              ["git", "diff", "--name-only", "--", "src", "tests", "docs"], text=True
+              ["git", "diff", "--name-only", "--", "src", "tests", "docs", "scripts/cloud-autopilot", ".github/workflows/cloud-autopilot.yml"], text=True
           ).splitlines())
           actual.update(subprocess.check_output(
-              ["git", "ls-files", "--others", "--exclude-standard", "--", "src", "tests", "docs"],
+              ["git", "ls-files", "--others", "--exclude-standard", "--", "src", "tests", "docs", "scripts/cloud-autopilot", ".github/workflows/cloud-autopilot.yml"],
               text=True,
           ).splitlines())
           if reported != actual:
@@ -1024,14 +1024,94 @@ jobs:
           timeout 55m gh pr checks "$PR_NUMBER" --repo "$REPOSITORY" --watch --required --interval 20
 
           EXPECTED_HEAD_SHA="$(gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json headRefOid --jq '.headRefOid')"
-          CURRENT_HEAD_SHA="$(gh api "repos/$REPOSITORY/branches/$BRANCH" --jq '.commit.sha')"
+          CURRENT_HEAD_SHA="$(git ls-remote origin "refs/heads/$BRANCH" | awk 'NR==1 {print $1}')"
           if [ "$EXPECTED_HEAD_SHA" != "$CURRENT_HEAD_SHA" ]; then
             echo "::error::PR head changed while checks were running; refusing to merge."
             exit 1
           fi
 
           PR_STATE="$(gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json state,isDraft,mergeable --jq '[.state,.isDraft,(.mergeable|tostring)] | @tsv')"
-          IFS=
+          STATE="$(printf '%s' "$PR_STATE" | cut -f1)"
+          IS_DRAFT="$(printf '%s' "$PR_STATE" | cut -f2)"
+          MERGEABLE="$(printf '%s' "$PR_STATE" | cut -f3)"
+          if [ "$STATE" != "OPEN" ] || [ "$IS_DRAFT" = "true" ] || [ "$MERGEABLE" != "true" ]; then
+            echo "::error::PR is not open, ready, and mergeable: $PR_STATE"
+            exit 1
+          fi
+
+          CHANGES_REQUESTED="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER/reviews" --jq '[.[] | select(.state == "CHANGES_REQUESTED")] | length')"
+          if [ "$CHANGES_REQUESTED" -gt 0 ]; then
+            echo "::error::A changes-requested review blocks automatic merge."
+            exit 1
+          fi
+
+          OWNER="${REPOSITORY%%/*}"
+          NAME="${REPOSITORY#*/}"
+          REVIEW_DATA="$(gh api graphql -f query='query($owner:String!, $name:String!, $number:Int!) { repository(owner:$owner, name:$name) { pullRequest(number:$number) { reviewThreads(first:100) { nodes { isResolved } pageInfo { hasNextPage } } } } }' -F owner="$OWNER" -F name="$NAME" -F number="$PR_NUMBER")"
+          UNRESOLVED="$(printf '%s' "$REVIEW_DATA" | jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved == false)] | length')"
+          MORE_THREADS="$(printf '%s' "$REVIEW_DATA" | jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage')"
+          if [ "$UNRESOLVED" -gt 0 ] || [ "$MORE_THREADS" = "true" ]; then
+            echo "::error::Unresolved or uninspected review threads block automatic merge."
+            exit 1
+          fi
+
+          MERGE_RESULT="$(gh api --method PUT "repos/$REPOSITORY/pulls/$PR_NUMBER/merge" -f sha="$EXPECTED_HEAD_SHA" -f merge_method=squash)"
+          if [ "$(printf '%s' "$MERGE_RESULT" | jq -r '.merged')" != "true" ]; then
+            echo "::error::GitHub did not confirm the squash merge: $MERGE_RESULT"
+            exit 1
+          fi
+          MERGE_SHA="$(printf '%s' "$MERGE_RESULT" | jq -r '.sha')"
+          echo "PR #$PR_NUMBER merged as $MERGE_SHA."
+
+          MAIN_SHA="$(gh api "repos/$REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          COMPARE_STATUS="$(gh api "repos/$REPOSITORY/compare/$MERGE_SHA...$MAIN_SHA" --jq '.status')"
+          if [ "$COMPARE_STATUS" != "ahead" ] && [ "$COMPARE_STATUS" != "identical" ]; then
+            echo "::error::main does not contain the confirmed merge commit."
+            exit 1
+          fi
+
+          # Post-merge validation is deterministic and does not call Cloudflare.
+          for workflow in ci.yml native-ide.yml security.yml; do
+            gh workflow run "$workflow" --repo "$REPOSITORY" --ref main
+          done
+          echo "Waiting for post-merge Doctor, Rust and security checks on main."
+          timeout 35m bash -c '
+            set -euo pipefail
+            repo="$1"; sha="$2"
+            deadline=$((SECONDS + 2100))
+            while [ "$SECONDS" -lt "$deadline" ]; do
+              checks="$(gh api "repos/$repo/commits/$sha/check-runs")"
+              state="$(printf "%s" "$checks" | python -c "
+          import json,sys
+          payload=json.load(sys.stdin)
+          required=[\"Doctor validation suite\", \"Rust workspace backend\", \"Scan repository for secrets\", \"Audit npm dependencies\"]
+          runs={}
+          for item in payload.get(\"check_runs\", []):
+              name=item.get(\"name\")
+              if name in required and (name not in runs or (item.get(\"started_at\") or \"\") > (runs[name].get(\"started_at\") or \"\")):
+                  runs[name]=item
+          if any(name not in runs for name in required):
+              print(\"pending\")
+          elif any(runs[name].get(\"status\") != \"completed\" for name in required):
+              print(\"pending\")
+          elif any(runs[name].get(\"conclusion\") != \"success\" for name in required):
+              print(\"failed\")
+          else:
+              print(\"success\")
+          ")"
+              if [ "$state" = "success" ]; then
+                echo "Post-merge checks passed for $sha."
+                exit 0
+              fi
+              if [ "$state" = "failed" ]; then
+                echo "::error::A required post-merge check failed on main."
+                exit 1
+              fi
+              sleep 20
+            done
+            echo "::error::Timed out waiting for post-merge checks."
+            exit 1
+          ' _ "$REPOSITORY" "$MAIN_SHA"
         if: always() && steps.agent.outputs.checkpoint_saved == 'true'
         env:
           NERITH_CHECKPOINT_PATH: ${{ runner.temp }}/nerith-autopilot-checkpoint.json
