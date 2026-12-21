@@ -2659,7 +2659,10 @@ def main() -> int:
                         if not output.get("unchanged") and output["path"] not in report["changed"]:
                             report["changed"].append(output["path"])
                     elif name == "run_workers":
-                        output = run_implementation_workers(args, report)
+                        raise ValueError(
+                            "Specialist workers are disabled by the single-coordinator policy; "
+                            "complete the task with the current agent."
+                        )
                     elif name == "set_plan":
                         output = set_plan(args, report)
                     elif name == "update_plan":
