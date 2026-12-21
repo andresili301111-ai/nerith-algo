@@ -91,22 +91,37 @@ def update_read_only_progress(
         return 0
     return current
 
-def repeated_successful_check_count(history: list, tool_name: str, tool_input: dict) -> int:
-    """Count identical successful check calls at the end of the tool history.
+def _check_names(tool_name: str, tool_input: dict) -> set[str]:
+    """Normalize single and batched validation calls to the same check names."""
+    if tool_name == "run_check":
+        name = tool_input.get("name")
+        return {name} if isinstance(name, str) else set()
+    if tool_name == "run_checks":
+        names = tool_input.get("names")
+        return {name for name in names if isinstance(name, str)} if isinstance(names, list) else set()
+    return set()
 
-    A source edit or any different action breaks the sequence, so a check can be
-    rerun after implementation/repair but cannot burn turns by repeating itself.
+
+def repeated_successful_check_count(history: list, tool_name: str, tool_input: dict) -> int:
+    """Count checks already passed since the last successful source edit.
+
+    Reads, planning calls, and other validations do not reset this guard. Both
+    single and batched check tools share the same check-name namespace. A
+    successful source write/edit is the only event that permits revalidation.
     """
-    if tool_name not in {"run_check", "run_checks"} or not isinstance(history, list):
+    requested = _check_names(tool_name, tool_input)
+    if not requested or not isinstance(history, list):
         return 0
     count = 0
     for item in reversed(history):
         if not isinstance(item, dict):
+            continue
+        if item.get("tool") in WRITE_PROGRESS_TOOLS and item.get("success") is True:
             break
-        if (item.get("tool") != tool_name or item.get("input") != tool_input
-                or not (item.get("success") is True or item.get("repeat_blocked") is True)):
-            break
-        count += 1
+        if item.get("success") is not True and item.get("repeat_blocked") is not True:
+            continue
+        previous = _check_names(item.get("tool"), item.get("input", {}))
+        count += len(requested & previous)
     return count
 
 
