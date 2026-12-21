@@ -491,29 +491,35 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         count = 0
         for _ in range(agent.MAX_CONSECUTIVE_READ_ONLY_TOOLS):
             count = agent.update_read_only_progress(
-                count, "read_file", False, write_count=0, session_start_writes=0,
+                count, "read_file", False, write_count=0, write_count_before_tool=0,
             )
         self.assertEqual(count, agent.MAX_CONSECUTIVE_READ_ONLY_TOOLS)
 
     def test_read_only_progress_guard_resets_only_after_a_successful_write(self) -> None:
         count = agent.update_read_only_progress(
-            5, "edit_file", False, write_count=1, session_start_writes=0,
+            5, "edit_file", False, write_count=1, write_count_before_tool=0,
         )
         self.assertEqual(count, 0)
         count = agent.update_read_only_progress(
-            5, "edit_file", True, write_count=0, session_start_writes=0,
+            5, "edit_file", True, write_count=0, write_count_before_tool=0,
         )
         self.assertEqual(count, 5)
 
-    def test_successful_validation_counts_as_read_only_progress_until_an_edit(self) -> None:
+    def test_successful_validation_counts_as_read_only_progress_after_an_edit(self) -> None:
         count = agent.update_read_only_progress(
-            0, "run_check", False, write_count=1, session_start_writes=0,
-        )
-        self.assertEqual(count, 0)
-        count = agent.update_read_only_progress(
-            0, "run_check", False, write_count=0, session_start_writes=0,
+            0, "run_check", False, write_count=1, write_count_before_tool=1,
         )
         self.assertEqual(count, 1)
+        count = agent.update_read_only_progress(
+            1, "edit_file", False, write_count=2, write_count_before_tool=1,
+        )
+        self.assertEqual(count, 0)
+
+    def test_no_op_write_does_not_reset_read_only_progress(self) -> None:
+        count = agent.update_read_only_progress(
+            5, "write_file", False, write_count=1, write_count_before_tool=1,
+        )
+        self.assertEqual(count, 5)
 
     def test_post_plan_validation_does_not_consume_focused_discovery_read(self) -> None:
         plan = {"plan": [{"step": "Implement a verified fix"}], "post_plan_read_only_tools": 0}
