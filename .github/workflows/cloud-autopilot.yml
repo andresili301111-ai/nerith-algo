@@ -995,13 +995,13 @@ jobs:
           retention-days: 7
 
       - name: Prepare consumed checkpoint marker
-        if: success() && steps.restore.outputs.restored == 'true' && steps.agent.outputs.checkpoint_saved != 'true'
+        if: success() && steps.agent.outputs.checkpoint_saved != 'true'
         run: |
           mkdir -p "$RUNNER_TEMP/nerith-consumed-checkpoint"
           printf '{"status":"consumed","completed_at":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$RUNNER_TEMP/nerith-consumed-checkpoint/consumed.json"
 
       - name: Upload consumed checkpoint marker
-        if: success() && steps.restore.outputs.restored == 'true' && steps.agent.outputs.checkpoint_saved != 'true'
+        if: success() && steps.agent.outputs.checkpoint_saved != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: nerith-autopilot-checkpoint
