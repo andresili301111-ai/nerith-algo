@@ -166,7 +166,7 @@ def model_candidates(environ: Mapping[str, str]) -> list[str]:
     return result
 
 
-def select_model(accounts: list[AccountCredential], candidates: list[str]) -> tuple[str | None, list[str], list[str]]:
+def select_model(accounts: list[AccountCredential], candidates: list[str], *, request: Callable[[str, str], tuple[int, dict[str, Any]]] = request_json) -> tuple[str | None, list[str], list[str]]:
     """Choose the preferred model with the broadest verified account failover pool."""
     best_model: str | None = None
     best_accounts: list[str] = []
@@ -175,7 +175,7 @@ def select_model(accounts: list[AccountCredential], candidates: list[str]) -> tu
         verified_ids: list[str] = []
         model_failures: list[str] = []
         for account in accounts:
-            valid, reason = verify_account(account, model_id=model_id)
+            valid, reason = verify_account(account, model_id=model_id, request=request)
             if valid:
                 verified_ids.append(account.account_id)
             else:
