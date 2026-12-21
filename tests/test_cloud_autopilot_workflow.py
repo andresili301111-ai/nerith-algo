@@ -110,10 +110,22 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn("github.event.inputs.mode || 'preflight'", workflow)
         self.assertIn("github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'", workflow)
 
-    def test_cloud_autopilot_changes_also_run_doctor_validation(self) -> None:
+    def test_cloud_only_changes_skip_web_doctor_but_keep_agent_tests(self) -> None:
         ci = CI_WORKFLOW.read_text(encoding="utf-8")
+        web_doctor = ci.split("  web-doctor:", 1)[1].split(
+            "  write-summary:", 1
+        )[0]
         self.assertIn(
-            "needs.detect-changes.outputs.web_app == 'true' || needs.detect-changes.outputs.cloud_agent == 'true'",
+            "if: needs.detect-changes.outputs.web_app == 'true'",
+            web_doctor,
+        )
+        self.assertNotIn("outputs.cloud_agent", web_doctor)
+        self.assertIn(
+            "if: needs.detect-changes.outputs.cloud_agent == 'true'",
+            ci,
+        )
+        self.assertIn(
+            "scripts/cloud-autopilot/*|tests/test_cloud_autopilot_*.py|.github/workflows/cloud-autopilot.yml|.github/workflows/ci.yml",
             ci,
         )
 
