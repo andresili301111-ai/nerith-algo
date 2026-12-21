@@ -1037,6 +1037,18 @@ class DurableAutopilotStateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Symlinks are blocked"):
             agent.safe_path("src/dangling")
 
+    def test_file_inventory_covers_the_full_read_only_repository_scope(self) -> None:
+        result = agent.list_files({})
+        files = set(result["files"])
+        self.assertFalse(result["truncated"])
+        self.assertGreaterEqual(result["total_bytes"], 1_000_000)
+        self.assertIn("src-tauri/Cargo.toml", files)
+        self.assertIn("package.json", files)
+        self.assertIn(".github/workflows/native-ide.yml", files)
+        self.assertIn(".github/workflows/autopilot-pr-merge.yml", files)
+        self.assertLessEqual(len(files), agent.MAX_FILES)
+        self.assertLessEqual(result["total_bytes"], agent.MAX_INVENTORY_BYTES)
+
     def test_file_listing_does_not_follow_symlinked_allowed_root(self) -> None:
         external = Path(self.temp_dir.name) / "external"
         external.mkdir()
