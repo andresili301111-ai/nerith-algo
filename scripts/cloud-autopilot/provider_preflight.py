@@ -10,7 +10,6 @@ import os
 import re
 import sys
 import urllib.error
-import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
@@ -123,98 +122,6 @@ def verify_account(
     return False, "token_not_active_or_not_verifiable"
 
 
-def diagnose_account_catalog(
-    account: AccountCredential,
-    *,
-    request: Callable[[str, str], tuple[int, dict[str, Any]]] = request_json,
-) -> tuple[str, list[str]]:
-    """Explain token/catalog access and return visible Workers AI model IDs."""
-    status, payload = request(f"/accounts/{account.account_id}/tokens/verify", account.token)
-    token_ok = status == 200 and _active_token(payload)
-    if not token_ok:
-        status, payload = request("/user/tokens/verify", account.token)
-        token_ok = status == 200 and _active_token(payload)
-    if not token_ok:
-        if status in (401, 403):
-            return "token_invalid_or_token_verify_permission_missing", []
-        if status == 0:
-            return "token_verification_network_error", []
-        return f"token_verification_http_{status}", []
-
-    def read_catalog(path_prefix: str) -> tuple[str, list[str]]:
-        found: list[str] = []
-        page = 1
-        total_pages = 1
-        while page <= total_pages and page <= 100:
-            status, response = request(
-                f"{path_prefix}?page={page}&per_page=100", account.token
-            )
-            if status != 200 or response.get("success") is not True:
-                if status == 403:
-                    return "workers_ai_catalog_permission_missing", []
-                if status == 401:
-                    return "catalog_request_unauthorized", []
-                if status == 0:
-                    return "catalog_network_error", []
-                errors = response.get("errors")
-                codes = [
-                    str(item.get("code")) for item in errors
-                    if isinstance(item, dict) and item.get("code") is not None
-                ] if isinstance(errors, list) else []
-                suffix = "_" + ",".join(codes[:3]) if codes else ""
-                return f"catalog_http_{status}{suffix}", []
-            result = response.get("result")
-            if not isinstance(result, list):
-                return "catalog_response_malformed", []
-            for item in result:
-                if isinstance(item, dict):
-                    model_id = item.get("model_id")
-                    if isinstance(model_id, str) and model_id.startswith("@cf/"):
-                        found.append(model_id)
-            info = response.get("result_info")
-            if isinstance(info, dict):
-                try:
-                    per_page = max(1, int(info.get("per_page", 100)))
-                    total_count = max(0, int(info.get("total_count", len(found))))
-                    total_pages = max(1, (total_count + per_page - 1) // per_page)
-                except (TypeError, ValueError):
-                    total_pages = page
-            else:
-                total_pages = page
-            page += 1
-        if page <= total_pages:
-            return "catalog_readable_truncated_after_10000_models", found
-        return "catalog_readable", found
-
-    account_catalog_path = f"/accounts/{account.account_id}/ai/models"
-    reason, models = read_catalog(account_catalog_path)
-    if reason != "catalog_readable":
-        return reason, models
-    if models:
-        return "account_catalog_readable", models
-
-    # Cloudflare also exposes the public Workers AI catalog independently of
-    # an account's priced/entitled catalog. Use it for model discovery only;
-    # candidate selection still requires the account-scoped model detail route.
-    reason, public_models = read_catalog("/ai/catalog/models")
-    if reason != "catalog_readable":
-        return f"account_catalog_empty; public_{reason}", public_models
-    return "account_catalog_empty; public_catalog_readable", public_models
-
-
-def diagnose_all_accounts(accounts: list[AccountCredential]) -> None:
-    """Print actionable per-slot diagnostics without exposing account IDs or tokens."""
-    print("Cloudflare preflight: detailed account diagnostics (metadata GET only):")
-    for account in accounts:
-        reason, models = diagnose_account_catalog(account)
-        print(f"  slot {account.slot}: {reason}; Workers AI models visible: {len(models)}")
-        if models:
-            preview = ", ".join(models[:20])
-            remainder = len(models) - min(len(models), 20)
-            if remainder:
-                preview += f", ... (+{remainder} more)"
-            print(f"    visible model IDs: {preview}")
-
 def model_candidates(environ: Mapping[str, str]) -> list[str]:
     """Return unique, syntactically valid models in operator-preferred order."""
     preferred = str(environ.get("NERITH_MODEL", DEFAULT_MODEL_ID)).strip() or DEFAULT_MODEL_ID
@@ -229,29 +136,31 @@ def model_candidates(environ: Mapping[str, str]) -> list[str]:
     return result
 
 
-def select_model(accounts: list[AccountCredential], candidates: list[str], *, request: Callable[[str, str], tuple[int, dict[str, Any]]] = request_json) -> tuple[str | None, list[str], list[str]]:
-    """Choose the first configured candidate and pass all active-token accounts to the agent."""
-    best_model: str | None = None
-    best_accounts: list[str] = []
+def select_model(
+    accounts: list[AccountCredential],
+    candidates: list[str],
+    *,
+    request: Callable[[str, str], tuple[int, dict[str, Any]]] = request_json,
+) -> tuple[str | None, list[str], list[str]]:
+    """Validate each account token once and leave model access to real inference."""
+    if not candidates:
+        return None, [], ["no_model_candidates_configured"]
+
+    model_id = candidates[0]
+    active_ids: list[str] = []
     failures: list[str] = []
-    for model_id in candidates:
-        verified_ids: list[str] = []
-        model_failures: list[str] = []
-        for account in accounts:
-            valid, reason = verify_account(account, model_id=model_id, request=request)
-            if valid:
-                verified_ids.append(account.account_id)
-            else:
-                model_failures.append(f"slot {account.slot}: {reason}")
-        print(
-            f"Cloudflare preflight: model {model_id} will be attempted with "
-            f"{len(verified_ids)}/{len(accounts)} active-token account(s)."
-        )
-        if len(verified_ids) > len(best_accounts):
-            best_model, best_accounts, failures = model_id, verified_ids, model_failures
-        if len(verified_ids) == len(accounts):
-            break
-    return best_model, best_accounts, failures
+    for account in accounts:
+        valid, reason = verify_account(account, model_id=model_id, request=request)
+        if valid:
+            active_ids.append(account.account_id)
+        else:
+            failures.append(f"slot {account.slot}: {reason}")
+
+    print(
+        f"Cloudflare preflight: {len(active_ids)}/{len(accounts)} active-token account(s) "
+        f"will try configured model {model_id}; inference will verify model access."
+    )
+    return (model_id if active_ids else None), active_ids, failures
 
 
 def write_github_environment(valid_ids: list[str], model_id: str, environ: Mapping[str, str]) -> None:
@@ -290,10 +199,8 @@ def main() -> int:
     )
     model_id, valid_ids, failures = select_model(accounts, candidates)
     if not valid_ids or not model_id:
-        print("Cloudflare preflight: FAIL — no configured model candidate was verified.")
-        diagnose_all_accounts(accounts)
-        print("Use a model ID printed above that is compatible with the agent's tool/function-calling interface,")
-        print("then set the repository Actions variable NERITH_MODEL. Catalog visibility alone does not prove inference entitlement.")
+        print("Cloudflare preflight: FAIL — no configured Cloudflare token could be verified.")
+        print("Check that at least one configured token is active and belongs to its paired account ID.")
         return 1
     print(f"Cloudflare preflight: selected {model_id} for {len(valid_ids)}/{len(accounts)} active-token account(s); inference will confirm model access.")
 
@@ -305,7 +212,7 @@ def main() -> int:
 
     print(
         f"Cloudflare preflight: PASS — {len(valid_ids)}/{len(accounts)} account token(s) active; "
-        "only active-token accounts will be available to the agent."
+        "only accounts with active tokens will be available to the agent."
     )
     if failures:
         print(f"Cloudflare preflight: {len(failures)} account(s) excluded because their tokens could not be verified.")
