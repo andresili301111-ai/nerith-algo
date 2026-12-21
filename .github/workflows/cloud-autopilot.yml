@@ -104,7 +104,7 @@ jobs:
           fi
           echo "should_run=$SHOULD_RUN" >> "$GITHUB_OUTPUT"
           if [ "$SHOULD_RUN" = "false" ]; then
-            echo "Scheduled run skipped before checkout, dependency installation, browser setup, Cloudflare preflight, or model inference: no resumable checkpoint."
+            echo "Safe preflight mode selected; no engineering job or model inference will run."
           else
             echo "Run may proceed; manual dispatches are never blocked by this scheduled-only gate."
           fi
@@ -803,11 +803,11 @@ jobs:
             COMPLETED=$((COMPLETED + 1))
 
             # Publish every fully verified iteration immediately. This creates
-            # the draft PR after the first iteration, not after quota exhaustion.
+            # the PR after the first iteration, not after quota exhaustion.
             git -c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" push origin "HEAD:$BRANCH"
             ITERATION_SUMMARY="$(python -c 'import json,os; print(json.load(open(os.environ["NERITH_REPORT_PATH"], encoding="utf-8")).get("summary", "Verified engineering improvement."))')"
             ITERATION_PR_TITLE="NERITH Autopilot: verified engineering work"
-            ITERATION_PR_BODY="$(printf '## NERITH Cloud Autopilot (draft)\n\nThis PR is opened after the first complete iteration passes its checks. Further verified iterations may be added while the run continues.\n\n### Latest completed iteration\n%s\n\n- Completed iterations so far: %s\n- Every included iteration passed agent doctor + diff checks.\n- Independent final validation and repository-required CI remain in force.\n- Source changes are restricted to src/, tests/, docs/, scripts/cloud-autopilot/ and .github/workflows/cloud-autopilot.yml.\n- Automatic squash merge is handled by a separate guarded workflow after all required checks and review validation.' "$ITERATION_SUMMARY" "$COMPLETED")"
+            ITERATION_PR_BODY="$(printf '## NERITH Cloud Autopilot\n\nThis PR is opened after the first complete iteration passes its checks. Further verified iterations may be added while the run continues.\n\n### Latest completed iteration\n%s\n\n- Completed iterations so far: %s\n- Every included iteration passed agent doctor + diff checks.\n- Independent final validation and repository-required CI remain in force.\n- Source changes are restricted to src/, tests/, docs/, scripts/cloud-autopilot/ and .github/workflows/cloud-autopilot.yml.\n- Automatic squash merge is handled by a separate guarded workflow after all required checks and review validation.' "$ITERATION_SUMMARY" "$COMPLETED")"
             if gh pr view "$BRANCH" --repo "$REPOSITORY" >/dev/null 2>&1; then
               gh pr edit "$BRANCH" --repo "$REPOSITORY" --title "$ITERATION_PR_TITLE" --body "$ITERATION_PR_BODY"
             else
