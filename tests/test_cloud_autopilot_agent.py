@@ -584,6 +584,8 @@ class DurableAutopilotStateTests(unittest.TestCase):
         self.original_file_read_calls = agent.FILE_READ_CALLS
         self.original_current_change_checks = list(agent.CURRENT_CHANGE_CHECKS)
         self.original_check_results = list(agent.CHECK_RESULTS)
+        self.original_list_files_called = agent.LIST_FILES_CALLED
+        agent.LIST_FILES_CALLED = False
         agent.WRITE_COUNT = 0
         agent.WRITTEN_BYTES = 0
         agent.READ_BYTES = 0
@@ -600,6 +602,7 @@ class DurableAutopilotStateTests(unittest.TestCase):
         agent.FILE_READ_CALLS = self.original_file_read_calls
         agent.CURRENT_CHANGE_CHECKS[:] = self.original_current_change_checks
         agent.CHECK_RESULTS[:] = self.original_check_results
+        agent.LIST_FILES_CALLED = self.original_list_files_called
         self.temp_dir.cleanup()
     def test_retry_after_accepts_delta_seconds(self) -> None:
         self.assertEqual(durable_state.parse_retry_after("12.5", now=100), 12.5)
