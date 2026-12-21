@@ -1066,8 +1066,12 @@ class DurableAutopilotStateTests(unittest.TestCase):
         (external / "secret.ts").write_text("export const safe = true;", encoding="utf-8")
         (agent.ROOT / "src").rmdir()
         (agent.ROOT / "src").symlink_to(external, target_is_directory=True)
+        previous_list_files_called = agent.LIST_FILES_CALLED
         agent.LIST_FILES_CALLED = False
-        result = agent.list_files({})
+        try:
+            result = agent.list_files({})
+        finally:
+            agent.LIST_FILES_CALLED = previous_list_files_called
         self.assertNotIn("src/secret.ts", result["files"])
 
     def test_daily_budget_parser_defaults_safely_for_invalid_values(self) -> None:
