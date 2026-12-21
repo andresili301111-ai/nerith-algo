@@ -1,8 +1,7 @@
 name: NERITH Cloud Autopilot
 
 on:
-  # Retry quota-blocked work automatically without keeping a runner alive.
-  # Checkpoints are resumed by the scheduled run after the provider becomes available.
+  # Re-check provider availability and resume saved work after quota resets.
   schedule:
     - cron: "23 */6 * * *"
   workflow_dispatch:
@@ -32,34 +31,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 330
     steps:
-      - name: Checkout default branch
-        uses: actions/checkout@v7
-        with:
-          ref: main
-          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
-      - name: Install project dependencies
-        run: npm ci --no-audit --no-fund
+      - name: Validate the agent before execution
+        run: python3 -B -c "import ast, pathlib; ast.parse(pathlib.Path('scripts/cloud-autopilot/agent.py').read_text(encoding='utf-8'))"
 
-      - name: Install browser for the full regression suite
-        run: npx playwright install --with-deps chromium
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install project dependencies
-        run: npm ci --no-audit --no-fund
-
-      - name: Install browser for the full regression suite
-        run: npx playwright install --with-deps chromium
+      - name: Run Cloud Autopilot regression tests
+        run: python3 -B -m unittest discover -s tests -p 'test_cloud_autopilot_*.py' -v
 
       - name: Validate configured Cloudflare account secrets
         env:
@@ -104,6 +86,25 @@ jobs:
           fi
           echo "Validated $configured configured Cloudflare account pair(s)."
           python3 scripts/cloud-autopilot/provider_preflight.py
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install project dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Install browser for the full regression suite
+        run: npx playwright install --with-deps chromium
+
+      - name: Checkout default branch
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+
       - name: Restore daily Neuron usage ledger
         env:
           GH_TOKEN: ${{ github.token }}
