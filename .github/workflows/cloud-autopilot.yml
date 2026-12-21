@@ -51,6 +51,36 @@ jobs:
               elif [ ! -s "$RUNNER_TEMP/nerith-schedule-checkpoint/checkpoint.json" ]; then
                 # A consumed marker or an empty artifact is not resumable work.
                 SHOULD_RUN=false
+              else
+                # Reject malformed/consumed checkpoints before the expensive job
+                # installs dependencies or performs provider preflight.
+                if ! python3 - "$RUNNER_TEMP/nerith-schedule-checkpoint/checkpoint.json" <<'PY'
+          import json
+          import sys
+
+          try:
+              with open(sys.argv[1], encoding="utf-8") as handle:
+                  checkpoint = json.load(handle)
+              report = checkpoint.get("report")
+              messages = checkpoint.get("messages")
+              valid = (
+                  isinstance(checkpoint, dict)
+                  and checkpoint.get("version") == 1
+                  and isinstance(messages, list)
+                  and bool(messages)
+                  and all(isinstance(item, dict) and item.get("role") in {"system", "user", "assistant", "tool"} for item in messages)
+                  and isinstance(report, dict)
+                  and isinstance(report.get("changed"), list)
+              )
+          except (OSError, ValueError, TypeError, AttributeError):
+              valid = False
+
+          if not valid:
+              raise SystemExit("Checkpoint is malformed or has no resumable conversation state.")
+          PY
+                then
+                  SHOULD_RUN=false
+                fi
               fi
             fi
           fi
@@ -251,17 +281,41 @@ jobs:
             RESUME_HEAD_SHA="$(cat "$RUNNER_TEMP/nerith-resume/branch-head-sha.txt")"
             [[ "$RESUME_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid checkpoint branch SHA"; exit 1; }
           fi
-          # Do not resume conversation state unless its matching working tree
-          # can be restored. Automatic stale checkpoints safely fall back to a
-          # clean cycle; explicitly requested resumes remain strict.
-          if { [ -z "$RESUME_BRANCH" ] || ! git ls-remote --exit-code --heads origin "refs/heads/$RESUME_BRANCH" >/dev/null 2>&1; } \
+          # A missing branch is recoverable when the checkpoint contains no
+          # source diff and its recorded base commit is already in main. In that
+          # case the conversation can safely continue on a fresh run branch.
+          BRANCH_AVAILABLE=false
+          if [ -n "$RESUME_BRANCH" ] && git ls-remote --exit-code --heads origin "refs/heads/$RESUME_BRANCH" >/dev/null 2>&1; then
+            BRANCH_AVAILABLE=true
+          fi
+          if [ "$BRANCH_AVAILABLE" != "true" ] \
               && [ ! -s "$RUNNER_TEMP/nerith-resume/full-branch.patch" ]; then
-            if [ -n "$EXPLICIT_RESUME_RUN_ID" ]; then
-              echo "The explicitly selected checkpoint branch is missing and has no full-branch patch."
-              exit 1
+            CLEAN_CHECKPOINT=false
+            if [ ! -s "$RUNNER_TEMP/nerith-resume/changes.patch" ] \
+                && [ -n "$RESUME_HEAD_SHA" ] \
+                && git merge-base --is-ancestor "$RESUME_HEAD_SHA" origin/main; then
+              python - "$RUNNER_TEMP/nerith-resume/checkpoint.json" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              checkpoint = json.load(handle)
+          report = checkpoint.get("report")
+          changed = report.get("changed") if isinstance(report, dict) else None
+          if not isinstance(changed, list) or changed:
+              raise SystemExit("A branchless checkpoint must not claim uncommitted source changes.")
+          PY
+              CLEAN_CHECKPOINT=true
             fi
-            echo "Ignoring stale automatic checkpoint: its branch is missing and no full-branch patch can restore it. Starting a clean engineering cycle."
-            exit 0
+            if [ "$CLEAN_CHECKPOINT" = "true" ]; then
+              echo "Checkpoint has no source diff and its base is in main; resuming conversation on a fresh branch."
+            elif [ -n "$EXPLICIT_RESUME_RUN_ID" ]; then
+              echo "The explicitly selected checkpoint branch is missing and its source state cannot be reconstructed."
+              exit 1
+            else
+              echo "Ignoring stale automatic checkpoint: its branch/source state cannot be reconstructed. Starting a clean engineering cycle."
+              exit 0
+            fi
           fi
           if [ -n "$RESUME_BRANCH" ]; then
             echo "branch=$RESUME_BRANCH" >> "$GITHUB_OUTPUT"
