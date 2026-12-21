@@ -1423,6 +1423,20 @@ class DurableAutopilotStateTests(unittest.TestCase):
         self.assertLessEqual(len(context), 8_000)
 
 
+    def test_minimal_agent_hides_external_research_and_worker_tools(self) -> None:
+        names = {
+            item["function"]["name"]
+            for item in agent.active_tools({"plan": [{"id": "T1", "description": "Fix one real issue"}]})
+        }
+        self.assertNotIn("search_open_source", names)
+        self.assertNotIn("inspect_open_source", names)
+        self.assertNotIn("read_open_source_file", names)
+        self.assertNotIn("run_workers", names)
+        self.assertIn("read_files", names)
+        self.assertIn("edit_file", names)
+        self.assertIn("run_checks", names)
+        self.assertIn("finish", names)
+
     def test_active_tool_schemas_drop_only_exhausted_capabilities(self) -> None:
         with mock.patch.object(agent, "LIST_FILES_CALLED", True), \
              mock.patch.object(agent, "SEARCH_CALLS", agent.MAX_SEARCH_CALLS), \
