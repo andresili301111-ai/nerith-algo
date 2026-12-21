@@ -166,7 +166,8 @@ MAX_FILE_READ_CALLS = 24
 MAX_FILE_READ_ATTEMPTS = 48
 MAX_TOTAL_ATTEMPT_BYTES = 1_000_000
 MAX_OPEN_SOURCE_FILE_READS = 3
-ALLOWED_ROOTS = ("src", "tests", "docs")
+ALLOWED_ROOTS = ("src", "tests", "docs", "scripts/cloud-autopilot")
+ALLOWED_FILES = frozenset({".github/workflows/cloud-autopilot.yml"})
 PROTECTED_WRITE_PATHS = {"tests/test_cloud_autopilot_agent.py"}
 EXCLUDED = {
     ".git", ".github", ".env", ".venv", "venv", "node_modules", "dist",
@@ -215,7 +216,7 @@ MISSION AND DISCOVERY
 PLAN AND IMPLEMENTATION
 - Create a durable set_plan with 1–20 stable, measurable tasks and dependencies. Use update_plan for later status changes; never rewrite the plan.
 - Keep discovery short: read at most three project files before creating the plan. After planning, at most one additional focused read batch of up to three files is available; then implement with edit_file or write_file. Use run_workers only when explicitly enabled and justified. Never repeat cached reads to postpone planning or editing.
-- Implement directly through the coordinator by default. Do not delegate routine work to run_workers: specialist fan-out adds inference calls and coordination overhead. Use run_workers only when NERITH_SWARM_ENABLED is explicitly set to true and the milestone genuinely benefits from parallel, file-disjoint work. Workers return diffs only; both QA and Security must approve before application. Workers have no shell, filesystem, GitHub or credential tools.
+- Use one coordinator only. Do not delegate to specialist agents or spawn additional model workers; keep the complete engineering loop under one reasoning process and avoid extra inference.
 - Deliver one complete vertical slice: UX, logic, state/data, validation, errors, accessibility and tests as relevant. Avoid stubs or disconnected demos.
 - Never remove, hide, stub or silently degrade working features, user data, design, navigation or compatibility.
 - Read exact targets before editing. Use returned SHA-256 values with edit_file; use write_file for new/coherent files. Keep changes scoped and maintainable.
@@ -253,10 +254,18 @@ def safe_path(raw: str, *, writing: bool = False) -> pathlib.Path:
         raise ValueError("Absolute paths and traversal are blocked")
     if any(p.lower() in EXCLUDED or p.lower().startswith(".env") for p in rel.parts):
         raise ValueError("Protected path")
-    if not rel.parts or rel.parts[0] not in ALLOWED_ROOTS:
-        raise ValueError("Path is outside the agent's allowed source roots")
-    if writing and rel.as_posix() in PROTECTED_WRITE_PATHS:
-        raise ValueError("Agent safety tests are immutable to the model")
+    relative = rel.as_posix()
+    allowed_root = any(
+        relative == root_name or relative.startswith(root_name + "/")
+        for root_name in ALLOWED_ROOTS
+    )
+    if not allowed_root and relative not in ALLOWED_FILES:
+        raise ValueError("Path is outside the agent's explicitly allowed engineering roots")
+    if writing and (
+        relative in PROTECTED_WRITE_PATHS
+        or (rel.parts[0] == "tests" and rel.name.startswith("test_cloud_autopilot_"))
+    ):
+        raise ValueError("Cloud Autopilot safety tests are immutable to the model")
     path = ROOT.joinpath(*rel.parts)
     current = ROOT
     for part in rel.parts:
@@ -341,6 +350,16 @@ def list_files(_args: dict) -> dict:
                 continue
             found.append(rel.as_posix())
             total += size
+    for relative in sorted(ALLOWED_FILES):
+        path = ROOT / relative
+        if path.is_file() and not path.is_symlink():
+            try:
+                size = path.stat().st_size
+            except OSError:
+                continue
+            if size <= MAX_FILE_BYTES and total + size <= MAX_TOTAL_CONTEXT:
+                found.append(relative)
+                total += size
     return {
         "files": found,
         "truncated": len(found) >= MAX_FILES or total >= MAX_TOTAL_CONTEXT
@@ -348,7 +367,7 @@ def list_files(_args: dict) -> dict:
         "total_bytes": total,
     }
 
-def read_file(args: dict) -> dict:
+def read_file(args: dict):
     global READ_BYTES, FILE_READ_CALLS, READ_ATTEMPT_BYTES, FILE_READ_ATTEMPTS
     path = safe_path(args.get("path"))
     cache_key = path.relative_to(ROOT).as_posix()
@@ -1307,8 +1326,8 @@ def active_tools(report: dict | None = None) -> list[dict]:
         unavailable.update({"write_file", "edit_file"})
     if WRITE_COUNT >= MAX_WRITES or WRITTEN_BYTES >= MAX_TOTAL_WRITTEN:
         unavailable.add("run_workers")
-    if os.environ.get("NERITH_SWARM_ENABLED", "false").strip().lower() in {"0", "false", "no", "off"}:
-        unavailable.add("run_workers")
+    # One-coordinator architecture: specialist workers are never exposed.
+    unavailable.add("run_workers")
 
     # Hide final verification checks until this iteration has a source edit.
     # Baseline build/e2e/bundle checks remain available during discovery.
