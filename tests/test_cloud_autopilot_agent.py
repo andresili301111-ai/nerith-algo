@@ -1489,6 +1489,7 @@ class CloudAutopilotMaintenanceScopeTests(unittest.TestCase):
             if isinstance(item, dict) and isinstance(item.get("function"), dict)
         }
         self.assertNotIn("run_workers", names)
+        self.assertNotIn("run_implementation_workers", agent.main.__code__.co_names)
 
     def test_self_maintenance_file_limits_cover_agent_source(self) -> None:
         self.assertGreaterEqual(agent.MAX_FILE_BYTES, 180_000)
