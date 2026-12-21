@@ -122,9 +122,14 @@ jobs:
             exit 1
           fi
 
-          CHANGES_REQUESTED="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER/reviews" --paginate --jq '[.[] | select(.state == "CHANGES_REQUESTED")] | length')"
+          CHANGES_REQUESTED="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER/reviews" --paginate --slurp --jq '[.[][] | select(.state == "CHANGES_REQUESTED")] | length')"
           if [ "$CHANGES_REQUESTED" -gt 0 ]; then
             echo "::error::A changes-requested review blocks automatic merge."
+            exit 1
+          fi
+          PENDING_REVIEWERS="$(printf '%s' "$PR" | jq '(.requested_reviewers // [] | length) + (.requested_teams // [] | length)')"
+          if [ "$PENDING_REVIEWERS" -gt 0 ]; then
+            echo "::error::Requested human reviews are still pending; automatic merge is blocked."
             exit 1
           fi
 
