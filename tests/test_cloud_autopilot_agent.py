@@ -1394,8 +1394,8 @@ class DurableAutopilotStateTests(unittest.TestCase):
         self.assertNotIn("write_file", names)
         self.assertNotIn("edit_file", names)
         self.assertIn("finish", names)
-        self.assertNotIn("run_check", names)
-        self.assertNotIn("run_checks", names)
+        self.assertIn("run_check", names)
+        self.assertIn("run_checks", names)
 
     def test_request_composition_reports_extra_field_names_without_values(self) -> None:
         result = agent.request_composition([
