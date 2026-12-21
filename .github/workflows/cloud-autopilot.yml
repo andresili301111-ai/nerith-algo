@@ -1022,7 +1022,7 @@ jobs:
             echo "::error::Guarded merge workflow did not start."
             exit 1
           fi
-          timeout 125m gh run watch "$RUN_ID" --repo "$REPOSITORY" --exit-status
+          timeout 95m gh run watch "$RUN_ID" --repo "$REPOSITORY" --exit-status
 
       - name: Prepare resumable quota checkpoint
         if: always() && steps.agent.outputs.checkpoint_saved == 'true'
