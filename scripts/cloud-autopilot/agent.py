@@ -152,8 +152,8 @@ MAX_TURNS = 40
 MAX_TOOL_CALLS = 72
 MAX_FILES = 180
 MAX_DISCOVERY_ENTRIES = 5_000
-MAX_FILE_BYTES = 80_000
-MAX_WRITE_BYTES = 120_000
+MAX_FILE_BYTES = 200_000
+MAX_WRITE_BYTES = 220_000
 MAX_TOTAL_CONTEXT = 500_000
 MAX_READ_FILES_RESPONSE_BYTES = 100_000
 TARGET_PROMPT_CHARS = 64_000  # lower repeated prompt cost without discarding the latest complete tool cycle
@@ -215,7 +215,7 @@ MISSION AND DISCOVERY
 
 PLAN AND IMPLEMENTATION
 - Create a durable set_plan with 1–20 stable, measurable tasks and dependencies. Use update_plan for later status changes; never rewrite the plan.
-- Keep discovery short: read at most three project files before creating the plan. After planning, at most one additional focused read batch of up to three files is available; then implement with edit_file or write_file. Use run_workers only when explicitly enabled and justified. Never repeat cached reads to postpone planning or editing.
+- Keep discovery short: read at most three project files before creating the plan. After planning, at most one additional focused read batch of up to three files is available; then implement with edit_file or write_file. Never repeat cached reads to postpone planning or editing.
 - Use one coordinator only. Do not delegate to specialist agents or spawn additional model workers; keep the complete engineering loop under one reasoning process and avoid extra inference.
 - Deliver one complete vertical slice: UX, logic, state/data, validation, errors, accessibility and tests as relevant. Avoid stubs or disconnected demos.
 - Never remove, hide, stub or silently degrade working features, user data, design, navigation or compatibility.
