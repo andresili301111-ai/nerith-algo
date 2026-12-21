@@ -2647,6 +2647,12 @@ def main() -> int:
                         if key in {"name", "names"}
                     }
                     has_source_edit = WRITE_COUNT > 0 or bool(report.get("changed"))
+                    if should_block_repeated_successful_check(name, safe_check_input):
+                        repeat_guard_blocked = True
+                        raise ValueError(
+                            "This exact validation call already succeeded without an intervening source edit. "
+                            "Do not repeat it; inspect the result, implement a meaningful change, or finish with a justified no-change reason."
+                        )
                     if name in {"run_check", "run_checks"} and not has_source_edit:
                         output = {
                             "check": "deferred",
@@ -2654,13 +2660,7 @@ def main() -> int:
                             "skipped": True,
                             "output": "Validation is deferred until after the first real source edit. Create the plan and implement first.",
                         }
-                    elif should_block_repeated_successful_check(name, safe_check_input):
-                        repeat_guard_blocked = True
-                        raise ValueError(
-                            "This exact validation call already succeeded without an intervening source edit. "
-                            "Do not repeat it; inspect the result, implement a meaningful change, or finish with a justified no-change reason."
-                        )
-                    if name == "list_files":
+                    elif name == "list_files":
                         output = list_files(args)
                     elif name == "read_files":
                         output = read_files(args)
