@@ -1361,6 +1361,12 @@ class CloudAutopilotRepeatedCheckGuardTests(unittest.TestCase):
             agent.repeated_successful_check_count(history, "run_check", {"name": "bundle"}), 0
         )
 
+    def test_source_write_progress_requires_a_real_write_count_increase(self) -> None:
+        self.assertFalse(agent.source_write_changed("write_file", False, 4, 4))
+        self.assertFalse(agent.source_write_changed("edit_file", True, 4, 5))
+        self.assertTrue(agent.source_write_changed("write_file", False, 4, 5))
+        self.assertTrue(agent.source_write_changed("edit_file", False, 7, 8))
+
     def test_unchanged_write_does_not_reset_successful_check_guard(self) -> None:
         history = [
             {"tool": "run_check", "input": {"name": "bundle"}, "success": True},
