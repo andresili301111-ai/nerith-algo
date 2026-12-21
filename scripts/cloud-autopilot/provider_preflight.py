@@ -1,7 +1,7 @@
-"""No-inference Cloudflare Workers AI preflight for NERITH Cloud Autopilot.
+"""No-inference Cloudflare credential preflight for NERITH Cloud Autopilot.
 
-Verifies token activity and access to the exact configured model before the
-agent can spend Neurons. Only verified account IDs are passed to the runner.
+Verifies token activity only. Model catalog visibility is not an inference
+permission check; the agent validates model access with its first real request.
 """
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ import os
 import re
 import sys
 import urllib.error
-import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
@@ -19,7 +18,6 @@ API_BASE = "https://api.cloudflare.com/client/v4"
 DEFAULT_MODEL_ID = "@cf/zai-org/glm-4.7-flash"
 # Ordered, function-calling-capable Workers AI fallbacks. Every candidate is
 # verified against the live account catalog before it can be selected.
-DEFAULT_MODEL_FALLBACKS = ("@cf/qwen/qwen3.8-27b",)
 MAX_ACCOUNTS = 9
 ACCOUNT_ID_PATTERN = re.compile(r"^[0-9a-fA-F]{32}$")
 
@@ -101,196 +99,65 @@ def verify_account(
     model_id: str,
     request: Callable[[str, str], tuple[int, dict[str, Any]]] = request_json,
 ) -> tuple[bool, str]:
-    """Verify token activity and resolve the exact account-scoped Workers AI model."""
-    status, payload = request(f"/accounts/{account.account_id}/tokens/verify", account.token)
-    token_valid = status == 200 and _active_token(payload)
+    """Verify only that the configured token is active.
 
-    if not token_valid:
-        status, payload = request("/user/tokens/verify", account.token)
-        token_valid = status == 200 and _active_token(payload)
-
-    if not token_valid:
-        return False, "token_not_active_or_not_verifiable"
-
-    match = re.fullmatch(r"@cf/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)", model_id)
-    if not match:
+    Model metadata/catalog endpoints are deliberately not used as a launch gate:
+    an empty or permission-restricted catalog does not prove that inference is
+    unavailable. The actual chat-completions request is the authoritative
+    model/Workers AI permission check and is handled by the agent's bounded
+    provider error and checkpoint logic.
+    """
+    if not re.fullmatch(r"@cf/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", model_id):
         return False, "configured_model_id_is_invalid"
 
-    author, name = match.groups()
-    model_path = (
-        f"/accounts/{account.account_id}/ai/models/@cf/"
-        f"{urllib.parse.quote(author, safe='')}/{urllib.parse.quote(name, safe='')}"
-    )
-    status, payload = request(model_path, account.token)
-    result = payload.get("result")
-    if (status == 200 and payload.get("success") is True
-            and isinstance(result, dict) and result.get("model_id") == model_id):
-        return True, "verified"
-    if status == 403:
-        # Catalog metadata access is not required to invoke Workers AI.
-        # Cloudflare's inference endpoint accepts Workers AI Read/Write, while
-        # model metadata can require a separate Metadata Read permission.
-        # Do not reject an otherwise active token here: the first real inference
-        # request is the authoritative check for model execution access.
-        return True, "model_metadata_unavailable_inference_will_verify_access"
-    if status == 404:
-        # Cloudflare exposes both a detail route and an account model-list route.
-        # Some accounts/API deployments return 404 for the detail route while
-        # still exposing the model in the account catalog. Confirm via the
-        # documented list endpoint before excluding an otherwise valid account.
-        query = urllib.parse.urlencode({"search": name})
-        list_status, list_payload = request(
-            f"/accounts/{account.account_id}/ai/models?{query}", account.token
-        )
-        listed = list_payload.get("result")
-        if (list_status == 200 and list_payload.get("success") is True
-                and isinstance(listed, list)
-                and any(isinstance(item, dict) and item.get("model_id") == model_id
-                        for item in listed)):
-            return True, "verified_via_account_model_catalog"
-        if list_status == 403:
-            return False, "workers_ai_model_metadata_read_permission_missing"
-        if list_status == 200 and list_payload.get("success") is True and isinstance(listed, list):
-            return False, "configured_workers_ai_model_not_available_for_account"
-        return False, f"model_catalog_fallback_failed_http_{list_status or 'network'}"
-    if status == 200:
-        return False, "model_detail_returned_an_unexpected_response"
-    return False, f"model_detail_check_failed_http_{status or 'network'}"
-
-
-def diagnose_account_catalog(
-    account: AccountCredential,
-    *,
-    request: Callable[[str, str], tuple[int, dict[str, Any]]] = request_json,
-) -> tuple[str, list[str]]:
-    """Explain token/catalog access and return visible Workers AI model IDs."""
     status, payload = request(f"/accounts/{account.account_id}/tokens/verify", account.token)
-    token_ok = status == 200 and _active_token(payload)
-    if not token_ok:
-        status, payload = request("/user/tokens/verify", account.token)
-        token_ok = status == 200 and _active_token(payload)
-    if not token_ok:
-        if status in (401, 403):
-            return "token_invalid_or_token_verify_permission_missing", []
-        if status == 0:
-            return "token_verification_network_error", []
-        return f"token_verification_http_{status}", []
+    if status == 200 and _active_token(payload):
+        return True, "active_token_inference_will_verify_model_access"
 
-    def read_catalog(path_prefix: str) -> tuple[str, list[str]]:
-        found: list[str] = []
-        page = 1
-        total_pages = 1
-        while page <= total_pages and page <= 100:
-            status, response = request(
-                f"{path_prefix}?page={page}&per_page=100", account.token
-            )
-            if status != 200 or response.get("success") is not True:
-                if status == 403:
-                    return "workers_ai_catalog_permission_missing", []
-                if status == 401:
-                    return "catalog_request_unauthorized", []
-                if status == 0:
-                    return "catalog_network_error", []
-                errors = response.get("errors")
-                codes = [
-                    str(item.get("code")) for item in errors
-                    if isinstance(item, dict) and item.get("code") is not None
-                ] if isinstance(errors, list) else []
-                suffix = "_" + ",".join(codes[:3]) if codes else ""
-                return f"catalog_http_{status}{suffix}", []
-            result = response.get("result")
-            if not isinstance(result, list):
-                return "catalog_response_malformed", []
-            for item in result:
-                if isinstance(item, dict):
-                    model_id = item.get("model_id")
-                    if isinstance(model_id, str) and model_id.startswith("@cf/"):
-                        found.append(model_id)
-            info = response.get("result_info")
-            if isinstance(info, dict):
-                try:
-                    per_page = max(1, int(info.get("per_page", 100)))
-                    total_count = max(0, int(info.get("total_count", len(found))))
-                    total_pages = max(1, (total_count + per_page - 1) // per_page)
-                except (TypeError, ValueError):
-                    total_pages = page
-            else:
-                total_pages = page
-            page += 1
-        if page <= total_pages:
-            return "catalog_readable_truncated_after_10000_models", found
-        return "catalog_readable", found
+    status, payload = request("/user/tokens/verify", account.token)
+    if status == 200 and _active_token(payload):
+        return True, "active_token_inference_will_verify_model_access"
 
-    account_catalog_path = f"/accounts/{account.account_id}/ai/models"
-    reason, models = read_catalog(account_catalog_path)
-    if reason != "catalog_readable":
-        return reason, models
-    if models:
-        return "account_catalog_readable", models
+    return False, "token_not_active_or_not_verifiable"
 
-    # Cloudflare also exposes the public Workers AI catalog independently of
-    # an account's priced/entitled catalog. Use it for model discovery only;
-    # candidate selection still requires the account-scoped model detail route.
-    reason, public_models = read_catalog("/ai/catalog/models")
-    if reason != "catalog_readable":
-        return f"account_catalog_empty; public_{reason}", public_models
-    return "account_catalog_empty; public_catalog_readable", public_models
-
-
-def diagnose_all_accounts(accounts: list[AccountCredential]) -> None:
-    """Print actionable per-slot diagnostics without exposing account IDs or tokens."""
-    print("Cloudflare preflight: detailed account diagnostics (metadata GET only):")
-    for account in accounts:
-        reason, models = diagnose_account_catalog(account)
-        print(f"  slot {account.slot}: {reason}; Workers AI models visible: {len(models)}")
-        if models:
-            preview = ", ".join(models[:20])
-            remainder = len(models) - min(len(models), 20)
-            if remainder:
-                preview += f", ... (+{remainder} more)"
-            print(f"    visible model IDs: {preview}")
 
 def model_candidates(environ: Mapping[str, str]) -> list[str]:
-    """Return unique, syntactically valid models in operator-preferred order."""
+    """Return the single configured model; model fallback is not implemented by the runner."""
     preferred = str(environ.get("NERITH_MODEL", DEFAULT_MODEL_ID)).strip() or DEFAULT_MODEL_ID
-    configured = str(environ.get("NERITH_MODEL_FALLBACKS", "")).strip()
-    fallbacks = [item.strip() for item in configured.split(",") if item.strip()] if configured else list(DEFAULT_MODEL_FALLBACKS)
-    result: list[str] = []
-    for model_id in [preferred, *fallbacks]:
-        if not re.fullmatch(r"@cf/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", model_id):
-            raise ValueError("A configured Workers AI model ID is invalid.")
-        if model_id not in result:
-            result.append(model_id)
-    return result
+    if not re.fullmatch(r"@cf/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", preferred):
+        raise ValueError("A configured Workers AI model ID is invalid.")
+    return [preferred]
 
 
-def select_model(accounts: list[AccountCredential], candidates: list[str], *, request: Callable[[str, str], tuple[int, dict[str, Any]]] = request_json) -> tuple[str | None, list[str], list[str]]:
-    """Choose the preferred model with the broadest verified account failover pool."""
-    best_model: str | None = None
-    best_accounts: list[str] = []
+def select_model(
+    accounts: list[AccountCredential],
+    candidates: list[str],
+    *,
+    request: Callable[[str, str], tuple[int, dict[str, Any]]] = request_json,
+) -> tuple[str | None, list[str], list[str]]:
+    """Validate each account token once and leave model access to real inference."""
+    if not candidates:
+        return None, [], ["no_model_candidates_configured"]
+
+    model_id = candidates[0]
+    active_ids: list[str] = []
     failures: list[str] = []
-    for model_id in candidates:
-        verified_ids: list[str] = []
-        model_failures: list[str] = []
-        for account in accounts:
-            valid, reason = verify_account(account, model_id=model_id, request=request)
-            if valid:
-                verified_ids.append(account.account_id)
-            else:
-                model_failures.append(f"slot {account.slot}: {reason}")
-        print(
-            f"Cloudflare preflight: model {model_id} verified on "
-            f"{len(verified_ids)}/{len(accounts)} account(s)."
-        )
-        if len(verified_ids) > len(best_accounts):
-            best_model, best_accounts, failures = model_id, verified_ids, model_failures
-        if len(verified_ids) == len(accounts):
-            break
-    return best_model, best_accounts, failures
+    for account in accounts:
+        valid, reason = verify_account(account, model_id=model_id, request=request)
+        if valid:
+            active_ids.append(account.account_id)
+        else:
+            failures.append(f"slot {account.slot}: {reason}")
+
+    print(
+        f"Cloudflare preflight: {len(active_ids)}/{len(accounts)} active-token account(s) "
+        f"will try configured model {model_id}; inference will verify model access."
+    )
+    return (model_id if active_ids else None), active_ids, failures
 
 
 def write_github_environment(valid_ids: list[str], model_id: str, environ: Mapping[str, str]) -> None:
-    """Pass only verified account IDs and the selected model to later steps."""
+    """Pass active-token account IDs and the preferred model to the agent."""
     if not re.fullmatch(r"@cf/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", model_id):
         raise ValueError("Selected Workers AI model ID is invalid.")
     github_env = str(environ.get("GITHUB_ENV", "")).strip()
@@ -325,12 +192,10 @@ def main() -> int:
     )
     model_id, valid_ids, failures = select_model(accounts, candidates)
     if not valid_ids or not model_id:
-        print("Cloudflare preflight: FAIL — no configured model candidate was verified.")
-        diagnose_all_accounts(accounts)
-        print("Use a model ID printed above that is compatible with the agent's tool/function-calling interface,")
-        print("then set the repository Actions variable NERITH_MODEL. Catalog visibility alone does not prove inference entitlement.")
+        print("Cloudflare preflight: FAIL — no configured Cloudflare token could be verified.")
+        print("Check that at least one configured token is active and belongs to its paired account ID.")
         return 1
-    print(f"Cloudflare preflight: selected {model_id} for {len(valid_ids)}/{len(accounts)} verified account(s).")
+    print(f"Cloudflare preflight: selected {model_id} for {len(valid_ids)}/{len(accounts)} active-token account(s); inference will confirm model access.")
 
     try:
         write_github_environment(valid_ids, model_id, environ)
@@ -339,12 +204,12 @@ def main() -> int:
         return 1
 
     print(
-        f"Cloudflare preflight: PASS — {len(valid_ids)}/{len(accounts)} account(s) verified; "
-        "only verified accounts will be available to the agent."
+        f"Cloudflare preflight: PASS — {len(valid_ids)}/{len(accounts)} account token(s) active; "
+        "only accounts with active tokens will be available to the agent."
     )
     if failures:
-        print(f"Cloudflare preflight: {len(failures)} account(s) excluded from failover.")
-    print("This check uses Cloudflare metadata GET requests only; it does not test inference or consume Neurons.")
+        print(f"Cloudflare preflight: {len(failures)} account(s) excluded because their tokens could not be verified.")
+    print("This check uses token-verification GET requests only; model access is checked by the agent inference request. No Neurons are consumed here.")
     return 0
 
 

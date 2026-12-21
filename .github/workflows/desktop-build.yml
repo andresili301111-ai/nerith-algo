@@ -4,8 +4,26 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+    paths:
+      - "src-tauri/**"
+      - "src/**"
+      - "package.json"
+      - "package-lock.json"
+      - "vite.config.*"
+      - "scripts/desktop-*"
+      - "scripts/*icon*"
+      - ".github/workflows/desktop-build.yml"
   pull_request:
     branches: [main]
+    paths:
+      - "src-tauri/**"
+      - "src/**"
+      - "package.json"
+      - "package-lock.json"
+      - "vite.config.*"
+      - "scripts/desktop-*"
+      - "scripts/*icon*"
+      - ".github/workflows/desktop-build.yml"
   workflow_dispatch:
     inputs:
       build_installers:
