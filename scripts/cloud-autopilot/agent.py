@@ -200,12 +200,14 @@ MAX_OPEN_SOURCE_FILE_READS = 3
 # Audit the whole application and its operational configuration, but keep
 # write permissions narrower than read permissions. Mandatory CI/security
 # workflows and the merge guard are visible to the auditor, never editable.
-READ_ALLOWED_ROOTS = ("src", "src-tauri", "tests", "docs", "scripts", "public")
+READ_ALLOWED_ROOTS = ("src", "src-tauri", "tests", "docs", "scripts", "public", ".devcontainer", ".github")
 WRITE_ALLOWED_ROOTS = ("src", "tests", "docs", "scripts/cloud-autopilot")
 READ_ALLOWED_FILES = frozenset({
     "README.md", "package.json", "package-lock.json", "index.html",
     "vite.config.ts", "vite.config.js", "tsconfig.json", "tsconfig.node.json",
     "playwright.config.ts", ".gitignore",
+    ".gitleaks.toml", ".sync-test", "ATTRIBUTION.md", "SECURITY.md",
+    "THIRD_PARTY_NOTICES.md", "tsconfig.app.json",
     ".github/workflows/ci.yml",
     ".github/workflows/native-ide.yml",
     ".github/workflows/security.yml",
@@ -218,7 +220,7 @@ READ_ALLOWED_FILES = frozenset({
 WRITE_ALLOWED_FILES = frozenset({".github/workflows/cloud-autopilot.yml"})
 PROTECTED_WRITE_PATHS = {"tests/test_cloud_autopilot_agent.py"}
 EXCLUDED = {
-    ".git", ".github", ".env", ".venv", "venv", "node_modules", "dist",
+    ".git", ".env", ".venv", "venv", "node_modules", "dist",
     "target", "coverage", ".next", ".nerith", "__pycache__", "secrets",
     "credentials", "vendor", "build",
 }
@@ -602,7 +604,7 @@ def write_file(args: dict) -> dict:
     raw, content, expected = args.get("path"), normalize_write_content(args.get("content")), args.get("expected_sha256")
     encoded = content.encode("utf-8")
     if len(encoded) > MAX_WRITE_BYTES:
-        raise ValueError("File exceeds the 120 KiB write limit")
+        raise ValueError("File exceeds the 220,000-byte write limit")
     if looks_secret(content):
         raise ValueError("Potential secret in proposed content; write refused")
     path = safe_path(raw, writing=True)
