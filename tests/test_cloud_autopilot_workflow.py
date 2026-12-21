@@ -94,6 +94,8 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn("gh run download", safe)
         self.assertIn("actions/artifacts?name=nerith-autopilot-checkpoint&per_page=100", safe)
         self.assertIn("latest checkpoint artifact", safe)
+        self.assertIn("SELECTED_WORKFLOW_ID", safe)
+        self.assertIn("CURRENT_WORKFLOW_ID", safe)
         self.assertIn("git merge-base --is-ancestor", safe)
         self.assertNotIn("CF_ACCOUNT_", safe)
         self.assertNotIn("python scripts/cloud-autopilot/provider_preflight.py", safe)
