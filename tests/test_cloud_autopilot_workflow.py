@@ -244,5 +244,14 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn("Checkpoint is malformed or has no resumable conversation state.", preflight)
 
 
+    def test_successful_fresh_cycle_supersedes_older_checkpoint(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        marker = workflow.split("- name: Prepare consumed checkpoint marker", 1)[1].split(
+            "- name: Prepare Autopilot event journal artifact", 1
+        )[0]
+        self.assertIn("if: success() && steps.agent.outputs.checkpoint_saved != 'true'", marker)
+        self.assertNotIn("steps.restore.outputs.restored", marker)
+        self.assertIn("name: nerith-autopilot-checkpoint", marker)
+
 if __name__ == "__main__":
     unittest.main()
