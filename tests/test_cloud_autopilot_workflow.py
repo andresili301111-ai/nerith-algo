@@ -362,7 +362,7 @@ class CloudAutopilotControlPlaneTests(unittest.TestCase):
         self.assertIn("contents/.github/workflows/autopilot-pr-merge.yml?ref=main", workflow)
         self.assertIn("guard_bootstrap_required=true", workflow)
         self.assertIn("first merge must be performed by the repository owner", workflow.lower())
-        self.assertIn('raw.startswith("tests/test_cloud_autopilot_")', workflow)
+        self.assertIn('path.parts[0] == "tests" and path.name.startswith("test_cloud_autopilot_")', workflow)
         native_workflow = (WORKFLOW.parent / "native-ide.yml").read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:", native_workflow)
         self.assertIn('echo "required=true" >> "$GITHUB_OUTPUT"', native_workflow)
