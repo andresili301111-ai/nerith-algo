@@ -77,17 +77,17 @@ WRITE_PROGRESS_TOOLS = frozenset({"write_file", "edit_file", "run_workers"})
 
 
 def update_read_only_progress(
-    current: int, tool_name: str, failed: bool, write_count: int, session_start_writes: int,
+    current: int, tool_name: str, failed: bool, write_count: int, write_count_before_tool: int,
 ) -> int:
-    """Count discovery actions, including cache hits and reads made before planning.
+    """Count read-only actions and reset only after this call changed source.
 
-    Cached reads are cheap locally but still consume a model turn and provider
-    tokens. Progress must therefore be measured independently of plan creation.
+    Reads and validation checks consume turns after an edit too. A successful
+    no-op write must not reset the no-progress guard.
     """
-    if tool_name in READ_ONLY_PROGRESS_TOOLS and write_count == session_start_writes:
+    if tool_name in READ_ONLY_PROGRESS_TOOLS:
         return current + 1
     if (tool_name in WRITE_PROGRESS_TOOLS and not failed
-            and write_count > session_start_writes):
+            and write_count > write_count_before_tool):
         return 0
     return current
 
@@ -2780,7 +2780,7 @@ def main() -> int:
                 report["tool_calls"] = tool_call_count
                 report["tool_history"] = TOOL_HISTORY[-36:]
                 consecutive_read_only_tools = update_read_only_progress(
-                    consecutive_read_only_tools, name, failed, WRITE_COUNT, session_start_writes,
+                    consecutive_read_only_tools, name, failed, WRITE_COUNT, write_count_before_tool,
                 )
                 report["consecutive_read_only_tools"] = consecutive_read_only_tools
                 if isinstance(report.get("plan"), list) and report["plan"]:
@@ -2788,8 +2788,7 @@ def main() -> int:
                         report["post_plan_read_only_tools"] = int(
                             report.get("post_plan_read_only_tools", 0) or 0
                         ) + 1
-                    elif (name in WRITE_PROGRESS_TOOLS and not failed
-                          and WRITE_COUNT > session_start_writes):
+                    elif source_changed:
                         report["post_plan_read_only_tools"] = 0
                 save_checkpoint(messages, report, event_kind=("tool_failed" if failed else "tool_succeeded"))
                 emit_progress(report, "tool_completed", tool=name,
