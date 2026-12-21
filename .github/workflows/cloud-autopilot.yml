@@ -55,7 +55,7 @@ jobs:
           fi
           if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
             PREVIOUS_RUN_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=nerith-autopilot-checkpoint&per_page=100" --jq '.artifacts | map(select(.expired == false)) | sort_by(.created_at) | last | .workflow_run.id // empty')"
-            # Select the run that actually owns the newest checkpoint artifact.
+            # Select the run that actually owns the latest checkpoint artifact.
             # A newer safe-preflight run has no artifact and must not hide it.
             if [ -z "$PREVIOUS_RUN_ID" ]; then
               SHOULD_RUN=false
