@@ -322,7 +322,7 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
 class CloudAutopilotControlPlaneTests(unittest.TestCase):
     def test_autopilot_can_edit_only_its_control_plane_not_its_safety_tests(self) -> None:
         agent = (WORKFLOW.parents[2] / "scripts" / "cloud-autopilot" / "agent.py").read_text(encoding="utf-8")
-        self.assertIn('READ_ALLOWED_ROOTS = ("src", "src-tauri", "tests", "docs", "scripts", "public")', agent)
+        self.assertIn('READ_ALLOWED_ROOTS = ("src", "src-tauri", "tests", "docs", "scripts", "public", ".devcontainer", ".github")', agent)
         self.assertIn('WRITE_ALLOWED_ROOTS = ("src", "tests", "docs", "scripts/cloud-autopilot")', agent)
         self.assertIn('WRITE_ALLOWED_FILES = frozenset({".github/workflows/cloud-autopilot.yml"})', agent)
         self.assertIn('".github/workflows/autopilot-pr-merge.yml"', agent)
@@ -344,7 +344,7 @@ class CloudAutopilotControlPlaneTests(unittest.TestCase):
         self.assertIn("expected_head_sha", merge_workflow)
         self.assertIn("reviewThreads(first:100)", merge_workflow)
         self.assertIn("reviewDecision", merge_workflow)
-        self.assertEqual(merge_workflow.count('item.get("created_at") or ""'), 2)
+        self.assertEqual(merge_workflow.count('item.get("created_at") or ""'), 4)
         self.assertEqual(merge_workflow.count('os.environ["DISPATCH_STARTED_AT"]'), 2)
         self.assertIn("id: dispatch", merge_workflow)
         self.assertIn("DISPATCH_STARTED_AT: ${{ steps.dispatch.outputs.started_at }}", merge_workflow)
