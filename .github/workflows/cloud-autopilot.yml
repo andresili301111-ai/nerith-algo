@@ -1010,11 +1010,11 @@ jobs:
           set -euo pipefail
           PR_NUMBER="$(gh pr view "$BRANCH" --repo "$REPOSITORY" --json number --jq '.number')"
           EXPECTED_HEAD_SHA="$(gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json headRefOid --jq '.headRefOid')"
-          STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          STARTED_AT="$(date -u -d '10 seconds ago' +%Y-%m-%dT%H:%M:%SZ)"
           gh workflow run autopilot-pr-merge.yml --repo "$REPOSITORY" --ref main -f pr_number="$PR_NUMBER" -f expected_head_sha="$EXPECTED_HEAD_SHA"
           RUN_ID=""
           for attempt in $(seq 1 30); do
-            RUN_ID="$(gh run list --workflow autopilot-pr-merge.yml --repo "$REPOSITORY" --event workflow_dispatch --limit 10 --json databaseId,createdAt --jq "[.[] | select(.createdAt >= \"$STARTED_AT\")] | first | .databaseId // empty")"
+            RUN_ID="$(gh run list --workflow autopilot-pr-merge.yml --repo "$REPOSITORY" --event workflow_dispatch --limit 10 --json databaseId,createdAt,headSha --jq "[.[] | select(.headSha == \"$EXPECTED_HEAD_SHA\" and .createdAt >= \"$STARTED_AT\")] | first | .databaseId // empty")"
             [ -n "$RUN_ID" ] && break
             sleep 5
           done
