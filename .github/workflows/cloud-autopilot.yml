@@ -32,6 +32,13 @@ jobs:
     timeout-minutes: 330
     steps:
 
+
+      - name: Checkout default branch
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
@@ -98,12 +105,6 @@ jobs:
 
       - name: Install browser for the full regression suite
         run: npx playwright install --with-deps chromium
-
-      - name: Checkout default branch
-        uses: actions/checkout@v7
-        with:
-          ref: main
-          persist-credentials: false
 
       - name: Restore daily Neuron usage ledger
         env:
