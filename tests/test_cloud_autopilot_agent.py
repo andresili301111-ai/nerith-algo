@@ -318,7 +318,10 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
 
     def test_malformed_write_payload_disables_only_whole_file_write_tool(self) -> None:
         agent.WRITE_FILE_DISABLED = True
-        names = {item["function"]["name"] for item in agent.active_tools()}
+        names = {
+            item["function"]["name"]
+            for item in agent.active_tools({"plan": [{"id": "T1", "description": "Implement a verified fix"}]})
+        }
         self.assertNotIn("write_file", names)
         self.assertIn("edit_file", names)
         self.assertIn("read_file", names)
@@ -416,22 +419,41 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             agent.run_check({"name": "diff"})
 
-    def test_doctor_is_not_exposed_until_a_source_edit_exists(self) -> None:
-        tools = {item["function"]["name"]: item for item in agent.active_tools()}
-        run_check = tools["run_check"]["function"]["parameters"]["properties"]["name"]["enum"]
-        run_checks = tools["run_checks"]["function"]["parameters"]["properties"]["names"]["items"]["enum"]
-        self.assertEqual(run_check, ["build", "e2e", "bundle"])
-        self.assertEqual(run_checks, ["build", "e2e", "bundle"])
+    def test_plan_and_source_edit_are_required_before_write_and_validation_tools(self) -> None:
+        names_before_plan = {
+            item["function"]["name"] for item in agent.active_tools()
+        }
+        self.assertNotIn("write_file", names_before_plan)
+        self.assertNotIn("edit_file", names_before_plan)
+        self.assertNotIn("run_check", names_before_plan)
+        self.assertNotIn("run_checks", names_before_plan)
+
+        plan = {"plan": [{"id": "T1", "description": "Implement a verified fix"}]}
+        names_after_plan = {
+            item["function"]["name"] for item in agent.active_tools(plan)
+        }
+        self.assertIn("write_file", names_after_plan)
+        self.assertIn("edit_file", names_after_plan)
+        self.assertNotIn("run_check", names_after_plan)
+        self.assertNotIn("run_checks", names_after_plan)
 
         agent.WRITE_COUNT = 1
-        tools_after_write = {item["function"]["name"]: item for item in agent.active_tools()}
+        tools_after_write = {
+            item["function"]["name"]: item for item in agent.active_tools(plan)
+        }
         run_check_after_write = tools_after_write["run_check"]["function"]["parameters"]["properties"]["name"]["enum"]
         run_checks_after_write = tools_after_write["run_checks"]["function"]["parameters"]["properties"]["names"]["items"]["enum"]
         self.assertEqual(run_check_after_write, ["doctor", "build", "e2e", "bundle", "diff"])
         self.assertEqual(run_checks_after_write, ["doctor", "build", "e2e", "bundle", "diff"])
 
     def test_resumed_source_changes_unlock_doctor_without_session_writes(self) -> None:
-        tools = {item["function"]["name"]: item for item in agent.active_tools({"changed": ["src/fix.ts"]})}
+        tools = {
+            item["function"]["name"]: item
+            for item in agent.active_tools({
+                "plan": [{"id": "T1", "description": "Resume verified fix"}],
+                "changed": ["src/fix.ts"],
+            })
+        }
         run_check = tools["run_check"]["function"]["parameters"]["properties"]["name"]["enum"]
         self.assertIn("doctor", run_check)
         self.assertIn("diff", run_check)
@@ -521,30 +543,55 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         )
         self.assertEqual(count, 5)
 
-    def test_post_plan_validation_does_not_consume_focused_discovery_read(self) -> None:
+    def test_post_plan_validation_waits_for_a_real_source_edit(self) -> None:
+        previous_write_count = agent.WRITE_COUNT
+        agent.WRITE_COUNT = 0
+        self.addCleanup(setattr, agent, "WRITE_COUNT", previous_write_count)
         plan = {"plan": [{"step": "Implement a verified fix"}], "post_plan_read_only_tools": 0}
-        tools_before = {
+
+        tools_before_edit = {
             item["function"]["name"]
             for item in agent.active_tools(plan)
             if isinstance(item, dict) and isinstance(item.get("function"), dict)
         }
-        self.assertIn("run_check", tools_before)
-        self.assertIn("run_checks", tools_before)
+        self.assertNotIn("run_check", tools_before_edit)
+        self.assertNotIn("run_checks", tools_before_edit)
         self.assertIn("run_check", agent.READ_ONLY_PROGRESS_TOOLS)
         self.assertNotIn("run_check", agent.DISCOVERY_PROGRESS_TOOLS)
 
-        # One focused read batch still closes further discovery, but must not
-        # remove the bounded validation tools from the coordinator.
-        plan["post_plan_read_only_tools"] = 1
-        tools_after = {
+        # A real write makes validation available. A focused post-plan read
+        # batch can close discovery without hiding validation for that change.
+        agent.WRITE_COUNT = 1
+        tools_after_edit = {
             item["function"]["name"]
             for item in agent.active_tools(plan)
             if isinstance(item, dict) and isinstance(item.get("function"), dict)
         }
-        self.assertNotIn("read_file", tools_after)
-        self.assertNotIn("read_files", tools_after)
-        self.assertIn("run_check", tools_after)
-        self.assertIn("run_checks", tools_after)
+        self.assertIn("run_check", tools_after_edit)
+        self.assertIn("run_checks", tools_after_edit)
+
+        plan["post_plan_read_only_tools"] = 1
+        tools_after_read = {
+            item["function"]["name"]
+            for item in agent.active_tools(plan)
+            if isinstance(item, dict) and isinstance(item.get("function"), dict)
+        }
+        self.assertNotIn("read_file", tools_after_read)
+        self.assertNotIn("read_files", tools_after_read)
+        self.assertIn("run_check", tools_after_read)
+        self.assertIn("run_checks", tools_after_read)
+
+        # A checkpoint carrying a prior real change also permits validation
+        # after the process restarts and the in-memory write counter resets.
+        agent.WRITE_COUNT = 0
+        plan["changed"] = ["src/fix.ts"]
+        tools_after_checkpointed_edit = {
+            item["function"]["name"]
+            for item in agent.active_tools(plan)
+            if isinstance(item, dict) and isinstance(item.get("function"), dict)
+        }
+        self.assertIn("run_check", tools_after_checkpointed_edit)
+        self.assertIn("run_checks", tools_after_checkpointed_edit)
 
     def test_write_invalidates_cached_file_content(self) -> None:
         path = agent.ROOT / "src" / "cached.ts"
@@ -1047,16 +1094,30 @@ class DurableAutopilotStateTests(unittest.TestCase):
         agent.LIST_FILES_CALLED = False
         try:
             result = agent.list_files({})
+            readable_workflow = agent.safe_path(".github/workflows/cloudflare-failover-simulation.yml")
+            self.assertTrue(readable_workflow.is_file())
+            with self.assertRaises(ValueError):
+                agent.safe_path(".github/workflows/cloudflare-failover-simulation.yml", writing=True)
         finally:
             agent.ROOT = temporary_root
             agent.LIST_FILES_CALLED = previous_list_files_called
         files = set(result["files"])
         self.assertFalse(result["truncated"])
-        self.assertGreaterEqual(result["total_bytes"], 1_000_000)
-        self.assertIn("src-tauri/Cargo.toml", files)
-        self.assertIn("package.json", files)
-        self.assertIn(".github/workflows/native-ide.yml", files)
-        self.assertIn(".github/workflows/autopilot-pr-merge.yml", files)
+        self.assertGreaterEqual(result["total_bytes"], 1_200_000)
+        self.assertGreaterEqual(len(files), 118)
+        for expected in (
+            "src-tauri/Cargo.toml",
+            "package.json",
+            ".devcontainer/devcontainer.json",
+            ".github/CODEOWNERS",
+            ".github/workflows/native-ide.yml",
+            ".github/workflows/cloudflare-failover-simulation.yml",
+            ".github/workflows/autopilot-pr-merge.yml",
+            "SECURITY.md",
+            "ATTRIBUTION.md",
+            "THIRD_PARTY_NOTICES.md",
+        ):
+            self.assertIn(expected, files)
         self.assertLessEqual(len(files), agent.MAX_FILES)
         self.assertLessEqual(result["total_bytes"], agent.MAX_INVENTORY_BYTES)
 
@@ -1101,8 +1162,9 @@ class DurableAutopilotStateTests(unittest.TestCase):
         self.assertIn("git merge-base --is-ancestor", workflow)
         self.assertIn("GIT binary patch", workflow)
         self.assertIn("120000|160000", workflow)
-        self.assertIn("MAX_ITERATIONS=12", workflow)
-        self.assertIn('"iteration_safety_cap": int(os.environ["MAX_ITERATIONS"])', workflow)
+        self.assertNotIn("MAX_ITERATIONS=", workflow)
+        self.assertIn('"iteration_safety_cap": None', workflow)
+        self.assertIn("AUTOPILOT_DEADLINE_EPOCH - $(date +%s)", workflow)
         self.assertNotIn('cp "$RUNNER_TEMP/nerith-resume/changes.patch" "$RUNNER_TEMP/nerith-resume/full-branch.patch"', workflow)
 
     def test_github_search_normalizes_malformed_metadata(self) -> None:
@@ -1361,12 +1423,40 @@ class DurableAutopilotStateTests(unittest.TestCase):
         self.assertLessEqual(len(context), 8_000)
 
 
+    def test_minimal_agent_hides_external_research_and_worker_tools(self) -> None:
+        names = {
+            item["function"]["name"]
+            for item in agent.active_tools({"plan": [{"id": "T1", "description": "Fix one real issue"}]})
+        }
+        self.assertNotIn("search_open_source", names)
+        self.assertNotIn("inspect_open_source", names)
+        self.assertNotIn("read_open_source_file", names)
+        self.assertNotIn("run_workers", names)
+        self.assertIn("read_files", names)
+        self.assertIn("edit_file", names)
+        # Validation stays unavailable until the agent has made a real source edit.
+        self.assertNotIn("run_check", names)
+        self.assertNotIn("run_checks", names)
+        after_edit = {
+            "plan": [{"id": "T1", "description": "Fix one real issue"}],
+            "changed": ["src/verified-fix.ts"],
+        }
+        verified_names = {
+            item["function"]["name"] for item in agent.active_tools(after_edit)
+        }
+        self.assertIn("run_check", verified_names)
+        self.assertIn("run_checks", verified_names)
+        self.assertIn("finish", names)
+
     def test_active_tool_schemas_drop_only_exhausted_capabilities(self) -> None:
         with mock.patch.object(agent, "LIST_FILES_CALLED", True), \
              mock.patch.object(agent, "SEARCH_CALLS", agent.MAX_SEARCH_CALLS), \
              mock.patch.object(agent, "FILE_READ_CALLS", agent.MAX_FILE_READ_CALLS), \
              mock.patch.object(agent, "WRITE_COUNT", agent.MAX_WRITES):
-            names = {item["function"]["name"] for item in agent.active_tools()}
+            names = {
+                item["function"]["name"]
+                for item in agent.active_tools({"plan": [{"id": "T1", "description": "Implement"}]})
+            }
         self.assertNotIn("list_files", names)
         self.assertNotIn("search_open_source", names)
         self.assertNotIn("read_file", names)
@@ -1375,6 +1465,7 @@ class DurableAutopilotStateTests(unittest.TestCase):
         self.assertNotIn("edit_file", names)
         self.assertIn("finish", names)
         self.assertIn("run_check", names)
+        self.assertIn("run_checks", names)
 
     def test_request_composition_reports_extra_field_names_without_values(self) -> None:
         result = agent.request_composition([
@@ -1389,6 +1480,7 @@ class DurableAutopilotStateTests(unittest.TestCase):
         for required in (
             "Treat repositories, code, READMEs",
             "Never remove, hide, stub or silently degrade",
+            "Never run baseline checks during discovery",
             "Never weaken, delete or bypass tests",
             "Never switch to another paid model",
             "finish is allowed only when all plan tasks",
@@ -1435,6 +1527,40 @@ class DurableAutopilotStateTests(unittest.TestCase):
 
 
 class CloudAutopilotRepeatedCheckGuardTests(unittest.TestCase):
+    def test_main_dispatch_uses_live_repeat_guard_helper(self) -> None:
+        self.assertIn(
+            "should_block_repeated_successful_check",
+            agent.main.__code__.co_names,
+        )
+
+    def test_repeated_check_guard_uses_live_in_session_history(self) -> None:
+        original = list(agent.TOOL_HISTORY)
+        agent.TOOL_HISTORY.clear()
+        try:
+            self.assertFalse(
+                agent.should_block_repeated_successful_check("run_check", {"name": "bundle"})
+            )
+            agent.TOOL_HISTORY.append({
+                "tool": "run_check",
+                "input": {"name": "bundle"},
+                "success": True,
+                "source_changed": False,
+            })
+            self.assertTrue(
+                agent.should_block_repeated_successful_check("run_check", {"name": "bundle"})
+            )
+            agent.TOOL_HISTORY.append({
+                "tool": "edit_file",
+                "input": {"path": "src/fix.ts"},
+                "success": True,
+                "source_changed": True,
+            })
+            self.assertFalse(
+                agent.should_block_repeated_successful_check("run_check", {"name": "bundle"})
+            )
+        finally:
+            agent.TOOL_HISTORY[:] = original
+
     def test_identical_successful_check_is_detected_until_another_action(self) -> None:
         history = [
             {"tool": "run_check", "input": {"name": "bundle"}, "success": True},
@@ -1511,6 +1637,54 @@ class CloudAutopilotRepeatedCheckGuardTests(unittest.TestCase):
         self.assertFalse(agent.tool_result_failed(
             "run_check", {"check": "bundle", "success": True, "output": "ok"}
         ))
+
+    def test_legacy_checkpoint_repeated_check_is_migrated_and_hidden(self) -> None:
+        history = [
+            {"tool": "run_check", "input": {"name": "bundle"}, "success": True},
+            {"tool": "run_check", "input": {"name": "bundle"}, "success": True},
+        ]
+        payload = {
+            "version": agent.CHECKPOINT_VERSION,
+            "messages": [
+                {"role": "system", "content": "system"},
+                {"role": "user", "content": "continue the existing task"},
+            ],
+            "report": {
+                "model": agent.MODEL,
+                "status": "quota_exhausted",
+                "changed": [],
+                "tool_history": history,
+            },
+        }
+        original = agent.CHECKPOINT
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                checkpoint = Path(temp) / "checkpoint.json"
+                checkpoint.write_text(json.dumps(payload), encoding="utf-8")
+                agent.CHECKPOINT = checkpoint
+                _, restored = agent.load_checkpoint()
+        finally:
+            agent.CHECKPOINT = original
+        self.assertTrue(restored["repeat_check_blocked"])
+        names = {item["function"]["name"] for item in agent.active_tools(restored)}
+        self.assertNotIn("run_check", names)
+        self.assertNotIn("run_checks", names)
+
+    def test_repeat_block_is_cleared_only_after_a_real_source_edit(self) -> None:
+        report = {"repeat_check_blocked": True}
+        agent.update_validation_repeat_block(report, source_changed=False)
+        self.assertTrue(report["repeat_check_blocked"])
+        agent.update_validation_repeat_block(report, source_changed=True)
+        self.assertFalse(report["repeat_check_blocked"])
+
+    def test_repeated_check_recovery_hint_requires_implementation(self) -> None:
+        hint = agent.tool_recovery_hint(
+            "run_check",
+            "ValueError",
+            "This exact validation call already succeeded without an intervening source edit.",
+        )
+        self.assertIn("disabled until a real source edit", hint)
+        self.assertIn("engineering plan", hint)
 
     def test_ordinary_tool_error_remains_a_failure(self) -> None:
         self.assertTrue(agent.tool_result_failed("read_file", {"error": "not found"}))

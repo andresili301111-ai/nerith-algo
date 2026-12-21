@@ -29,6 +29,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - name: Validate PR identity and dispatch required suites
+        id: dispatch
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
@@ -57,10 +58,11 @@ jobs:
 
           # The push/PR was created with GITHUB_TOKEN, so explicitly dispatch
           # every workflow that supplies a branch-protection-required context.
+          DISPATCH_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           for workflow in ci.yml native-ide.yml security.yml pages.yml; do
             gh workflow run "$workflow" --repo "$REPOSITORY" --ref "$HEAD_BRANCH"
           done
-
+          echo "started_at=$DISPATCH_STARTED_AT" >> "$GITHUB_OUTPUT"
           echo "Required validation suites dispatched for $EXPECTED_HEAD_SHA."
 
       - name: Wait for all required PR checks
@@ -68,6 +70,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+          DISPATCH_STARTED_AT: ${{ steps.dispatch.outputs.started_at }}
         run: |
           set -euo pipefail
           export REQUIRED_CHECKS='["Cloud agent safety tests","Doctor validation suite","Rust workspace backend","Scan repository for secrets","Audit npm dependencies","Build and deploy web app"]'
@@ -81,7 +84,7 @@ jobs:
           latest={}
           for item in data.get("check_runs", []):
               name=item.get("name")
-              if name in required and (name not in latest or (item.get("created_at") or "") > (latest[name].get("created_at") or "")):
+              if name in required and (item.get("created_at") or "") >= os.environ["DISPATCH_STARTED_AT"] and (name not in latest or (item.get("created_at") or "") > (latest[name].get("created_at") or "")):
                   latest[name]=item
           if any(name not in latest for name in required):
               print("pending")
@@ -93,7 +96,7 @@ jobs:
               print("success")
           ')"
             if [ "$state" = "success" ]; then
-              echo "All five required checks succeeded on $EXPECTED_HEAD_SHA."
+              echo "All six required checks succeeded on $EXPECTED_HEAD_SHA."
               exit 0
             fi
             if [ "$state" = "failed" ]; then
@@ -114,6 +117,7 @@ jobs:
         run: |
           set -euo pipefail
           PR="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER")"
+          HEAD_BRANCH="$(printf '%s' "$PR" | jq -r '.head.ref')"
           if [ "$(printf '%s' "$PR" | jq -r '.state')" != "open" ] \
               || [ "$(printf '%s' "$PR" | jq -r '.draft')" = "true" ] \
               || [ "$(printf '%s' "$PR" | jq -r '.head.sha')" != "$EXPECTED_HEAD_SHA" ] \
@@ -158,6 +162,13 @@ jobs:
             echo "::error::main does not contain the confirmed merge commit."
             exit 1
           fi
+          if [[ "$HEAD_BRANCH" == nerith-autopilot/* ]]; then
+            if gh api --method DELETE "repos/$REPOSITORY/git/refs/heads/$HEAD_BRANCH" >/dev/null 2>&1; then
+              echo "Deleted merged Autopilot branch $HEAD_BRANCH."
+            else
+              echo "::warning::Could not delete merged Autopilot branch $HEAD_BRANCH; checkpoint resume will still detect its merged PR."
+            fi
+          fi
           echo "$MAIN_SHA" > "$RUNNER_TEMP/nerith-main-sha"
 
       - name: Run post-merge validation on main
@@ -167,6 +178,8 @@ jobs:
         run: |
           set -euo pipefail
           MAIN_SHA="$(cat "$RUNNER_TEMP/nerith-main-sha")"
+          DISPATCH_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          export DISPATCH_STARTED_AT
           for workflow in ci.yml native-ide.yml security.yml pages.yml; do
             gh workflow run "$workflow" --repo "$REPOSITORY" --ref main
           done
@@ -182,7 +195,7 @@ jobs:
           latest={}
           for item in data.get("check_runs", []):
               name=item.get("name")
-              if name in required and (name not in latest or (item.get("created_at") or "") > (latest[name].get("created_at") or "")):
+              if name in required and (item.get("created_at") or "") >= os.environ["DISPATCH_STARTED_AT"] and (name not in latest or (item.get("created_at") or "") > (latest[name].get("created_at") or "")):
                   latest[name]=item
           if any(name not in latest for name in required):
               print("pending")

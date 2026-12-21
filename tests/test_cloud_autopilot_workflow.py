@@ -167,7 +167,9 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn("Restore daily Neuron usage ledger", workflow)
         self.assertIn("Upload daily Neuron usage ledger", workflow)
         self.assertIn("nerith-autopilot-usage-ledger", workflow)
-        self.assertIn("MAX_ITERATIONS=12", workflow)
+        self.assertNotIn("MAX_ITERATIONS=", workflow)
+        self.assertIn('"iteration_safety_cap": None', workflow)
+        self.assertIn("AUTOPILOT_DEADLINE_EPOCH - $(date +%s)", workflow)
         self.assertIn("latest daily ledger restored above is authoritative", workflow)
         self.assertIn('[ ! -s "$RUNNER_TEMP/nerith-autopilot-usage.json" ]', workflow)
 
@@ -208,7 +210,8 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
     def test_external_research_is_gated_until_a_plan_exists(self):
         agent = (WORKFLOW.parents[2] / "scripts" / "cloud-autopilot" / "agent.py").read_text(encoding="utf-8")
         self.assertIn('if not has_plan:', agent)
-        self.assertIn('unavailable.update({"search_open_source", "inspect_open_source", "read_open_source_file"})', agent)
+        self.assertIn('"write_file", "edit_file", "run_check", "run_checks"', agent)
+        self.assertIn('if not has_plan:', agent)
         self.assertIn('if not has_plan and FILE_READ_CALLS >= MAX_DISCOVERY_FILE_READS:', agent)
         self.assertIn('unavailable.update(DISCOVERY_PROGRESS_TOOLS)', agent)
 
@@ -263,6 +266,29 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn("resuming conversation on a fresh branch", restore)
         self.assertIn('echo "restored=true" >> "$GITHUB_OUTPUT"', restore)
 
+    def test_squash_merged_checkpoint_branch_resumes_only_unfinished_patch(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        restore = workflow.split(
+            "- name: Restore a previous quota checkpoint", 1
+        )[1].split("- name: Run Cloud Autopilot", 1)[0]
+        self.assertIn(
+            'pulls?state=closed&head=$GITHUB_REPOSITORY:$RESUME_BRANCH',
+            restore,
+        )
+        self.assertIn('if [ -n "$MERGED_PR_NUMBER" ]; then', restore)
+        self.assertIn('RESUME_BRANCH=""', restore)
+        self.assertIn("Checkpoint branch was merged in PR", restore)
+        self.assertIn("git/ref/heads/main", restore)
+        run_step = workflow.split("- name: Run Cloud Autopilot", 1)[1]
+        self.assertIn(
+            'RESUME_PATCH="$RUNNER_TEMP/nerith-resume/changes.patch"',
+            run_step,
+        )
+        self.assertIn(
+            'git merge-base --is-ancestor "$RESUME_HEAD_SHA" origin/main',
+            run_step,
+        )
+
     def test_missing_branch_with_unrestorable_changes_is_rejected(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
         restore = workflow.split(
@@ -284,6 +310,10 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn('isinstance(messages, list)', preflight)
         self.assertIn('isinstance(report.get("changed"), list)', preflight)
         self.assertIn("Checkpoint is malformed or has no resumable conversation state.", preflight)
+        self.assertIn('report.get("status") in {"no_progress_loop", "tool_error_loop", "error", "finished", "agent_error", "invalid_checkpoint"}', preflight)
+        self.assertIn("Malformed checkpoint; scheduled execution paused for manual review.", preflight)
+        self.assertIn("Terminal checkpoint detected; scheduled execution paused.", preflight)
+        self.assertIn("Checkpoint download failed; pausing the scheduled run", preflight)
 
 
     def test_successful_fresh_cycle_supersedes_older_checkpoint(self) -> None:
@@ -304,6 +334,11 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn("no_progress_loop|tool_error_loop|error|finished", restore)
         self.assertIn("Ignoring terminal checkpoint status", restore)
         self.assertIn("cannot be resumed", restore)
+        gate = workflow.split("  schedule-preflight:", 1)[1].split(
+            "  safe-preflight:", 1
+        )[0]
+        self.assertIn('report.get("status") in {"no_progress_loop", "tool_error_loop", "error", "finished", "agent_error", "invalid_checkpoint"}', gate)
+        self.assertIn("SHOULD_RUN=false", gate)
         workflow = WORKFLOW.read_text(encoding="utf-8")
         turn_limit = workflow.split(
             'if [ "$TURN_LIMIT_NO_PROGRESS" -ge "$MAX_NO_PROGRESS_TURN_LIMITS" ]; then', 1
@@ -338,7 +373,7 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
 class CloudAutopilotControlPlaneTests(unittest.TestCase):
     def test_autopilot_can_edit_only_its_control_plane_not_its_safety_tests(self) -> None:
         agent = (WORKFLOW.parents[2] / "scripts" / "cloud-autopilot" / "agent.py").read_text(encoding="utf-8")
-        self.assertIn('READ_ALLOWED_ROOTS = ("src", "src-tauri", "tests", "docs", "scripts", "public")', agent)
+        self.assertIn('READ_ALLOWED_ROOTS = ("src", "src-tauri", "tests", "docs", "scripts", "public", ".devcontainer", ".github")', agent)
         self.assertIn('WRITE_ALLOWED_ROOTS = ("src", "tests", "docs", "scripts/cloud-autopilot")', agent)
         self.assertIn('WRITE_ALLOWED_FILES = frozenset({".github/workflows/cloud-autopilot.yml"})', agent)
         self.assertIn('".github/workflows/autopilot-pr-merge.yml"', agent)
@@ -360,16 +395,25 @@ class CloudAutopilotControlPlaneTests(unittest.TestCase):
         self.assertIn("expected_head_sha", merge_workflow)
         self.assertIn("reviewThreads(first:100)", merge_workflow)
         self.assertIn("reviewDecision", merge_workflow)
-        self.assertEqual(merge_workflow.count('item.get("created_at") or ""'), 2)
+        self.assertEqual(merge_workflow.count('item.get("created_at") or ""'), 4)
+        self.assertEqual(merge_workflow.count('os.environ["DISPATCH_STARTED_AT"]'), 2)
+        self.assertIn("id: dispatch", merge_workflow)
+        self.assertIn("DISPATCH_STARTED_AT: ${{ steps.dispatch.outputs.started_at }}", merge_workflow)
+        self.assertIn("All six required checks succeeded", merge_workflow)
         self.assertNotIn('item.get("started_at") or ""', merge_workflow)
         self.assertIn("merge_method=squash", merge_workflow)
+        self.assertIn('if [[ "$HEAD_BRANCH" == nerith-autopilot/* ]]; then', merge_workflow)
+        self.assertIn("git/refs/heads/$HEAD_BRANCH", merge_workflow)
         self.assertIn("main does not contain the confirmed merge commit", merge_workflow)
         self.assertIn("actions: write", merge_workflow)
         self.assertIn("checks: read", merge_workflow)
         self.assertIn("timeout-minutes: 90", merge_workflow)
         self.assertEqual(merge_workflow.count("deadline=$((SECONDS + 2400))"), 2)
         workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("timeout-minutes: 350", workflow)
+        self.assertIn("AUTOPILOT_BUDGET_SECONDS=$((235 * 60))", workflow)
         self.assertIn("timeout 95m gh run watch", workflow)
+        self.assertLess(235 + 95, 350)
         self.assertIn("actions: write", workflow.split("concurrency:", 1)[0])
         schedule_gate = workflow.split("  schedule-preflight:", 1)[1].split(
             "  safe-preflight:", 1
