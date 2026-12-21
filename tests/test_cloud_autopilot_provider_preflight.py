@@ -132,11 +132,45 @@ class ProviderPreflightTests(unittest.TestCase):
         def missing(path, token):
             if path.endswith("/tokens/verify"):
                 return 200, {"success": True, "result": {"status": "active"}}
-            return 404, {"success": False, "result": None}
+            if "/ai/models/@cf/" in path:
+                return 404, {"success": False, "result": None}
+            return 200, {"success": True, "result": []}
         self.assertEqual(
             verify_account(account, model_id=MODEL, request=missing),
             (False, "configured_workers_ai_model_not_available_for_account"),
         )
+    def test_falls_back_to_account_model_catalog_when_detail_route_returns_404(self):
+        account = AccountCredential(1, ACCOUNT_ID, TOKEN)
+        calls = []
+        def catalog_fallback(path, token):
+            calls.append(path)
+            if path.endswith("/tokens/verify"):
+                return 200, {"success": True, "result": {"status": "active"}}
+            if "/ai/models/@cf/" in path:
+                return 404, {"success": False, "errors": [{"code": 1001, "message": "route unavailable"}]}
+            return 200, {"success": True, "result": [
+                {"model_id": MODEL},
+                {"model_id": "@cf/other/model"},
+            ]}
+        self.assertEqual(
+            verify_account(account, model_id=MODEL, request=catalog_fallback),
+            (True, "verified_via_account_model_catalog"),
+        )
+        self.assertEqual(calls[-1], f"/accounts/{ACCOUNT_ID}/ai/models?search=glm-4.7-flash")
+
+    def test_catalog_fallback_rejects_model_not_listed(self):
+        account = AccountCredential(1, ACCOUNT_ID, TOKEN)
+        def catalog_missing(path, token):
+            if path.endswith("/tokens/verify"):
+                return 200, {"success": True, "result": {"status": "active"}}
+            if "/ai/models/@cf/" in path:
+                return 404, {"success": False, "result": None}
+            return 200, {"success": True, "result": [{"model_id": "@cf/other/model"}]}
+        self.assertEqual(
+            verify_account(account, model_id=MODEL, request=catalog_missing),
+            (False, "configured_workers_ai_model_not_available_for_account"),
+        )
+
     def test_writes_only_verified_ids_to_github_environment(self):
         with tempfile.TemporaryDirectory() as directory:
             env_path = pathlib.Path(directory) / "github-env"
