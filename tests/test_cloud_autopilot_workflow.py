@@ -278,7 +278,7 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn('if [ -n "$MERGED_PR_NUMBER" ]; then', restore)
         self.assertIn('RESUME_BRANCH=""', restore)
         self.assertIn("Checkpoint branch was merged in PR", restore)
-        self.assertIn("git ref/heads/main", restore)
+        self.assertIn("git/ref/heads/main", restore)
         run_step = workflow.split("- name: Run Cloud Autopilot", 1)[1]
         self.assertIn(
             'RESUME_PATCH="$RUNNER_TEMP/nerith-resume/changes.patch"',
