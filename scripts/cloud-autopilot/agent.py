@@ -116,7 +116,7 @@ def repeated_successful_check_count(history: list, tool_name: str, tool_input: d
     for item in reversed(history):
         if not isinstance(item, dict):
             continue
-        if item.get("tool") in WRITE_PROGRESS_TOOLS and item.get("success") is True:
+        if item.get("tool") in WRITE_PROGRESS_TOOLS and item.get("source_changed") is True:
             break
         if item.get("success") is not True and item.get("repeat_blocked") is not True:
             continue
@@ -2686,7 +2686,14 @@ def main() -> int:
                 safe_input = {key: (str(value)[:180] if isinstance(value, str) else value)
                               for key, value in args.items()
                               if key in {"path", "name", "query", "full_name", "names"}}
-                history_item = {"tool": name, "input": safe_input, "success": not failed}
+                source_changed = (
+                    name in WRITE_PROGRESS_TOOLS and not failed
+                    and WRITE_COUNT > session_start_writes
+                )
+                history_item = {
+                    "tool": name, "input": safe_input, "success": not failed,
+                    "source_changed": source_changed,
+                }
                 if repeat_guard_blocked:
                     history_item["repeat_blocked"] = True
                 report["github_cache"] = {"hits": GITHUB_CACHE_HITS, "misses": GITHUB_CACHE_MISSES}
