@@ -171,49 +171,65 @@ def diagnose_account_catalog(
             return "token_verification_network_error", []
         return f"token_verification_http_{status}", []
 
-    models: list[str] = []
-    page = 1
-    total_pages = 1
-    while page <= total_pages and page <= 20:
-        status, payload = request(
-            f"/accounts/{account.account_id}/ai/models?page={page}&per_page=100",
-            account.token,
-        )
-        if status != 200 or payload.get("success") is not True:
-            if status == 403:
-                return "workers_ai_catalog_permission_missing", []
-            if status == 401:
-                return "catalog_request_unauthorized", []
-            if status == 0:
-                return "catalog_network_error", []
-            errors = payload.get("errors")
-            codes = [
-                str(item.get("code")) for item in errors
-                if isinstance(item, dict) and item.get("code") is not None
-            ] if isinstance(errors, list) else []
-            suffix = "_" + ",".join(codes[:3]) if codes else ""
-            return f"catalog_http_{status}{suffix}", []
-        result = payload.get("result")
-        if not isinstance(result, list):
-            return "catalog_response_malformed", []
-        for item in result:
-            if isinstance(item, dict):
-                model_id = item.get("model_id")
-                if isinstance(model_id, str) and model_id.startswith("@cf/"):
-                    models.append(model_id)
-        info = payload.get("result_info")
-        if isinstance(info, dict):
-            try:
-                per_page = max(1, int(info.get("per_page", 100)))
-                total_count = max(0, int(info.get("total_count", len(models))))
-                total_pages = max(1, (total_count + per_page - 1) // per_page)
-            except (TypeError, ValueError):
+    def read_catalog(path_prefix: str) -> tuple[str, list[str]]:
+        found: list[str] = []
+        page = 1
+        total_pages = 1
+        while page <= total_pages and page <= 100:
+            status, response = request(
+                f"{path_prefix}?page={page}&per_page=100", account.token
+            )
+            if status != 200 or response.get("success") is not True:
+                if status == 403:
+                    return "workers_ai_catalog_permission_missing", []
+                if status == 401:
+                    return "catalog_request_unauthorized", []
+                if status == 0:
+                    return "catalog_network_error", []
+                errors = response.get("errors")
+                codes = [
+                    str(item.get("code")) for item in errors
+                    if isinstance(item, dict) and item.get("code") is not None
+                ] if isinstance(errors, list) else []
+                suffix = "_" + ",".join(codes[:3]) if codes else ""
+                return f"catalog_http_{status}{suffix}", []
+            result = response.get("result")
+            if not isinstance(result, list):
+                return "catalog_response_malformed", []
+            for item in result:
+                if isinstance(item, dict):
+                    model_id = item.get("model_id")
+                    if isinstance(model_id, str) and model_id.startswith("@cf/"):
+                        found.append(model_id)
+            info = response.get("result_info")
+            if isinstance(info, dict):
+                try:
+                    per_page = max(1, int(info.get("per_page", 100)))
+                    total_count = max(0, int(info.get("total_count", len(found))))
+                    total_pages = max(1, (total_count + per_page - 1) // per_page)
+                except (TypeError, ValueError):
+                    total_pages = page
+            else:
                 total_pages = page
-        else:
-            total_pages = page
-        page += 1
+            page += 1
+        if page <= total_pages:
+            return "catalog_readable_truncated_after_10000_models", found
+        return "catalog_readable", found
 
-    return ("catalog_readable_truncated_after_2000_models" if page <= total_pages else "catalog_readable"), models
+    account_catalog_path = f"/accounts/{account.account_id}/ai/models"
+    reason, models = read_catalog(account_catalog_path)
+    if reason != "catalog_readable":
+        return reason, models
+    if models:
+        return "account_catalog_readable", models
+
+    # Cloudflare also exposes the public Workers AI catalog independently of
+    # an account's priced/entitled catalog. Use it for model discovery only;
+    # candidate selection still requires the account-scoped model detail route.
+    reason, public_models = read_catalog("/ai/catalog/models")
+    if reason != "catalog_readable":
+        return f"account_catalog_empty; public_{reason}", public_models
+    return "account_catalog_empty; public_catalog_readable", public_models
 
 
 def diagnose_all_accounts(accounts: list[AccountCredential]) -> None:
