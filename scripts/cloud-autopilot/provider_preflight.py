@@ -152,6 +152,83 @@ def verify_account(
         return False, "model_detail_returned_an_unexpected_response"
     return False, f"model_detail_check_failed_http_{status or 'network'}"
 
+
+def diagnose_account_catalog(
+    account: AccountCredential,
+    *,
+    request: Callable[[str, str], tuple[int, dict[str, Any]]] = request_json,
+) -> tuple[str, list[str]]:
+    """Explain token/catalog access and return visible Workers AI model IDs."""
+    status, payload = request(f"/accounts/{account.account_id}/tokens/verify", account.token)
+    token_ok = status == 200 and _active_token(payload)
+    if not token_ok:
+        status, payload = request("/user/tokens/verify", account.token)
+        token_ok = status == 200 and _active_token(payload)
+    if not token_ok:
+        if status in (401, 403):
+            return "token_invalid_or_token_verify_permission_missing", []
+        if status == 0:
+            return "token_verification_network_error", []
+        return f"token_verification_http_{status}", []
+
+    models: list[str] = []
+    page = 1
+    total_pages = 1
+    while page <= total_pages and page <= 20:
+        status, payload = request(
+            f"/accounts/{account.account_id}/ai/models?page={page}&per_page=100",
+            account.token,
+        )
+        if status != 200 or payload.get("success") is not True:
+            if status == 403:
+                return "workers_ai_catalog_permission_missing", []
+            if status == 401:
+                return "catalog_request_unauthorized", []
+            if status == 0:
+                return "catalog_network_error", []
+            errors = payload.get("errors")
+            codes = [
+                str(item.get("code")) for item in errors
+                if isinstance(item, dict) and item.get("code") is not None
+            ] if isinstance(errors, list) else []
+            suffix = "_" + ",".join(codes[:3]) if codes else ""
+            return f"catalog_http_{status}{suffix}", []
+        result = payload.get("result")
+        if not isinstance(result, list):
+            return "catalog_response_malformed", []
+        for item in result:
+            if isinstance(item, dict):
+                model_id = item.get("model_id")
+                if isinstance(model_id, str) and model_id.startswith("@cf/"):
+                    models.append(model_id)
+        info = payload.get("result_info")
+        if isinstance(info, dict):
+            try:
+                per_page = max(1, int(info.get("per_page", 100)))
+                total_count = max(0, int(info.get("total_count", len(models))))
+                total_pages = max(1, (total_count + per_page - 1) // per_page)
+            except (TypeError, ValueError):
+                total_pages = page
+        else:
+            total_pages = page
+        page += 1
+
+    return ("catalog_readable_truncated_after_2000_models" if page <= total_pages else "catalog_readable"), models
+
+
+def diagnose_all_accounts(accounts: list[AccountCredential]) -> None:
+    """Print actionable per-slot diagnostics without exposing account IDs or tokens."""
+    print("Cloudflare preflight: detailed account diagnostics (metadata GET only):")
+    for account in accounts:
+        reason, models = diagnose_account_catalog(account)
+        print(f"  slot {account.slot}: {reason}; Workers AI models visible: {len(models)}")
+        if models:
+            preview = ", ".join(models[:20])
+            remainder = len(models) - min(len(models), 20)
+            if remainder:
+                preview += f", ... (+{remainder} more)"
+            print(f"    visible model IDs: {preview}")
+
 def model_candidates(environ: Mapping[str, str]) -> list[str]:
     """Return unique, syntactically valid models in operator-preferred order."""
     preferred = str(environ.get("NERITH_MODEL", DEFAULT_MODEL_ID)).strip() or DEFAULT_MODEL_ID
@@ -227,8 +304,10 @@ def main() -> int:
     )
     model_id, valid_ids, failures = select_model(accounts, candidates)
     if not valid_ids or not model_id:
-        print("Cloudflare preflight: FAIL — no account exposes any configured function-calling model candidate.")
-        print("Set the repository Actions variable NERITH_MODEL to a model visible in the account Workers AI catalog.")
+        print("Cloudflare preflight: FAIL — no configured model candidate was verified.")
+        diagnose_all_accounts(accounts)
+        print("Use a model ID printed above that is compatible with the agent's tool/function-calling interface,")
+        print("then set the repository Actions variable NERITH_MODEL. Catalog visibility alone does not prove inference entitlement.")
         return 1
     print(f"Cloudflare preflight: selected {model_id} for {len(valid_ids)}/{len(accounts)} verified account(s).")
 
