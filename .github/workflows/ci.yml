@@ -51,11 +51,11 @@ jobs:
           web=false
           while IFS= read -r file; do
             case "$file" in
-              scripts/cloud-autopilot/*|tests/test_cloud_autopilot_*.py)
+              scripts/cloud-autopilot/*|tests/test_cloud_autopilot_*.py|.github/workflows/cloud-autopilot.yml|.github/workflows/ci.yml)
                 cloud=true ;;
             esac
             case "$file" in
-              src/*|public/*|index.html|package.json|package-lock.json|vite.config.*|tsconfig*.json|playwright.config.*|tests/*.spec.ts|scripts/doctor.mjs|scripts/check-bundle-size.mjs)
+              src/*|public/*|index.html|package.json|package-lock.json|vite.config.*|tsconfig*.json|playwright.config.*|tests/*.spec.ts|scripts/doctor.mjs|scripts/check-bundle-size.mjs|.github/workflows/ci.yml)
                 web=true ;;
             esac
           done <<< "$changed"
@@ -78,7 +78,9 @@ jobs:
   web-doctor:
     name: Doctor validation suite
     needs: detect-changes
-    if: needs.detect-changes.outputs.web_app == 'true' || needs.detect-changes.outputs.cloud_agent == 'true'
+    # Cloud-agent changes have their own Python suite; avoid reinstalling the
+    # web stack and Chromium unless web application inputs actually changed.
+    if: needs.detect-changes.outputs.web_app == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
