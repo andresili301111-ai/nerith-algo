@@ -164,5 +164,18 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn("GitHub API request failed with HTTP", agent)
         self.assertIn("Stop external research", agent)
 
+    def test_manual_dispatch_is_not_blocked_by_scheduled_checkpoint_gate(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        gate = workflow.split("  schedule-preflight:", 1)[1].split(
+            "  autonomous-engineering:", 1
+        )[0]
+        self.assertIn('SHOULD_RUN=true', gate)
+        self.assertIn('if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then', gate)
+        self.assertIn('echo "should_run=$SHOULD_RUN" >> "$GITHUB_OUTPUT"', gate)
+        self.assertNotIn('SHOULD_RUN=false', gate.split(
+            'if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then', 1
+        )[0])
+
+
 if __name__ == "__main__":
     unittest.main()
