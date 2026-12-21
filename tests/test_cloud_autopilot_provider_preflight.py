@@ -91,17 +91,23 @@ class ProviderPreflightTests(unittest.TestCase):
         self.assertEqual(reason, "token_not_active_or_not_verifiable")
         self.assertEqual(len(calls), 2)
 
-    def test_rejects_missing_model_permission_and_wrong_model(self):
+    def test_metadata_read_denial_does_not_block_inference_capable_account(self):
         account = AccountCredential(1, ACCOUNT_ID, TOKEN)
-        def denied(path, token):
+        calls = []
+        def metadata_denied(path, token):
+            calls.append(path)
             if path.endswith("/tokens/verify"):
                 return 200, {"success": True, "result": {"status": "active"}}
             return 403, {}
-        self.assertEqual(
-            verify_account(account, model_id=MODEL, request=denied),
-            (False, "workers_ai_model_metadata_read_permission_missing"),
-        )
 
+        self.assertEqual(
+            verify_account(account, model_id=MODEL, request=metadata_denied),
+            (True, "model_metadata_unavailable_inference_will_verify_access"),
+        )
+        self.assertEqual(len(calls), 2)
+
+    def test_rejects_wrong_model(self):
+        account = AccountCredential(1, ACCOUNT_ID, TOKEN)
         def wrong_model(path, token):
             if path.endswith("/tokens/verify"):
                 return 200, {"success": True, "result": {"status": "active"}}
