@@ -386,6 +386,27 @@ jobs:
             echo "The explicitly selected run has no resumable checkpoint."
             exit 1
           fi
+          if ! PYTHONPATH=scripts/cloud-autopilot python3 - "$RUNNER_TEMP/nerith-resume/checkpoint.json" <<'PY'
+          import json
+          import sys
+          from durable_state import validate_checkpoint
+
+          try:
+              with open(sys.argv[1], encoding="utf-8") as handle:
+                  payload = json.load(handle)
+              validate_checkpoint(payload, expected_version=1)
+          except (OSError, ValueError, TypeError, RecursionError) as error:
+              print(f"Checkpoint is not safely resumable: {error}")
+              raise SystemExit(1)
+          PY
+          then
+            if [ -z "$EXPLICIT_RESUME_RUN_ID" ]; then
+              echo "Ignoring malformed automatic checkpoint; starting a fresh engineering cycle."
+              exit 0
+            fi
+            echo "The explicitly selected checkpoint is invalid; refusing unsafe resume."
+            exit 1
+          fi
           test -f "$RUNNER_TEMP/nerith-resume/changes.patch"
           python - "$RUNNER_TEMP/nerith-resume/changes.patch" "$RUNNER_TEMP/nerith-resume/full-branch.patch" <<'PY'
           from pathlib import PurePosixPath
