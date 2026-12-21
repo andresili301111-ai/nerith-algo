@@ -324,6 +324,7 @@ class CloudAutopilotControlPlaneTests(unittest.TestCase):
     def test_autopilot_merge_is_isolated_and_checks_every_required_context(self) -> None:
         merge_workflow = (WORKFLOW.parent / "autopilot-pr-merge.yml").read_text(encoding="utf-8")
         for required in (
+            "Cloud agent safety tests",
             "Doctor validation suite",
             "Rust workspace backend",
             "Scan repository for secrets",
