@@ -1010,6 +1010,14 @@ jobs:
           set -euo pipefail
           PR_NUMBER="$(gh pr view "$BRANCH" --repo "$REPOSITORY" --json number --jq '.number')"
           EXPECTED_HEAD_SHA="$(gh pr view "$PR_NUMBER" --repo "$REPOSITORY" --json headRefOid --jq '.headRefOid')"
+          # GitHub only dispatches workflow_dispatch files already present on
+          # the default branch. The first PR bootstraps this guard, so it must
+          # be merged once by the repository owner after all required checks pass.
+          if ! gh api "repos/$REPOSITORY/contents/.github/workflows/autopilot-pr-merge.yml?ref=main" >/dev/null 2>&1; then
+            echo "::warning::The guarded merge workflow is not on main yet; this is its bootstrap PR. Required checks are complete, but the first merge must be performed by the repository owner."
+            echo "guard_bootstrap_required=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           # The guard workflow runs from main, not from the PR branch.
           # Match its dispatched run to the exact main ref SHA and start window.
           GUARD_REF_SHA="$(gh api "repos/$REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
