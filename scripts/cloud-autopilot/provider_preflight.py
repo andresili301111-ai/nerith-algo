@@ -244,8 +244,8 @@ def select_model(accounts: list[AccountCredential], candidates: list[str], *, re
             else:
                 model_failures.append(f"slot {account.slot}: {reason}")
         print(
-            f"Cloudflare preflight: model {model_id} verified on "
-            f"{len(verified_ids)}/{len(accounts)} account(s)."
+            f"Cloudflare preflight: model {model_id} will be attempted with "
+            f"{len(verified_ids)}/{len(accounts)} active-token account(s)."
         )
         if len(verified_ids) > len(best_accounts):
             best_model, best_accounts, failures = model_id, verified_ids, model_failures
@@ -295,7 +295,7 @@ def main() -> int:
         print("Use a model ID printed above that is compatible with the agent's tool/function-calling interface,")
         print("then set the repository Actions variable NERITH_MODEL. Catalog visibility alone does not prove inference entitlement.")
         return 1
-    print(f"Cloudflare preflight: selected {model_id} for {len(valid_ids)}/{len(accounts)} verified account(s).")
+    print(f"Cloudflare preflight: selected {model_id} for {len(valid_ids)}/{len(accounts)} active-token account(s); inference will confirm model access.")
 
     try:
         write_github_environment(valid_ids, model_id, environ)
@@ -304,11 +304,11 @@ def main() -> int:
         return 1
 
     print(
-        f"Cloudflare preflight: PASS — {len(valid_ids)}/{len(accounts)} account(s) verified; "
-        "only verified accounts will be available to the agent."
+        f"Cloudflare preflight: PASS — {len(valid_ids)}/{len(accounts)} account token(s) active; "
+        "only active-token accounts will be available to the agent."
     )
     if failures:
-        print(f"Cloudflare preflight: {len(failures)} account(s) excluded from failover.")
+        print(f"Cloudflare preflight: {len(failures)} account(s) excluded because their tokens could not be verified.")
     print("This check uses token-verification GET requests only; model access is checked by the agent inference request. No Neurons are consumed here.")
     return 0
 
