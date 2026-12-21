@@ -60,9 +60,17 @@ class CloudAutopilotWorkflowContractTests(unittest.TestCase):
         self.assertNotIn("read_files", next_names)
         self.assertNotIn("list_files", next_names)
         self.assertNotIn("search_open_source", next_names)
-        self.assertIn("run_check", next_names)
-        self.assertIn("run_checks", next_names)
+        self.assertNotIn("run_check", next_names)
+        self.assertNotIn("run_checks", next_names)
         self.assertIn("edit_file", next_names)
+
+        agent.WRITE_COUNT = 1
+        after_source_edit = {
+            item["function"]["name"]
+            for item in agent.active_tools(after_follow_up)
+        }
+        self.assertIn("run_check", after_source_edit)
+        self.assertIn("run_checks", after_source_edit)
 
     def test_turn_and_tool_limits_remain_resumable(self) -> None:
         self.assertEqual(agent.workflow_exit_code("turn_limit"), 76)
