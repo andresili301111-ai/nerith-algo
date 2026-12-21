@@ -252,6 +252,8 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             agent.safe_path(".github/workflows/ci.yml")
         with self.assertRaises(ValueError):
+            agent.safe_path(".github/workflows/autopilot-pr-merge.yml")
+        with self.assertRaises(ValueError):
             agent.safe_path("/tmp/secret.txt")
         with self.assertRaises(ValueError):
             agent.safe_path("tests/test_cloud_autopilot_agent.py", writing=True)
