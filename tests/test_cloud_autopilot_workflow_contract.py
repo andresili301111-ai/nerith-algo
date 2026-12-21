@@ -60,6 +60,8 @@ class CloudAutopilotWorkflowContractTests(unittest.TestCase):
         self.assertNotIn("read_files", next_names)
         self.assertNotIn("list_files", next_names)
         self.assertNotIn("search_open_source", next_names)
+        self.assertIn("run_check", next_names)
+        self.assertIn("run_checks", next_names)
         self.assertIn("edit_file", next_names)
 
     def test_turn_and_tool_limits_remain_resumable(self) -> None:
