@@ -490,6 +490,18 @@ jobs:
             RESUME_HEAD_SHA="$(cat "$RUNNER_TEMP/nerith-resume/branch-head-sha.txt")"
             [[ "$RESUME_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid checkpoint branch SHA"; exit 1; }
           fi
+          # A quota checkpoint can outlive the PR that contains its completed
+          # iterations. Squash merge leaves the old branch head outside main's
+          # ancestry, so detect the merged PR and resume only the unfinished
+          # working-tree patch on top of the current main commit.
+          if [ -n "$RESUME_BRANCH" ]; then
+            MERGED_PR_NUMBER="$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=closed&head=$GITHUB_REPOSITORY:$RESUME_BRANCH&per_page=100" --jq '[.[] | select(.merged_at != null and .base.ref == "main")] | sort_by(.merged_at) | last | .number // empty')"
+            if [ -n "$MERGED_PR_NUMBER" ]; then
+              RESUME_BRANCH=""
+              RESUME_HEAD_SHA="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+              echo "Checkpoint branch was merged in PR #$MERGED_PR_NUMBER; resume only the unfinished iteration patch on current main."
+            fi
+          fi
           # A missing branch is recoverable when the checkpoint contains no
           # source diff and its recorded base commit is already in main. In that
           # case the conversation can safely continue on a fresh run branch.
