@@ -1365,7 +1365,7 @@ def active_tools(report: dict | None = None) -> list[dict]:
     if not has_plan:
         unavailable.update({
             "search_open_source", "inspect_open_source", "read_open_source_file",
-            "write_file", "edit_file",
+            "write_file", "edit_file", "run_check", "run_checks",
         })
     if SEARCH_CALLS >= MAX_SEARCH_CALLS:
         unavailable.add("search_open_source")
