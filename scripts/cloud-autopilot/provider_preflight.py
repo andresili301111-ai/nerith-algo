@@ -19,7 +19,7 @@ API_BASE = "https://api.cloudflare.com/client/v4"
 DEFAULT_MODEL_ID = "@cf/zai-org/glm-4.7-flash"
 # Ordered, function-calling-capable Workers AI fallbacks. Every candidate is
 # verified against the live account catalog before it can be selected.
-DEFAULT_MODEL_FALLBACKS = ("@cf/qwen/qwen3.8-27b", "@cf/zai-org/glm-5.3")
+DEFAULT_MODEL_FALLBACKS = ("@cf/qwen/qwen3.8-27b",)
 MAX_ACCOUNTS = 9
 ACCOUNT_ID_PATTERN = re.compile(r"^[0-9a-fA-F]{32}$")
 
