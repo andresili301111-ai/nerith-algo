@@ -7,13 +7,13 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Preflight is the safe default and never calls Cloudflare AI. Choose execute only when you want model inference."
+        description: "Execute starts the engineering agent and may consume Neurons. Choose preflight for checks without model inference."
         required: true
         type: choice
         options:
           - preflight
           - execute
-        default: preflight
+        default: execute
       task:
         description: "Optional engineering task for NERITH Autopilot (leave empty for autonomous maintenance)"
         required: false

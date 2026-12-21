@@ -78,9 +78,9 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertNotIn("github.event_name == 'issues'", workflow)
 
 
-    def test_manual_preflight_is_safe_default_and_disables_ai_engineering_job(self) -> None:
+    def test_manual_execute_is_default_and_preflight_remains_safe_option(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn("default: preflight", workflow)
+        self.assertIn("default: execute", workflow)
         self.assertIn("          - preflight", workflow)
         self.assertIn("          - execute", workflow)
         gate = workflow.split("  schedule-preflight:", 1)[1].split(

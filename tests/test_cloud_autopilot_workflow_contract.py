@@ -15,6 +15,12 @@ from workflow_report import MAX_SUMMARY_CHARS, render_summary
 
 
 class CloudAutopilotWorkflowContractTests(unittest.TestCase):
+    def test_manual_run_defaults_to_real_execution_not_preflight(self) -> None:
+        workflow = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "cloud-autopilot.yml").read_text(encoding="utf-8")
+        self.assertIn("default: execute", workflow)
+        self.assertIn("github.event.inputs.mode == 'preflight'", workflow)
+        self.assertIn("name: Cloud AI engineering cycle", workflow)
+
     def test_no_progress_loop_is_terminal_not_resumable(self) -> None:
         self.assertEqual(agent.workflow_exit_code("no_progress_loop"), 75)
 
