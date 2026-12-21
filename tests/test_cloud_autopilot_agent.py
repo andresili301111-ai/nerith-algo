@@ -1353,9 +1353,22 @@ class CloudAutopilotRepeatedCheckGuardTests(unittest.TestCase):
         self.assertEqual(
             agent.repeated_successful_check_count(history, "run_check", {"name": "bundle"}), 2
         )
-        history.append({"tool": "write_file", "input": {"path": "src/a.ts"}, "success": True})
+        history.append({
+            "tool": "write_file", "input": {"path": "src/a.ts"},
+            "success": True, "source_changed": True,
+        })
         self.assertEqual(
             agent.repeated_successful_check_count(history, "run_check", {"name": "bundle"}), 0
+        )
+
+    def test_unchanged_write_does_not_reset_successful_check_guard(self) -> None:
+        history = [
+            {"tool": "run_check", "input": {"name": "bundle"}, "success": True},
+            {"tool": "write_file", "input": {"path": "src/a.ts"},
+             "success": True, "source_changed": False},
+        ]
+        self.assertEqual(
+            agent.repeated_successful_check_count(history, "run_check", {"name": "bundle"}), 1
         )
 
     def test_different_check_does_not_count_as_a_repeat(self) -> None:
