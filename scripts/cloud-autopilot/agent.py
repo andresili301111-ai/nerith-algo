@@ -90,6 +90,38 @@ def update_read_only_progress(
         return 0
     return current
 
+def repeated_successful_check_count(history: list, tool_name: str, tool_input: dict) -> int:
+    """Count identical successful check calls at the end of the tool history.
+
+    A source edit or any different action breaks the sequence, so a check can be
+    rerun after implementation/repair but cannot burn turns by repeating itself.
+    """
+    if tool_name not in {"run_check", "run_checks"} or not isinstance(history, list):
+        return 0
+    count = 0
+    for item in reversed(history):
+        if not isinstance(item, dict):
+            break
+        if (item.get("tool") != tool_name or item.get("input") != tool_input
+                or item.get("success") is not True):
+            break
+        count += 1
+    return count
+
+
+def tool_result_failed(tool_name: str, output: dict) -> bool:
+    """Treat unsuccessful validation results as failed tool actions, not successes."""
+    if not isinstance(output, dict):
+        return True
+    if "error" in output:
+        return True
+    if tool_name == "run_check":
+        return output.get("success") is False
+    if tool_name == "run_checks":
+        return bool(output.get("failed"))
+    return False
+
+
 
 def _reject_nonfinite_json_constant(value: str):
     raise ValueError(f"Non-finite JSON number is not permitted: {value}")
@@ -2537,9 +2569,22 @@ def main() -> int:
                     safe_args = {
                         key: (str(value)[:180] if isinstance(value, str) else value)
                         for key, value in args.items()
-                        if key in {"path", "query", "full_name", "name"}
+                        if key in {"path", "query", "full_name", "name", "names"}
                     }
                     emit_progress(report, "tool_started", tool=name, **safe_args)
+                    safe_check_input = {
+                        key: (str(value)[:180] if isinstance(value, str) else value)
+                        for key, value in args.items()
+                        if key in {"name", "names"}
+                    }
+                    if (name in {"run_check", "run_checks"}
+                            and repeated_successful_check_count(
+                                report.get("tool_history", []), name, safe_check_input
+                            ) >= 1):
+                        raise ValueError(
+                            "This exact validation call already succeeded without an intervening source edit. "
+                            "Do not repeat it; inspect the result, implement a meaningful change, or finish with a justified no-change reason."
+                        )
                     if name == "list_files":
                         output = list_files(args)
                     elif name == "read_files":
@@ -2593,10 +2638,16 @@ def main() -> int:
                         "recovery": tool_recovery_hint(name or "unknown", error_type, error_message),
                         "retry_policy": "one bounded repair attempt; identical repeated failure stops the agent safely",
                     }
-                failed = "error" in output
+                failed = tool_result_failed(name, output)
+                if failed and error_type is None and name in {"run_check", "run_checks"}:
+                    error_type = "CheckFailed"
+                    error_message = (
+                        f"Validation failed: {output.get('check', ','.join(output.get('failed', [])))}. "
+                        "Inspect the captured output, make a source change if warranted, then retry once."
+                    )[:500]
                 safe_input = {key: (str(value)[:180] if isinstance(value, str) else value)
                               for key, value in args.items()
-                              if key in {"path", "name", "query", "full_name"}}
+                              if key in {"path", "name", "query", "full_name", "names"}}
                 history_item = {"tool": name, "input": safe_input, "success": not failed}
                 report["github_cache"] = {"hits": GITHUB_CACHE_HITS, "misses": GITHUB_CACHE_MISSES}
                 if not failed and name in {"read_file", "read_files"}:
