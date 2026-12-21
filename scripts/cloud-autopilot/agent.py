@@ -604,7 +604,7 @@ def write_file(args: dict) -> dict:
     raw, content, expected = args.get("path"), normalize_write_content(args.get("content")), args.get("expected_sha256")
     encoded = content.encode("utf-8")
     if len(encoded) > MAX_WRITE_BYTES:
-        raise ValueError("File exceeds the 120 KiB write limit")
+        raise ValueError("File exceeds the 220,000-byte write limit")
     if looks_secret(content):
         raise ValueError("Potential secret in proposed content; write refused")
     path = safe_path(raw, writing=True)
