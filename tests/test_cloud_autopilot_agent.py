@@ -1475,12 +1475,33 @@ class CloudAutopilotMaintenanceScopeTests(unittest.TestCase):
             agent.safe_path(".github/workflows/cloud-autopilot.yml"),
             agent.ROOT / ".github" / "workflows" / "cloud-autopilot.yml",
         )
-        with self.assertRaises(ValueError):
-            agent.safe_path(".github/workflows/ci.yml")
-        with self.assertRaises(ValueError):
-            agent.safe_path("tests/test_cloud_autopilot_agent.py", writing=True)
-        with self.assertRaises(ValueError):
-            agent.safe_path("tests/test_cloud_autopilot_workflow.py", writing=True)
+        self.assertEqual(
+            agent.safe_path(".github/workflows/ci.yml"),
+            agent.ROOT / ".github" / "workflows" / "ci.yml",
+        )
+        self.assertEqual(
+            agent.safe_path("src-tauri/Cargo.toml"),
+            agent.ROOT / "src-tauri" / "Cargo.toml",
+        )
+        self.assertEqual(
+            agent.safe_path("package.json"),
+            agent.ROOT / "package.json",
+        )
+        self.assertEqual(
+            agent.safe_path(".github/workflows/autopilot-pr-merge.yml"),
+            agent.ROOT / ".github" / "workflows" / "autopilot-pr-merge.yml",
+        )
+        for path in (
+            ".github/workflows/ci.yml",
+            ".github/workflows/autopilot-pr-merge.yml",
+            "src-tauri/Cargo.toml",
+            "package.json",
+            "scripts/doctor.mjs",
+            "tests/test_cloud_autopilot_agent.py",
+            "tests/test_cloud_autopilot_workflow.py",
+        ):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                agent.safe_path(path, writing=True)
 
     def test_one_coordinator_hides_specialist_worker_tool(self) -> None:
         names = {
