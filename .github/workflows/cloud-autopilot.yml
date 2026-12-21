@@ -451,6 +451,7 @@ jobs:
                       continue
                   path = PurePosixPath(raw)
                   if (path.is_absolute() or ".." in path.parts or "\\" in raw or "\x00" in raw
+                          or raw.startswith("tests/test_cloud_autopilot_")
                           or not (raw.startswith(("src/", "tests/", "docs/", "scripts/cloud-autopilot/"))
                                   or raw == ".github/workflows/cloud-autopilot.yml")):
                       raise SystemExit("Checkpoint patch contains a path outside the permitted source roots.")
