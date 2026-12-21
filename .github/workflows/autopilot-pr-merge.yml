@@ -26,7 +26,7 @@ jobs:
   guarded-merge:
     name: Validate required checks and merge exact PR head
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 90
     steps:
       - name: Validate PR identity and dispatch required suites
         env:
@@ -71,7 +71,7 @@ jobs:
         run: |
           set -euo pipefail
           export REQUIRED_CHECKS='["Doctor validation suite","Rust workspace backend","Scan repository for secrets","Audit npm dependencies","Build and deploy web app"]'
-          deadline=$((SECONDS + 3300))
+          deadline=$((SECONDS + 2400))
           while [ "$SECONDS" -lt "$deadline" ]; do
             payload="$(gh api "repos/$REPOSITORY/commits/$EXPECTED_HEAD_SHA/check-runs?per_page=100")"
             state="$(printf '%s' "$payload" | python3 -c '
@@ -172,7 +172,7 @@ jobs:
           done
 
           export REQUIRED_CHECKS='["Doctor validation suite","Rust workspace backend","Scan repository for secrets","Audit npm dependencies","Build and deploy web app"]'
-          deadline=$((SECONDS + 3300))
+          deadline=$((SECONDS + 2400))
           while [ "$SECONDS" -lt "$deadline" ]; do
             payload="$(gh api "repos/$REPOSITORY/commits/$MAIN_SHA/check-runs?per_page=100")"
             state="$(printf '%s' "$payload" | python3 -c '
