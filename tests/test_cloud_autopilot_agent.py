@@ -505,6 +505,34 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         )
         self.assertEqual(count, 5)
 
+    def test_successful_validation_counts_as_read_only_progress_until_an_edit(self) -> None:
+        count = agent.update_read_only_progress(
+            0, "run_check", False, write_count=1, session_start_writes=0,
+        )
+        self.assertEqual(count, 0)
+        count = agent.update_read_only_progress(
+            0, "run_check", False, write_count=0, session_start_writes=0,
+        )
+        self.assertEqual(count, 1)
+
+    def test_post_plan_successful_validation_requires_an_edit_before_next_check(self) -> None:
+        plan = {"plan": [{"step": "Implement a verified fix"}], "post_plan_read_only_tools": 0}
+        tools_before = {
+            item["function"]["name"]
+            for item in agent.active_tools(plan)
+            if isinstance(item, dict) and isinstance(item.get("function"), dict)
+        }
+        self.assertIn("run_check", tools_before)
+        self.assertIn("run_checks", tools_before)
+        plan["post_plan_read_only_tools"] = 1
+        tools_after = {
+            item["function"]["name"]
+            for item in agent.active_tools(plan)
+            if isinstance(item, dict) and isinstance(item.get("function"), dict)
+        }
+        self.assertNotIn("run_check", tools_after)
+        self.assertNotIn("run_checks", tools_after)
+
     def test_write_invalidates_cached_file_content(self) -> None:
         path = agent.ROOT / "src" / "cached.ts"
         path.write_text("export const value = 1;\n", encoding="utf-8")
