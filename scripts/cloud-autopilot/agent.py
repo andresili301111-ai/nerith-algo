@@ -113,6 +113,32 @@ def source_write_changed(tool_name: str, failed: bool, write_count_before: int, 
     )
 
 
+def has_repeated_successful_check(history: list) -> bool:
+    """Detect a repeated successful check in a checkpoint since its last real source edit."""
+    if not isinstance(history, list):
+        return False
+    seen: set[str] = set()
+    for item in reversed(history):
+        if not isinstance(item, dict):
+            continue
+        if (item.get("tool") in WRITE_PROGRESS_TOOLS and item.get("success") is True
+                and item.get("source_changed", True) is True):
+            break
+        if item.get("success") is not True:
+            continue
+        names = _check_names(item.get("tool"), item.get("input", {}))
+        if seen & names:
+            return True
+        seen.update(names)
+    return False
+
+
+def update_validation_repeat_block(report: dict, source_changed: bool) -> None:
+    """Re-enable checks only after an actual source write/edit."""
+    if source_changed:
+        report["repeat_check_blocked"] = False
+
+
 def repeated_successful_check_count(history: list, tool_name: str, tool_input: dict) -> int:
     """Count checks already passed since the last successful source edit.
 
@@ -557,6 +583,10 @@ def tool_recovery_hint(name: str, error_type: str, error_message: str) -> str:
     if name == "finish" and "successful checks" in message:
         return ("Do not call finish again yet. Run the missing required checks after the latest source edit, "
                 "repair any failure, and rerun the checks before finishing.")
+    if name in {"run_check", "run_checks"} and "already succeeded without an intervening source edit" in message:
+        return ("This validation already passed. Validation tools are disabled until a real source edit. "
+                "Create or continue the engineering plan, implement the next meaningful source change, "
+                "then run the required checks once. Do not retry this check.")
     if name == "run_check" and "only after a source edit" in message:
         return ("This check is premature because no source change exists in this iteration. "
                 "Continue implementation first; do not rerun doctor/diff until a real source edit is made.")
@@ -1351,6 +1381,8 @@ def active_tools(report: dict | None = None) -> list[dict]:
     unavailable = set()
     if LIST_FILES_CALLED:
         unavailable.add("list_files")
+    if isinstance(report, dict) and report.get("repeat_check_blocked") is True:
+        unavailable.update({"run_check", "run_checks"})
     # External GitHub research is deliberately unavailable until the agent has
     # committed to a concrete, measurable milestone. This prevents speculative
     # searches/inspections from consuming turns before a plan exists.
@@ -1843,6 +1875,11 @@ def load_checkpoint() -> tuple[list | None, dict | None]:
         messages, report = validate_checkpoint(payload, CHECKPOINT_VERSION)
         if report.get("model") not in (None, MODEL):
             raise ValueError("Checkpoint model does not match the configured Cloudflare model")
+        # Old checkpoints may already contain a repeated successful check but
+        # predate the explicit blocked-state flag. Resume them with validation
+        # tools hidden until the agent makes a real source edit.
+        if has_repeated_successful_check(report.get("tool_history", [])):
+            report["repeat_check_blocked"] = True
         phase_state = report.get("phase_state")
         if (report.get("plan") and isinstance(phase_state, dict)
                 and phase_state.get("phase") in {"planning", "discovery"}):
@@ -2732,12 +2769,14 @@ def main() -> int:
                 source_changed = source_write_changed(
                     name, failed, write_count_before_tool, WRITE_COUNT
                 )
+                update_validation_repeat_block(report, source_changed)
                 history_item = {
                     "tool": name, "input": safe_input, "success": not failed,
                     "source_changed": source_changed,
                 }
                 if repeat_guard_blocked:
                     history_item["repeat_blocked"] = True
+                    report["repeat_check_blocked"] = True
                 report["github_cache"] = {"hits": GITHUB_CACHE_HITS, "misses": GITHUB_CACHE_MISSES}
                 if not failed and name in {"read_file", "read_files"}:
                     file_items = [output] if name == "read_file" else output.get("files", [])
