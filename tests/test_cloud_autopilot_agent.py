@@ -1047,16 +1047,30 @@ class DurableAutopilotStateTests(unittest.TestCase):
         agent.LIST_FILES_CALLED = False
         try:
             result = agent.list_files({})
+            readable_workflow = agent.safe_path(".github/workflows/cloudflare-failover-simulation.yml")
+            self.assertTrue(readable_workflow.is_file())
+            with self.assertRaises(ValueError):
+                agent.safe_path(".github/workflows/cloudflare-failover-simulation.yml", writing=True)
         finally:
             agent.ROOT = temporary_root
             agent.LIST_FILES_CALLED = previous_list_files_called
         files = set(result["files"])
         self.assertFalse(result["truncated"])
-        self.assertGreaterEqual(result["total_bytes"], 1_000_000)
-        self.assertIn("src-tauri/Cargo.toml", files)
-        self.assertIn("package.json", files)
-        self.assertIn(".github/workflows/native-ide.yml", files)
-        self.assertIn(".github/workflows/autopilot-pr-merge.yml", files)
+        self.assertGreaterEqual(result["total_bytes"], 1_200_000)
+        self.assertGreaterEqual(len(files), 118)
+        for expected in (
+            "src-tauri/Cargo.toml",
+            "package.json",
+            ".devcontainer/devcontainer.json",
+            ".github/CODEOWNERS",
+            ".github/workflows/native-ide.yml",
+            ".github/workflows/cloudflare-failover-simulation.yml",
+            ".github/workflows/autopilot-pr-merge.yml",
+            "SECURITY.md",
+            "ATTRIBUTION.md",
+            "THIRD_PARTY_NOTICES.md",
+        ):
+            self.assertIn(expected, files)
         self.assertLessEqual(len(files), agent.MAX_FILES)
         self.assertLessEqual(result["total_bytes"], agent.MAX_INVENTORY_BYTES)
 
