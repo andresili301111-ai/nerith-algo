@@ -143,6 +143,12 @@ jobs:
             # Find the latest checkpoint artifact, not merely the latest workflow run.
           fi
           [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::No valid prior Autopilot run ID was found."; exit 1; }
+          CURRENT_WORKFLOW_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/cloud-autopilot.yml" --jq '.id')"
+          SELECTED_WORKFLOW_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq '.workflow_id')"
+          if [ "$SELECTED_WORKFLOW_ID" != "$CURRENT_WORKFLOW_ID" ]; then
+            echo "::error::The selected artifact does not belong to the Cloud Autopilot workflow."
+            exit 1
+          fi
           mkdir -p "$RUNNER_TEMP/nerith-safe-preflight"
           gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name nerith-autopilot-checkpoint --dir "$RUNNER_TEMP/nerith-safe-preflight"
           test -s "$RUNNER_TEMP/nerith-safe-preflight/checkpoint.json"
