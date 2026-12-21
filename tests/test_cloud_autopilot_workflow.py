@@ -271,7 +271,8 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn('elif [ -n "$EXPLICIT_RESUME_RUN_ID" ]; then', restore)
         self.assertIn("source state cannot be reconstructed", restore)
         self.assertIn("Ignoring stale automatic checkpoint", restore)
-        self.assertIn("Select by the newest checkpoint artifact", restore)
+        self.assertIn("Scheduled runs automatically resume the latest checkpoint artifact", restore)
+        self.assertIn("actions/artifacts?name=nerith-autopilot-checkpoint&per_page=100", restore)
 
     def test_schedule_gate_validates_checkpoint_json_before_expensive_setup(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
