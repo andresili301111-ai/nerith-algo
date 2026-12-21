@@ -41,7 +41,8 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         engineering = workflow.split("  autonomous-engineering:", 1)[1]
         self.assertIn("should_run: ${{ steps.gate.outputs.should_run }}", preflight)
         self.assertIn('if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then', preflight)
-        self.assertIn('gh run download "$PREVIOUS_RUN_ID"', preflight)
+        self.assertIn('gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=nerith-autopilot-checkpoint&per_page=100"', preflight)
+        self.assertIn("latest checkpoint artifact", preflight)
         self.assertIn('! -s "$RUNNER_TEMP/nerith-schedule-checkpoint/checkpoint.json"', preflight)
         self.assertIn("needs: schedule-preflight", engineering)
         self.assertIn("if: needs.schedule-preflight.outputs.should_run == 'true'", engineering)
@@ -91,6 +92,8 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         )[0]
         self.assertIn("github.event.inputs.mode == 'preflight'", safe)
         self.assertIn("gh run download", safe)
+        self.assertIn("actions/artifacts?name=nerith-autopilot-checkpoint&per_page=100", safe)
+        self.assertIn("latest checkpoint artifact", safe)
         self.assertIn("git merge-base --is-ancestor", safe)
         self.assertNotIn("CF_ACCOUNT_", safe)
         self.assertNotIn("python scripts/cloud-autopilot/provider_preflight.py", safe)
@@ -202,6 +205,7 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
             'if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then', 1
         )[0])
         self.assertIn('if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then', gate)
+        self.assertIn("actions/artifacts?name=nerith-autopilot-checkpoint&per_page=100", gate)
         self.assertIn('echo "should_run=$SHOULD_RUN" >> "$GITHUB_OUTPUT"', gate)
 
 
@@ -226,6 +230,7 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn('elif [ -n "$EXPLICIT_RESUME_RUN_ID" ]; then', restore)
         self.assertIn("source state cannot be reconstructed", restore)
         self.assertIn("Ignoring stale automatic checkpoint", restore)
+        self.assertIn("Select by the newest checkpoint artifact", restore)
 
     def test_schedule_gate_validates_checkpoint_json_before_expensive_setup(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
