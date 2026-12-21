@@ -33,12 +33,13 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         )
 
 
-    def test_cloud_autopilot_requires_manual_workflow_dispatch(self) -> None:
+    def test_cloud_autopilot_supports_manual_and_scheduled_checkpoint_resume(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:", workflow)
-        self.assertNotIn("  schedule:", workflow)
+        self.assertIn("  schedule:", workflow)
+        self.assertIn('    - cron: "23 */6 * * *"', workflow)
+        self.assertIn("github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'", workflow)
         self.assertNotIn("  issues:", workflow)
-        self.assertNotIn("github.event_name == 'schedule'", workflow)
         self.assertNotIn("github.event_name == 'issues'", workflow)
 
     def test_cloud_autopilot_changes_also_run_doctor_validation(self) -> None:
