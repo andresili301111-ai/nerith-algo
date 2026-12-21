@@ -132,7 +132,9 @@ class ProviderPreflightTests(unittest.TestCase):
         def missing(path, token):
             if path.endswith("/tokens/verify"):
                 return 200, {"success": True, "result": {"status": "active"}}
-            return 404, {"success": False, "result": None}
+            if "/ai/models/@cf/" in path:
+                return 404, {"success": False, "result": None}
+            return 200, {"success": True, "result": []}
         self.assertEqual(
             verify_account(account, model_id=MODEL, request=missing),
             (False, "configured_workers_ai_model_not_available_for_account"),
