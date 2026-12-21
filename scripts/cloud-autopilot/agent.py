@@ -70,7 +70,7 @@ def workflow_exit_code(status: str) -> int:
 
 READ_ONLY_PROGRESS_TOOLS = frozenset({
     "read_file", "read_files", "list_files", "search_open_source",
-    "inspect_open_source", "read_open_source_file",
+    "inspect_open_source", "read_open_source_file", "run_check", "run_checks",
 })
 WRITE_PROGRESS_TOOLS = frozenset({"write_file", "edit_file", "run_workers"})
 
@@ -2747,7 +2747,7 @@ def main() -> int:
                 )
                 report["consecutive_read_only_tools"] = consecutive_read_only_tools
                 if isinstance(report.get("plan"), list) and report["plan"]:
-                    if name in READ_ONLY_PROGRESS_TOOLS:
+                    if name in READ_ONLY_PROGRESS_TOOLS and not failed:
                         report["post_plan_read_only_tools"] = int(
                             report.get("post_plan_read_only_tools", 0) or 0
                         ) + 1
