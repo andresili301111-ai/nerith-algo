@@ -26,7 +26,44 @@ concurrency:
   queue: max
 
 jobs:
+  schedule-preflight:
+    name: Cheap scheduled checkpoint gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      should_run: ${{ steps.gate.outputs.should_run }}
+    steps:
+      - name: Skip scheduled runs without a resumable checkpoint
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          SHOULD_RUN=true
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+            PREVIOUS_RUN_ID="$(gh run list --workflow cloud-autopilot.yml --repo "$GITHUB_REPOSITORY" --status completed --limit 10 --json databaseId --jq ".[] | select(.databaseId != $GITHUB_RUN_ID) | .databaseId" | head -n 1)"
+            if [ -z "$PREVIOUS_RUN_ID" ]; then
+              SHOULD_RUN=false
+            else
+              mkdir -p "$RUNNER_TEMP/nerith-schedule-checkpoint"
+              if ! gh run download "$PREVIOUS_RUN_ID" --repo "$GITHUB_REPOSITORY" --name nerith-autopilot-checkpoint --dir "$RUNNER_TEMP/nerith-schedule-checkpoint" >/dev/null 2>&1; then
+                SHOULD_RUN=false
+              elif [ ! -s "$RUNNER_TEMP/nerith-schedule-checkpoint/checkpoint.json" ]; then
+                # A consumed marker or an empty artifact is not resumable work.
+                SHOULD_RUN=false
+              fi
+            fi
+          fi
+          echo "should_run=$SHOULD_RUN" >> "$GITHUB_OUTPUT"
+          if [ "$SHOULD_RUN" = "false" ]; then
+            echo "Scheduled run skipped before checkout, dependency installation, browser setup, Cloudflare preflight, or model inference: no resumable checkpoint."
+          else
+            echo "Run may proceed; manual dispatches are never blocked by this scheduled-only gate."
+          fi
+
   autonomous-engineering:
+    needs: schedule-preflight
+    if: needs.schedule-preflight.outputs.should_run == 'true'
     name: Cloud AI engineering cycle
     runs-on: ubuntu-latest
     timeout-minutes: 330
