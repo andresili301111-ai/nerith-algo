@@ -40,7 +40,7 @@ TOKEN_USAGE = {"prompt_tokens": 0, "completion_tokens": 0, "estimated_prompt_tok
                "request_accounting": [], "provider_quota_exhausted_accounts": [],
                        "active_provider_account_id": None}
 MAX_PROMPT_TOOL_CYCLES = 3
-MAX_COMPLETION_TOKENS = 1200
+MAX_COMPLETION_TOKENS = 4096
 MAX_PROVIDER_ATTEMPTS = 5
 PROVIDER_RETRY_BASE_SECONDS = 5.0
 PROVIDER_RETRY_MAX_SECONDS = 300.0
@@ -1900,6 +1900,11 @@ def _call_model_single(messages: list, report: dict, *, allow_tools: bool = True
         "max_completion_tokens": MAX_COMPLETION_TOKENS,
         "temperature": 0.12,
     }
+    # Qwen 3.8 defaults to xhigh reasoning. With a small completion cap,
+    # reasoning can consume the entire response before the agent emits a tool call.
+    # Medium keeps the coordinator decisive while leaving room for real code edits.
+    if MODEL == "@cf/qwen/qwen3.8-27b":
+        payload_body["reasoning_effort"] = "medium"
     if allow_tools:
         payload_body.update({
             "tools": available_tools,
