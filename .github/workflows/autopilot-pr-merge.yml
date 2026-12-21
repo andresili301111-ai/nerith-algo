@@ -70,7 +70,7 @@ jobs:
           EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
         run: |
           set -euo pipefail
-          export REQUIRED_CHECKS='["Doctor validation suite","Rust workspace backend","Scan repository for secrets","Audit npm dependencies","Build and deploy web app"]'
+          export REQUIRED_CHECKS='["Cloud agent safety tests","Doctor validation suite","Rust workspace backend","Scan repository for secrets","Audit npm dependencies","Build and deploy web app"]'
           deadline=$((SECONDS + 2400))
           while [ "$SECONDS" -lt "$deadline" ]; do
             payload="$(gh api "repos/$REPOSITORY/commits/$EXPECTED_HEAD_SHA/check-runs?per_page=100")"
@@ -171,7 +171,7 @@ jobs:
             gh workflow run "$workflow" --repo "$REPOSITORY" --ref main
           done
 
-          export REQUIRED_CHECKS='["Doctor validation suite","Rust workspace backend","Scan repository for secrets","Audit npm dependencies","Build and deploy web app"]'
+          export REQUIRED_CHECKS='["Cloud agent safety tests","Doctor validation suite","Rust workspace backend","Scan repository for secrets","Audit npm dependencies","Build and deploy web app"]'
           deadline=$((SECONDS + 2400))
           while [ "$SECONDS" -lt "$deadline" ]; do
             payload="$(gh api "repos/$REPOSITORY/commits/$MAIN_SHA/check-runs?per_page=100")"
