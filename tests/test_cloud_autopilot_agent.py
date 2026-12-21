@@ -521,30 +521,41 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         )
         self.assertEqual(count, 5)
 
-    def test_post_plan_validation_does_not_consume_focused_discovery_read(self) -> None:
+    def test_post_plan_validation_waits_for_a_real_source_edit(self) -> None:
         plan = {"plan": [{"step": "Implement a verified fix"}], "post_plan_read_only_tools": 0}
         tools_before = {
             item["function"]["name"]
             for item in agent.active_tools(plan)
             if isinstance(item, dict) and isinstance(item.get("function"), dict)
         }
-        self.assertIn("run_check", tools_before)
-        self.assertIn("run_checks", tools_before)
+        self.assertIn("read_file", tools_before)
+        self.assertIn("read_files", tools_before)
+        self.assertNotIn("run_check", tools_before)
+        self.assertNotIn("run_checks", tools_before)
         self.assertIn("run_check", agent.READ_ONLY_PROGRESS_TOOLS)
         self.assertNotIn("run_check", agent.DISCOVERY_PROGRESS_TOOLS)
 
-        # One focused read batch still closes further discovery, but must not
-        # remove the bounded validation tools from the coordinator.
+        # One focused read batch closes further discovery; validation remains
+        # unavailable until implementation creates a real source change.
         plan["post_plan_read_only_tools"] = 1
-        tools_after = {
+        tools_after_read = {
             item["function"]["name"]
             for item in agent.active_tools(plan)
             if isinstance(item, dict) and isinstance(item.get("function"), dict)
         }
-        self.assertNotIn("read_file", tools_after)
-        self.assertNotIn("read_files", tools_after)
-        self.assertIn("run_check", tools_after)
-        self.assertIn("run_checks", tools_after)
+        self.assertNotIn("read_file", tools_after_read)
+        self.assertNotIn("read_files", tools_after_read)
+        self.assertNotIn("run_check", tools_after_read)
+        self.assertNotIn("run_checks", tools_after_read)
+
+        plan["changed"] = ["src/fix.ts"]
+        tools_after_edit = {
+            item["function"]["name"]
+            for item in agent.active_tools(plan)
+            if isinstance(item, dict) and isinstance(item.get("function"), dict)
+        }
+        self.assertIn("run_check", tools_after_edit)
+        self.assertIn("run_checks", tools_after_edit)
 
     def test_write_invalidates_cached_file_content(self) -> None:
         path = agent.ROOT / "src" / "cached.ts"
