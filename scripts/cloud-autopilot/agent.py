@@ -103,7 +103,7 @@ def repeated_successful_check_count(history: list, tool_name: str, tool_input: d
         if not isinstance(item, dict):
             break
         if (item.get("tool") != tool_name or item.get("input") != tool_input
-                or item.get("success") is not True):
+                or not (item.get("success") is True or item.get("repeat_blocked") is True)):
             break
         count += 1
     return count
@@ -2562,6 +2562,7 @@ def main() -> int:
                 args = {}
                 error_type = None
                 error_message = None
+                repeat_guard_blocked = False
                 try:
                     args = _strict_json_loads(call["function"].get("arguments") or "{}")
                     if not isinstance(args, dict):
@@ -2581,6 +2582,7 @@ def main() -> int:
                             and repeated_successful_check_count(
                                 report.get("tool_history", []), name, safe_check_input
                             ) >= 1):
+                        repeat_guard_blocked = True
                         raise ValueError(
                             "This exact validation call already succeeded without an intervening source edit. "
                             "Do not repeat it; inspect the result, implement a meaningful change, or finish with a justified no-change reason."
@@ -2649,6 +2651,8 @@ def main() -> int:
                               for key, value in args.items()
                               if key in {"path", "name", "query", "full_name", "names"}}
                 history_item = {"tool": name, "input": safe_input, "success": not failed}
+                if repeat_guard_blocked:
+                    history_item["repeat_blocked"] = True
                 report["github_cache"] = {"hits": GITHUB_CACHE_HITS, "misses": GITHUB_CACHE_MISSES}
                 if not failed and name in {"read_file", "read_files"}:
                     file_items = [output] if name == "read_file" else output.get("files", [])
