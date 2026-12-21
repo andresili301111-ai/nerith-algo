@@ -182,7 +182,7 @@ MISSION AND DISCOVERY
 
 PLAN AND IMPLEMENTATION
 - Create a durable set_plan with 1–20 stable, measurable tasks and dependencies. Use update_plan for later status changes; never rewrite the plan.
-- Keep discovery short: read at most three project files before creating the plan. After planning, at most one additional focused read batch of up to three files is available; then implement with edit_file, write_file or run_workers. Never repeat cached reads to postpone planning or editing.
+- Keep discovery short: read at most three project files before creating the plan. After planning, at most one additional focused read batch of up to three files is available; then implement with edit_file or write_file. Use run_workers only when explicitly enabled and justified. Never repeat cached reads to postpone planning or editing.
 - Implement directly through the coordinator by default. Do not delegate routine work to run_workers: specialist fan-out adds inference calls and coordination overhead. Use run_workers only when NERITH_SWARM_ENABLED is explicitly set to true and the milestone genuinely benefits from parallel, file-disjoint work. Workers return diffs only; both QA and Security must approve before application. Workers have no shell, filesystem, GitHub or credential tools.
 - Deliver one complete vertical slice: UX, logic, state/data, validation, errors, accessibility and tests as relevant. Avoid stubs or disconnected demos.
 - Never remove, hide, stub or silently degrade working features, user data, design, navigation or compatibility.
