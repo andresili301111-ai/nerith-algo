@@ -31,8 +31,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 330
     steps:
-
-
       - name: Checkout default branch
         uses: actions/checkout@v7
         with:
