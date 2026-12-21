@@ -210,7 +210,7 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn('if not has_plan:', agent)
         self.assertIn('unavailable.update({"search_open_source", "inspect_open_source", "read_open_source_file"})', agent)
         self.assertIn('if not has_plan and FILE_READ_CALLS >= MAX_DISCOVERY_FILE_READS:', agent)
-        self.assertIn('unavailable.update(READ_ONLY_PROGRESS_TOOLS)', agent)
+        self.assertIn('unavailable.update(DISCOVERY_PROGRESS_TOOLS)', agent)
 
     def test_github_research_http_errors_are_actionable_not_bare_http_errors(self):
         agent = (WORKFLOW.parents[2] / "scripts" / "cloud-autopilot" / "agent.py").read_text(encoding="utf-8")
