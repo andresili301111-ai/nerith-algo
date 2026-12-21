@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts" / "cloud-autopilot"))
-from provider_preflight import AccountCredential, collect_accounts, verify_account, write_github_environment
+from provider_preflight import (AccountCredential, collect_accounts, model_candidates, select_model, verify_account, write_github_environment)
 
 MODEL = "@cf/zai-org/glm-4.7-flash"
 ACCOUNT_ID = "a" * 32
@@ -171,11 +171,44 @@ class ProviderPreflightTests(unittest.TestCase):
             (False, "configured_workers_ai_model_not_available_for_account"),
         )
 
-    def test_writes_only_verified_ids_to_github_environment(self):
+    def test_model_candidates_prioritize_configured_model_and_deduplicate_fallbacks(self):
+        candidates = model_candidates({
+            "NERITH_MODEL": MODEL,
+            "NERITH_MODEL_FALLBACKS": "@cf/qwen/qwen3.8-27b,@cf/zai-org/glm-5.3," + MODEL,
+        })
+        self.assertEqual(candidates, [
+            MODEL, "@cf/qwen/qwen3.8-27b", "@cf/zai-org/glm-5.3",
+        ])
+
+    def test_model_candidates_reject_invalid_ids(self):
+        with self.assertRaisesRegex(ValueError, "model ID is invalid"):
+            model_candidates({"NERITH_MODEL": "https://example.invalid/model"})
+
+    def test_select_model_chooses_candidate_with_widest_verified_account_pool(self):
+        accounts = [
+            AccountCredential(1, "a" * 32, "token-a"),
+            AccountCredential(2, "b" * 32, "token-b"),
+        ]
+        preferred = MODEL
+        fallback = "@cf/qwen/qwen3.8-27b"
+
+        def request(path, token):
+            if path.endswith("/tokens/verify"):
+                return 200, {"success": True, "result": {"status": "active"}}
+            if fallback in path:
+                return 200, {"success": True, "result": {"model_id": fallback}}
+            return 404, {"success": False, "result": None}
+
+        selected, valid_ids, failures = select_model(accounts, [preferred, fallback], request=request)
+        self.assertEqual(selected, fallback)
+        self.assertEqual(valid_ids, ["a" * 32, "b" * 32])
+        self.assertEqual(failures, [])
+
+    def test_writes_selected_model_and_only_verified_ids_to_github_environment(self):
         with tempfile.TemporaryDirectory() as directory:
             env_path = pathlib.Path(directory) / "github-env"
             output_path = pathlib.Path(directory) / "github-output"
-            write_github_environment([ACCOUNT_ID], {
+            write_github_environment([ACCOUNT_ID], MODEL, {
                 "GITHUB_ENV": str(env_path),
                 "GITHUB_OUTPUT": str(output_path),
             })
