@@ -6,6 +6,14 @@ on:
     - cron: "23 */6 * * *"
   workflow_dispatch:
     inputs:
+      mode:
+        description: "Preflight is the safe default and never calls Cloudflare AI. Choose execute only when you want model inference."
+        required: true
+        type: choice
+        options:
+          - preflight
+          - execute
+        default: preflight
       task:
         description: "Optional engineering task for NERITH Autopilot (leave empty for autonomous maintenance)"
         required: false
@@ -40,6 +48,11 @@ jobs:
         run: |
           set -euo pipefail
           SHOULD_RUN=true
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] \
+              && [ "${{ github.event.inputs.mode || 'preflight' }}" = "preflight" ]; then
+            SHOULD_RUN=false
+            echo "Safe preflight mode selected; Cloud AI engineering job is disabled."
+          fi
           if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
             PREVIOUS_RUN_ID="$(gh run list --workflow cloud-autopilot.yml --repo "$GITHUB_REPOSITORY" --status completed --limit 10 --json databaseId --jq ".[] | select(.databaseId != $GITHUB_RUN_ID) | .databaseId" | head -n 1)"
             if [ -z "$PREVIOUS_RUN_ID" ]; then
@@ -90,6 +103,103 @@ jobs:
           else
             echo "Run may proceed; manual dispatches are never blocked by this scheduled-only gate."
           fi
+
+  safe-preflight:
+    name: Cloud Autopilot safe preflight (no inference)
+    if: github.event_name == 'workflow_dispatch' && (github.event.inputs.mode == 'preflight' || github.event.inputs.mode == '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout default branch
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Validate agent syntax and workflow regression tests
+        run: |
+          python3 -B -c "import ast, pathlib; ast.parse(pathlib.Path('scripts/cloud-autopilot/agent.py').read_text(encoding='utf-8'))"
+          python3 -B -m unittest discover -s tests -p 'test_cloud_autopilot_*.py' -v
+
+      - name: Inspect checkpoint without contacting Cloudflare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_RUN_ID: ${{ github.event.inputs.resume_run_id || '' }}
+        run: |
+          set -euo pipefail
+          RUN_ID="$REQUESTED_RUN_ID"
+          if [ -z "$RUN_ID" ]; then
+            RUN_ID="$(gh run list --workflow cloud-autopilot.yml --repo "$GITHUB_REPOSITORY" --status completed --limit 10 --json databaseId --jq ".[] | select(.databaseId != $GITHUB_RUN_ID) | .databaseId" | head -n 1)"
+          fi
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::No valid prior Autopilot run ID was found."; exit 1; }
+          mkdir -p "$RUNNER_TEMP/nerith-safe-preflight"
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name nerith-autopilot-checkpoint --dir "$RUNNER_TEMP/nerith-safe-preflight"
+          test -s "$RUNNER_TEMP/nerith-safe-preflight/checkpoint.json"
+          python3 - "$RUNNER_TEMP/nerith-safe-preflight" <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          root = pathlib.Path(sys.argv[1])
+          checkpoint = json.loads((root / "checkpoint.json").read_text(encoding="utf-8"))
+          if not isinstance(checkpoint, dict) or checkpoint.get("version") != 1:
+              raise SystemExit("Checkpoint format/version is invalid.")
+          messages = checkpoint.get("messages")
+          report = checkpoint.get("report")
+          if not isinstance(messages, list) or not messages:
+              raise SystemExit("Checkpoint has no conversation messages.")
+          if not all(isinstance(item, dict) and item.get("role") in {"system", "user", "assistant", "tool"} for item in messages):
+              raise SystemExit("Checkpoint contains invalid conversation messages.")
+          if not isinstance(report, dict) or report.get("status") != "quota_exhausted":
+              raise SystemExit("Checkpoint is not a quota-exhausted checkpoint.")
+          if report.get("changed") != []:
+              raise SystemExit("Checkpoint claims source changes; this safe clean-checkpoint path will not restore it.")
+          for name in ("changes.patch", "full-branch.patch"):
+              path = root / name
+              if path.exists() and path.read_text(encoding="utf-8", errors="replace").strip():
+                  raise SystemExit(f"{name} is non-empty; refusing clean-checkpoint preflight.")
+          head_file = root / "branch-head-sha.txt"
+          if not head_file.is_file():
+              raise SystemExit("Checkpoint is missing branch-head-sha.txt.")
+          head = head_file.read_text(encoding="ascii").strip()
+          if len(head) != 40 or any(c not in "0123456789abcdef" for c in head):
+              raise SystemExit("Checkpoint base SHA is malformed.")
+          branch_file = root / "branch.txt"
+          branch = branch_file.read_text(encoding="utf-8").strip() if branch_file.exists() else ""
+          print(f"Checkpoint {sys.argv[1]} is structurally valid; base SHA={head}; recorded branch={branch or '(none)'}.")
+          print("No Cloudflare credentials were read. No provider preflight or model inference was performed.")
+          PY
+          git fetch --no-tags origin main
+          HEAD_SHA="$(cat "$RUNNER_TEMP/nerith-safe-preflight/branch-head-sha.txt")"
+          git merge-base --is-ancestor "$HEAD_SHA" origin/main
+          echo "Checkpoint base is an ancestor of current main; a fresh branch can safely be created if the recorded branch is absent."
+          if [ -s "$RUNNER_TEMP/nerith-safe-preflight/branch.txt" ]; then
+            BRANCH="$(cat "$RUNNER_TEMP/nerith-safe-preflight/branch.txt")"
+            if git ls-remote --exit-code --heads origin "refs/heads/$BRANCH" >/dev/null 2>&1; then
+              echo "Recorded checkpoint branch exists remotely."
+            else
+              echo "Recorded branch is absent; clean checkpoint can resume on a fresh branch."
+            fi
+          fi
+
+      - name: Publish safe preflight summary
+        if: always()
+        run: |
+          {
+            echo "## Cloud Autopilot safe preflight"
+            echo ""
+            echo "- This job has no Cloudflare secrets in its environment."
+            echo "- It does not run provider_preflight.py or the AI agent."
+            echo "- It validates checkpoint structure, empty patches, and base ancestry."
+          } >> "$GITHUB_STEP_SUMMARY"
 
   autonomous-engineering:
     needs: schedule-preflight
