@@ -188,7 +188,7 @@ class ProviderPreflightTests(unittest.TestCase):
             calls.append(path)
             if path.endswith("/tokens/verify"):
                 return 200, {"success": True, "result": {"status": "active"}}
-            if "page=1" in path:
+            if "?page=1&" in path:
                 return 200, {
                     "success": True,
                     "result": [{"model_id": "@cf/vendor/model-a"}],
