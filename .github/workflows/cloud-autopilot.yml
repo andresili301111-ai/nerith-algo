@@ -253,7 +253,7 @@ jobs:
     if: needs.schedule-preflight.outputs.should_run == 'true'
     name: Cloud AI engineering cycle
     runs-on: ubuntu-latest
-    timeout-minutes: 330
+    timeout-minutes: 350
     steps:
       - name: Checkout default branch
         uses: actions/checkout@v7
