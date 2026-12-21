@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   validate:
-    name: Validate and deploy product site
+    name: Build and deploy web app
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
