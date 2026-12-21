@@ -58,6 +58,20 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn("both ID and API token are required", validator)
         self.assertNotIn("All nine Cloudflare account secret pairs are configured.", validator)
 
+    def test_agent_inherits_model_selected_by_cloudflare_preflight(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        preflight = workflow.split(
+            "- name: Validate configured Cloudflare account secrets", 1
+        )[1].split("- name: Restore daily Neuron usage ledger", 1)[0]
+        agent = workflow.split(
+            "- name: Run Cloud Autopilot\\n        id: agent", 1
+        )[1].split("- name: Validate completed iteration reports", 1)[0]
+        self.assertIn("vars.NERITH_MODEL", preflight)
+        self.assertNotIn("NERITH_MODEL:", agent)
+        preflight_source = (WORKFLOW.parents[2] / "scripts" / "cloud-autopilot" / "provider_preflight.py").read_text(encoding="utf-8")
+        self.assertIn('handle.write("NERITH_MODEL=" + model_id + "\\\\n")', preflight_source)
+        self.assertIn("DEFAULT_MODEL_FALLBACKS", preflight_source)
+
     def test_usage_ledger_is_persisted_without_a_fixed_neuron_budget(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertNotIn('NERITH_DAILY_NEURON_BUDGET: "1000"', workflow)
