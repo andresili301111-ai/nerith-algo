@@ -287,6 +287,10 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn('isinstance(messages, list)', preflight)
         self.assertIn('isinstance(report.get("changed"), list)', preflight)
         self.assertIn("Checkpoint is malformed or has no resumable conversation state.", preflight)
+        self.assertIn('report.get("status") in {"no_progress_loop", "tool_error_loop", "error", "finished", "agent_error", "invalid_checkpoint"}', preflight)
+        self.assertIn("Malformed checkpoint; scheduled execution paused for manual review.", preflight)
+        self.assertIn("Terminal checkpoint detected; scheduled execution paused.", preflight)
+        self.assertIn("Checkpoint download failed; pausing the scheduled run", preflight)
 
 
     def test_successful_fresh_cycle_supersedes_older_checkpoint(self) -> None:
@@ -307,6 +311,11 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn("no_progress_loop|tool_error_loop|error|finished", restore)
         self.assertIn("Ignoring terminal checkpoint status", restore)
         self.assertIn("cannot be resumed", restore)
+        gate = workflow.split("  schedule-preflight:", 1)[1].split(
+            "  safe-preflight:", 1
+        )[0]
+        self.assertIn('report.get("status") in {"no_progress_loop", "tool_error_loop", "error", "finished", "agent_error", "invalid_checkpoint"}', gate)
+        self.assertIn("SHOULD_RUN=false", gate)
         workflow = WORKFLOW.read_text(encoding="utf-8")
         turn_limit = workflow.split(
             'if [ "$TURN_LIMIT_NO_PROGRESS" -ge "$MAX_NO_PROGRESS_TURN_LIMITS" ]; then', 1
