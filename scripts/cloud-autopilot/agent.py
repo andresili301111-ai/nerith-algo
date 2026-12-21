@@ -460,7 +460,7 @@ def tool_recovery_hint(name: str, error_type: str, error_message: str) -> str:
         return ("write_file has been disabled for this session because the provider returned a null/missing payload. "
                 "Do not call write_file again. For an existing file, use edit_file with exact old_text, new_text "
                 "and the current SHA-256. For a new file, no safe fallback is available in this session; preserve the checkpoint and report the blocker. "
-                "if neither route is safe, preserve the checkpoint and report the blocker.")
+                )
     if name in ("write_file", "edit_file"):
         if "expected exactly" in message or "exact match" in message or "found 0" in message:
             return "Fallback: reread the exact file, confirm the unique target text and current SHA-256, then retry once with the precise replacement. Do not broaden the edit silently."
