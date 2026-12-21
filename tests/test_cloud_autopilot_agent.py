@@ -288,7 +288,7 @@ class CloudAutopilotSafetyTests(unittest.TestCase):
         hint = agent.tool_recovery_hint("write_file", "ValueError", "Missing write_file content")
         self.assertIn("Do not call write_file again", hint)
         self.assertIn("edit_file", hint)
-        self.assertIn("run_workers", hint)
+        self.assertIn("no safe fallback is available", hint)
 
     def test_finish_tool_failure_does_not_end_the_agent_turn(self) -> None:
         self.assertFalse(agent.should_stop_after_tool("finish", True, 1, "started"))
@@ -763,13 +763,15 @@ class DurableAutopilotStateTests(unittest.TestCase):
                          captured["assignments"][1]["task_id"].split("-worker-")[0])
         self.assertEqual(result["parent_plan_task_id"], "T1")
 
-    def test_worker_tool_is_available_on_demand_and_can_be_disabled(self) -> None:
+    def test_worker_tool_is_disabled_by_default_and_requires_explicit_opt_in(self) -> None:
         def tool_names():
             return {
                 item["function"]["name"] for item in agent.active_tools()
                 if isinstance(item, dict) and isinstance(item.get("function"), dict)
             }
 
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertNotIn("run_workers", tool_names())
         with mock.patch.dict(os.environ, {"NERITH_SWARM_ENABLED": "true"}):
             self.assertIn("run_workers", tool_names())
         with mock.patch.dict(os.environ, {"NERITH_SWARM_ENABLED": "false"}):

@@ -182,8 +182,8 @@ MISSION AND DISCOVERY
 
 PLAN AND IMPLEMENTATION
 - Create a durable set_plan with 1–20 stable, measurable tasks and dependencies. Use update_plan for later status changes; never rewrite the plan.
-- Keep discovery short: read at most three project files before creating the plan. After planning, at most one additional focused read batch of up to three files is available; then implement with edit_file, write_file or run_workers. Never repeat cached reads to postpone planning or editing.
-- After inspection, split one active milestone into up to four file-disjoint run_workers sub-tasks when useful. Workers return diffs only; both QA and Security must approve before application. Workers have no shell, filesystem, GitHub or credential tools.
+- Keep discovery short: read at most three project files before creating the plan. After planning, at most one additional focused read batch of up to three files is available; then implement with edit_file or write_file. Use run_workers only when explicitly enabled and justified. Never repeat cached reads to postpone planning or editing.
+- Implement directly through the coordinator by default. Do not delegate routine work to run_workers: specialist fan-out adds inference calls and coordination overhead. Use run_workers only when NERITH_SWARM_ENABLED is explicitly set to true and the milestone genuinely benefits from parallel, file-disjoint work. Workers return diffs only; both QA and Security must approve before application. Workers have no shell, filesystem, GitHub or credential tools.
 - Deliver one complete vertical slice: UX, logic, state/data, validation, errors, accessibility and tests as relevant. Avoid stubs or disconnected demos.
 - Never remove, hide, stub or silently degrade working features, user data, design, navigation or compatibility.
 - Read exact targets before editing. Use returned SHA-256 values with edit_file; use write_file for new/coherent files. Keep changes scoped and maintainable.
@@ -455,12 +455,12 @@ def tool_recovery_hint(name: str, error_type: str, error_message: str) -> str:
                 "Continue implementation first; do not rerun doctor/diff until a real source edit is made.")
     if name in ("read_file", "read_files") and "disappeared" in message:
         return ("The requested path does not exist. Do not retry that path. Use list_files/read_files "
-                "to select an existing file, or create the missing file through an approved worker patch.")
+                "to select an existing file, or create the missing permitted text file with write_file after confirming its exact path and content.")
     if name == "write_file" and ("missing write_file content" in message or "not nonetype" in message):
         return ("write_file has been disabled for this session because the provider returned a null/missing payload. "
                 "Do not call write_file again. For an existing file, use edit_file with exact old_text, new_text "
-                "and the current SHA-256. For a new file, use run_workers to request a bounded patch-only implementation; "
-                "if neither route is safe, preserve the checkpoint and report the blocker.")
+                "and the current SHA-256. For a new file, no safe fallback is available in this session; preserve the checkpoint and report the blocker. "
+                )
     if name in ("write_file", "edit_file"):
         if "expected exactly" in message or "exact match" in message or "found 0" in message:
             return "Fallback: reread the exact file, confirm the unique target text and current SHA-256, then retry once with the precise replacement. Do not broaden the edit silently."
@@ -1275,7 +1275,7 @@ def active_tools(report: dict | None = None) -> list[dict]:
         unavailable.update({"write_file", "edit_file"})
     if WRITE_COUNT >= MAX_WRITES or WRITTEN_BYTES >= MAX_TOTAL_WRITTEN:
         unavailable.add("run_workers")
-    if os.environ.get("NERITH_SWARM_ENABLED", "true").strip().lower() in {"0", "false", "no", "off"}:
+    if os.environ.get("NERITH_SWARM_ENABLED", "false").strip().lower() in {"0", "false", "no", "off"}:
         unavailable.add("run_workers")
 
     # Hide final verification checks until this iteration has a source edit.

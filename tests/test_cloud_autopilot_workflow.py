@@ -41,7 +41,8 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         engineering = workflow.split("  autonomous-engineering:", 1)[1]
         self.assertIn("should_run: ${{ steps.gate.outputs.should_run }}", preflight)
         self.assertIn('if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then', preflight)
-        self.assertIn('gh run download "$PREVIOUS_RUN_ID"', preflight)
+        self.assertIn('gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=nerith-autopilot-checkpoint&per_page=100"', preflight)
+        self.assertIn(".artifacts | map(select(.expired == false)) | sort_by(.created_at) | last | .workflow_run.id // empty", preflight)
         self.assertIn('! -s "$RUNNER_TEMP/nerith-schedule-checkpoint/checkpoint.json"', preflight)
         self.assertIn("needs: schedule-preflight", engineering)
         self.assertIn("if: needs.schedule-preflight.outputs.should_run == 'true'", engineering)
@@ -91,6 +92,13 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         )[0]
         self.assertIn("github.event.inputs.mode == 'preflight'", safe)
         self.assertIn("gh run download", safe)
+        self.assertIn("actions/artifacts?name=nerith-autopilot-checkpoint&per_page=100", safe)
+        self.assertIn("latest checkpoint artifact", safe)
+        self.assertIn("SELECTED_WORKFLOW_ID", safe)
+        self.assertIn("CURRENT_WORKFLOW_ID", safe)
+        self.assertIn("AUTO_SELECTED=false", safe)
+        self.assertIn('The newest checkpoint artifact is a consumed marker; no resumable work remains.', safe)
+        self.assertIn('The explicitly selected run does not contain a resumable checkpoint.', safe)
         self.assertIn("git merge-base --is-ancestor", safe)
         self.assertNotIn("CF_ACCOUNT_", safe)
         self.assertNotIn("python scripts/cloud-autopilot/provider_preflight.py", safe)
@@ -202,6 +210,7 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
             'if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then', 1
         )[0])
         self.assertIn('if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then', gate)
+        self.assertIn("actions/artifacts?name=nerith-autopilot-checkpoint&per_page=100", gate)
         self.assertIn('echo "should_run=$SHOULD_RUN" >> "$GITHUB_OUTPUT"', gate)
 
 
@@ -226,6 +235,7 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn('elif [ -n "$EXPLICIT_RESUME_RUN_ID" ]; then', restore)
         self.assertIn("source state cannot be reconstructed", restore)
         self.assertIn("Ignoring stale automatic checkpoint", restore)
+        self.assertIn("Select by the newest checkpoint artifact", restore)
 
     def test_schedule_gate_validates_checkpoint_json_before_expensive_setup(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
@@ -238,6 +248,28 @@ class CloudAutopilotWorkflowTests(unittest.TestCase):
         self.assertIn('isinstance(report.get("changed"), list)', preflight)
         self.assertIn("Checkpoint is malformed or has no resumable conversation state.", preflight)
 
+
+    def test_successful_fresh_cycle_supersedes_older_checkpoint(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        marker = workflow.split("- name: Prepare consumed checkpoint marker", 1)[1].split(
+            "- name: Prepare Autopilot event journal artifact", 1
+        )[0]
+        self.assertIn("if: success() && steps.agent.outputs.checkpoint_saved != 'true'", marker)
+        self.assertNotIn("steps.restore.outputs.restored", marker)
+        self.assertIn("name: nerith-autopilot-checkpoint", marker)
+
+    def test_checkpoint_ancestry_checks_unshallow_main_history(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        safe = workflow.split("  safe-preflight:", 1)[1].split(
+            "  autonomous-engineering:", 1
+        )[0]
+        restore = workflow.split("- name: Restore a previous quota checkpoint", 1)[1].split(
+            "- name: Run Cloud Autopilot", 1
+        )[0]
+        self.assertIn('git fetch --no-tags --unshallow origin main', safe)
+        self.assertLess(safe.index('--unshallow origin main'), safe.index('git merge-base --is-ancestor'))
+        self.assertIn('git fetch --no-tags --unshallow origin main', restore)
+        self.assertLess(restore.index('--unshallow origin main'), restore.index('git merge-base --is-ancestor'))
 
 if __name__ == "__main__":
     unittest.main()

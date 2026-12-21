@@ -54,7 +54,9 @@ jobs:
             echo "Safe preflight mode selected; Cloud AI engineering job is disabled."
           fi
           if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
-            PREVIOUS_RUN_ID="$(gh run list --workflow cloud-autopilot.yml --repo "$GITHUB_REPOSITORY" --status completed --limit 10 --json databaseId --jq ".[] | select(.databaseId != $GITHUB_RUN_ID) | .databaseId" | head -n 1)"
+            PREVIOUS_RUN_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=nerith-autopilot-checkpoint&per_page=100" --jq '.artifacts | map(select(.expired == false)) | sort_by(.created_at) | last | .workflow_run.id // empty')"
+            # Select the run that actually owns the latest checkpoint artifact.
+            # A newer safe-preflight run has no artifact and must not hide it.
             if [ -z "$PREVIOUS_RUN_ID" ]; then
               SHOULD_RUN=false
             else
@@ -136,13 +138,33 @@ jobs:
         run: |
           set -euo pipefail
           RUN_ID="$REQUESTED_RUN_ID"
+          AUTO_SELECTED=false
           if [ -z "$RUN_ID" ]; then
-            RUN_ID="$(gh run list --workflow cloud-autopilot.yml --repo "$GITHUB_REPOSITORY" --status completed --limit 10 --json databaseId --jq ".[] | select(.databaseId != $GITHUB_RUN_ID) | .databaseId" | head -n 1)"
+            AUTO_SELECTED=true
+            RUN_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=nerith-autopilot-checkpoint&per_page=100" --jq '.artifacts | map(select(.expired == false)) | sort_by(.created_at) | last | .workflow_run.id // empty')"
+            # Find the latest checkpoint artifact, not merely the latest workflow run.
+          fi
+          if [ -z "$RUN_ID" ]; then
+            echo "No checkpoint artifact exists; safe preflight completed without Cloudflare access."
+            exit 0
           fi
           [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::No valid prior Autopilot run ID was found."; exit 1; }
+          CURRENT_WORKFLOW_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/cloud-autopilot.yml" --jq '.id')"
+          SELECTED_WORKFLOW_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq '.workflow_id')"
+          if [ "$SELECTED_WORKFLOW_ID" != "$CURRENT_WORKFLOW_ID" ]; then
+            echo "::error::The selected artifact does not belong to the Cloud Autopilot workflow."
+            exit 1
+          fi
           mkdir -p "$RUNNER_TEMP/nerith-safe-preflight"
           gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name nerith-autopilot-checkpoint --dir "$RUNNER_TEMP/nerith-safe-preflight"
-          test -s "$RUNNER_TEMP/nerith-safe-preflight/checkpoint.json"
+          if [ ! -s "$RUNNER_TEMP/nerith-safe-preflight/checkpoint.json" ]; then
+            if [ "$AUTO_SELECTED" = "true" ]; then
+              echo "The newest checkpoint artifact is a consumed marker; no resumable work remains."
+              exit 0
+            fi
+            echo "::error::The explicitly selected run does not contain a resumable checkpoint."
+            exit 1
+          fi
           python3 - "$RUNNER_TEMP/nerith-safe-preflight" <<'PY'
           import json
           import pathlib
@@ -177,7 +199,13 @@ jobs:
           print(f"Checkpoint {sys.argv[1]} is structurally valid; base SHA={head}; recorded branch={branch or '(none)'}.")
           print("No Cloudflare credentials were read. No provider preflight or model inference was performed.")
           PY
-          git fetch --no-tags origin main
+          # actions/checkout defaults to a shallow clone. Fetch full main history
+          # before ancestry checks so older, still-reachable checkpoint bases exist locally.
+          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+            git fetch --no-tags --unshallow origin main
+          else
+            git fetch --no-tags origin main
+          fi
           HEAD_SHA="$(cat "$RUNNER_TEMP/nerith-safe-preflight/branch-head-sha.txt")"
           git merge-base --is-ancestor "$HEAD_SHA" origin/main
           echo "Checkpoint base is an ancestor of current main; a fresh branch can safely be created if the recorded branch is absent."
@@ -319,11 +347,9 @@ jobs:
             # Only resume a checkpoint produced by the immediately preceding
             # Cloud Autopilot run. An old artifact must never resurrect a stale task
             # after a newer run completed without saving a checkpoint.
-            PREVIOUS_RUN_ID="$(gh run list --workflow cloud-autopilot.yml --repo "$GITHUB_REPOSITORY" --status completed --limit 10 --json databaseId --jq ".[] | select(.databaseId != $GITHUB_RUN_ID) | .databaseId" | head -n 1)"
-            if [ -n "$PREVIOUS_RUN_ID" ]; then
-              CHECKPOINT_FILTER=".artifacts | map(select(.expired == false and (.workflow_run.id | tostring) == \"$PREVIOUS_RUN_ID\")) | sort_by(.created_at) | last | .workflow_run.id // empty"
-              RESUME_RUN_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=nerith-autopilot-checkpoint&per_page=100" --jq "$CHECKPOINT_FILTER")"
-            fi
+            # Select by the newest checkpoint artifact, not by the newest workflow run.
+            # Safe-preflight runs intentionally publish no artifacts.
+            RESUME_RUN_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=nerith-autopilot-checkpoint&per_page=100" --jq '.artifacts | map(select(.expired == false)) | sort_by(.created_at) | last | .workflow_run.id // empty')"
           fi
           if [ -z "$RESUME_RUN_ID" ]; then
             echo "No pending Cloud Autopilot checkpoint; starting a fresh engineering cycle."
@@ -383,6 +409,13 @@ jobs:
               if patch.strip() and not paths:
                   raise SystemExit("Checkpoint patch has no verifiable permitted file paths.")
           PY
+          # The default checkout is shallow; clean-checkpoint recovery needs
+          # the full main ancestry to prove the saved base is still reachable.
+          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+            git fetch --no-tags --unshallow origin main
+          else
+            git fetch --no-tags origin main
+          fi
           if [ -s "$RUNNER_TEMP/nerith-resume/branch.txt" ]; then
             RESUME_BRANCH="$(cat "$RUNNER_TEMP/nerith-resume/branch.txt")"
             [[ "$RESUME_BRANCH" =~ ^nerith-autopilot/[0-9]+-[0-9]+$ ]] || { echo "Invalid checkpoint branch"; exit 1; }
@@ -994,13 +1027,13 @@ jobs:
           retention-days: 7
 
       - name: Prepare consumed checkpoint marker
-        if: success() && steps.restore.outputs.restored == 'true' && steps.agent.outputs.checkpoint_saved != 'true'
+        if: success() && steps.agent.outputs.checkpoint_saved != 'true'
         run: |
           mkdir -p "$RUNNER_TEMP/nerith-consumed-checkpoint"
           printf '{"status":"consumed","completed_at":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$RUNNER_TEMP/nerith-consumed-checkpoint/consumed.json"
 
       - name: Upload consumed checkpoint marker
-        if: success() && steps.restore.outputs.restored == 'true' && steps.agent.outputs.checkpoint_saved != 'true'
+        if: success() && steps.agent.outputs.checkpoint_saved != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: nerith-autopilot-checkpoint
