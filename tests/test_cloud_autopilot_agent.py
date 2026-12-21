@@ -668,6 +668,39 @@ class DurableAutopilotStateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             durable_state.validate_checkpoint({"version": 2, "messages": [{"role": "system"}], "report": {}}, 1)
 
+    def test_checkpoint_validation_accepts_batched_check_history(self) -> None:
+        payload = {
+            "version": 1,
+            "messages": [{"role": "system"}, {"role": "user"}],
+            "report": {
+                "tool_history": [{
+                    "tool": "run_checks",
+                    "input": {"names": ["build", "bundle"]},
+                    "success": True,
+                    "source_changed": False,
+                    "repeat_blocked": False,
+                }]
+            },
+        }
+        self.assertEqual(
+            durable_state.validate_checkpoint(payload, 1)[1]["tool_history"][0]["input"]["names"],
+            ["build", "bundle"],
+        )
+
+    def test_checkpoint_validation_rejects_malformed_batched_check_history(self) -> None:
+        for history in (
+            {"tool": "run_checks", "input": {"names": ["build", 7]}, "success": True},
+            {"tool": "run_check", "input": {"name": "bundle"}, "success": True, "source_changed": "yes"},
+            {"tool": "run_check", "input": {"name": "bundle"}, "success": True, "repeat_blocked": 1},
+        ):
+            payload = {
+                "version": 1,
+                "messages": [{"role": "system"}, {"role": "user"}],
+                "report": {"tool_history": [history]},
+            }
+            with self.subTest(history=history), self.assertRaisesRegex(ValueError, "tool history"):
+                durable_state.validate_checkpoint(payload, 1)
+
     def test_agent_checkpoint_persists_each_tool_transition_and_event(self) -> None:
         checkpoint = Path(self.temp_dir.name) / "checkpoint.json"
         events = Path(self.temp_dir.name) / "events.jsonl"
