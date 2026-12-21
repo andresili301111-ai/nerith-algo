@@ -81,7 +81,7 @@ jobs:
           latest={}
           for item in data.get("check_runs", []):
               name=item.get("name")
-              if name in required and (name not in latest or (item.get("started_at") or "") > (latest[name].get("started_at") or "")):
+              if name in required and (name not in latest or (item.get("created_at") or "") > (latest[name].get("created_at") or "")):
                   latest[name]=item
           if any(name not in latest for name in required):
               print("pending")
@@ -182,7 +182,7 @@ jobs:
           latest={}
           for item in data.get("check_runs", []):
               name=item.get("name")
-              if name in required and (name not in latest or (item.get("started_at") or "") > (latest[name].get("started_at") or "")):
+              if name in required and (name not in latest or (item.get("created_at") or "") > (latest[name].get("created_at") or "")):
                   latest[name]=item
           if any(name not in latest for name in required):
               print("pending")
