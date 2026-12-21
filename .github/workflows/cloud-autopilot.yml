@@ -743,7 +743,27 @@ jobs:
               if [ "$TURN_LIMIT_NO_PROGRESS" -ge "$MAX_NO_PROGRESS_TURN_LIMITS" ]; then
                 AGENT_ERROR=true
                 STOP_REASON="repeated_turn_limit_without_progress"
-                echo "Agent reached its bounded turn/tool limit twice without a verified change. Preserving checkpoint and stopping to prevent a no-progress quota loop."
+                echo "Agent reached its bounded turn/tool limit twice without a verified change. Marking this checkpoint terminal so scheduled runs start fresh instead of repeating the same no-progress task."
+                test -s "$NERITH_CHECKPOINT_PATH"
+                PYTHONPATH=scripts/cloud-autopilot python3 - "$NERITH_CHECKPOINT_PATH" <<'PY'
+          import json
+          import sys
+          from durable_state import atomic_write_json
+
+          checkpoint_path = sys.argv[1]
+          with open(checkpoint_path, encoding="utf-8") as handle:
+              payload = json.load(handle)
+          report = payload.get("report")
+          if not isinstance(report, dict):
+              raise SystemExit("Cannot terminalize a malformed no-progress checkpoint.")
+          report["status"] = "no_progress_loop"
+          report["stop_reason"] = "repeated_turn_limit_without_progress"
+          report["summary"] = (
+              "Stopped after two consecutive bounded sessions reached the turn/tool limit "
+              "without a real source edit. This checkpoint is terminal and must not be auto-resumed."
+          )
+          atomic_write_json(checkpoint_path, payload)
+          PY
                 break
               fi
               echo "Per-session turn/tool limit reached. Resuming checkpoint; consecutive no-progress sessions: $TURN_LIMIT_NO_PROGRESS/$MAX_NO_PROGRESS_TURN_LIMITS."
