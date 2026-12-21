@@ -2646,10 +2646,15 @@ def main() -> int:
                         for key, value in args.items()
                         if key in {"name", "names"}
                     }
-                    if (name in {"run_check", "run_checks"}
-                            and repeated_successful_check_count(
-                                report.get("tool_history", []), name, safe_check_input
-                            ) >= 1):
+                    has_source_edit = WRITE_COUNT > 0 or bool(report.get("changed"))
+                    if name in {"run_check", "run_checks"} and not has_source_edit:
+                        output = {
+                            "check": "deferred",
+                            "success": True,
+                            "skipped": True,
+                            "output": "Validation is deferred until after the first real source edit. Create the plan and implement first.",
+                        }
+                    elif should_block_repeated_successful_check(name, safe_check_input):
                         repeat_guard_blocked = True
                         raise ValueError(
                             "This exact validation call already succeeded without an intervening source edit. "
@@ -2779,13 +2784,17 @@ def main() -> int:
                     last_tool_error_signature = None
                     consecutive_tool_errors = 0
                 TOOL_HISTORY.append(history_item)
+                report["tool_history"] = TOOL_HISTORY[-36:]
                 tool_counts = report.setdefault("tool_counts_by_name", {})
                 tool_counts[name] = int(tool_counts.get(name, 0)) + 1
                 if name == "set_plan":
                     report["set_plan_calls"] = int(report.get("set_plan_calls", 0)) + 1
                 if name in {"set_plan", "update_plan"}:
                     report["plan_update_calls"] = int(report.get("plan_update_calls", 0)) + 1
-                phase_target = phase_for_tool(report.get("phase_state"), name or "", not failed, output)
+                phase_target = (
+                    None if output.get("skipped") else
+                    phase_for_tool(report.get("phase_state"), name or "", not failed, output)
+                )
                 if phase_target:
                     report["phase_state"] = transition_phase(
                         report.get("phase_state"), phase_target,
