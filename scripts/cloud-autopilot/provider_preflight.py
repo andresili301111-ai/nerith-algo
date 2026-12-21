@@ -98,7 +98,7 @@ def verify_account(
     model_id: str,
     request: Callable[[str, str], tuple[int, dict[str, Any]]] = request_json,
 ) -> tuple[bool, str]:
-    """Verify active token status and permission to read the exact model catalog entry."""
+    """Verify token activity and resolve the exact account-scoped Workers AI model."""
     status, payload = request(f"/accounts/{account.account_id}/tokens/verify", account.token)
     token_valid = status == 200 and _active_token(payload)
 
@@ -109,32 +109,27 @@ def verify_account(
     if not token_valid:
         return False, "token_not_active_or_not_verifiable"
 
-    if not re.fullmatch(r"@cf/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", model_id):
+    match = re.fullmatch(r"@cf/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)", model_id)
+    if not match:
         return False, "configured_model_id_is_invalid"
-    # Cloudflare's documented list endpoint returns result as an ARRAY.
-    # Search by the model slug, then require an exact canonical model_id match.
-    # This avoids treating the detail route's object response as the list schema
-    # and gives the preflight a stable, documented catalog contract.
-    model_slug = model_id.rsplit("/", 1)[-1]
-    query = urllib.parse.urlencode({"search": model_slug, "per_page": 100})
-    model_path = f"/accounts/{account.account_id}/ai/models?{query}"
+
+    author, name = match.groups()
+    model_path = (
+        f"/accounts/{account.account_id}/ai/models/@cf/"
+        f"{urllib.parse.quote(author, safe='')}/{urllib.parse.quote(name, safe='')}"
+    )
     status, payload = request(model_path, account.token)
     result = payload.get("result")
-    if status == 200 and payload.get("success") is True and isinstance(result, list):
-        if any(
-            isinstance(item, dict) and item.get("model_id") == model_id
-            for item in result
-        ):
-            return True, "verified"
-        return False, "configured_model_not_available_in_account_catalog"
+    if (status == 200 and payload.get("success") is True
+            and isinstance(result, dict) and result.get("model_id") == model_id):
+        return True, "verified"
     if status == 403:
         return False, "workers_ai_model_metadata_read_permission_missing"
     if status == 404:
-        return False, "workers_ai_model_catalog_endpoint_not_found"
+        return False, "configured_workers_ai_model_not_available_for_account"
     if status == 200:
-        return False, "model_catalog_returned_an_unexpected_response"
-    return False, f"model_catalog_check_failed_http_{status or 'network'}"
-
+        return False, "model_detail_returned_an_unexpected_response"
+    return False, f"model_detail_check_failed_http_{status or 'network'}"
 
 def write_github_environment(valid_ids: list[str], environ: Mapping[str, str]) -> None:
     """Pass only verified account IDs to subsequent workflow steps."""
