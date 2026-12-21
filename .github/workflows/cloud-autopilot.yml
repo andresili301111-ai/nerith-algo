@@ -278,6 +278,30 @@ jobs:
         run: |
           set -euo pipefail
 
+          # Scheduled runs exist only to resume pending work after a quota reset.
+          # Never spend an inference request starting a fresh autonomous cycle.
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ "$NERITH_CHECKPOINT_RESTORED" != "true" ]; then
+            REPORT_PATH="$RUNNER_TEMP/nerith-autopilot-report.json"
+            cat > "$REPORT_PATH" <<'JSON'
+          {
+            "status": "skipped_no_checkpoint",
+            "completed_iterations": 0,
+            "changed": [],
+            "checks": [],
+            "summary": "Scheduled run skipped: no resumable checkpoint was available.",
+            "stop_reason": "scheduled_no_checkpoint"
+          }
+          JSON
+            echo "branch=" >> "$GITHUB_OUTPUT"
+            echo "quota_exhausted=false" >> "$GITHUB_OUTPUT"
+            echo "completed_iterations=0" >> "$GITHUB_OUTPUT"
+            echo "stop_reason=scheduled_no_checkpoint" >> "$GITHUB_OUTPUT"
+            echo "agent_error=false" >> "$GITHUB_OUTPUT"
+            echo "checkpoint_saved=false" >> "$GITHUB_OUTPUT"
+            echo "Scheduled run skipped without a checkpoint; no model inference was started."
+            exit 0
+          fi
+
           AUTOPILOT_BUDGET_SECONDS=$((235 * 60))
           AUTOPILOT_DEADLINE_EPOCH=$(( $(date +%s) + AUTOPILOT_BUDGET_SECONDS ))
           export NERITH_DEADLINE_EPOCH="$AUTOPILOT_DEADLINE_EPOCH"
