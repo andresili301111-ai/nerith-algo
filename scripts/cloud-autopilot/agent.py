@@ -180,8 +180,8 @@ MODEL = os.environ.get("NERITH_MODEL", "@cf/zai-org/glm-4.7-flash").strip() or "
 # Hard bounds keep the daily run predictable and prevent an open-ended agent loop.
 MAX_TURNS = 40
 MAX_TOOL_CALLS = 72
-MAX_FILES = 180
-MAX_DISCOVERY_ENTRIES = 5_000
+MAX_FILES = 300
+MAX_DISCOVERY_ENTRIES = 15_000
 MAX_FILE_BYTES = 200_000
 MAX_WRITE_BYTES = 220_000
 MAX_TOTAL_CONTEXT = 500_000
@@ -196,8 +196,25 @@ MAX_FILE_READ_CALLS = 24
 MAX_FILE_READ_ATTEMPTS = 48
 MAX_TOTAL_ATTEMPT_BYTES = 1_000_000
 MAX_OPEN_SOURCE_FILE_READS = 3
-ALLOWED_ROOTS = ("src", "tests", "docs", "scripts/cloud-autopilot")
-ALLOWED_FILES = frozenset({".github/workflows/cloud-autopilot.yml"})
+# Audit the whole application and its operational configuration, but keep
+# write permissions narrower than read permissions. Mandatory CI/security
+# workflows and the merge guard are visible to the auditor, never editable.
+READ_ALLOWED_ROOTS = ("src", "src-tauri", "tests", "docs", "scripts", "public")
+WRITE_ALLOWED_ROOTS = ("src", "tests", "docs", "scripts/cloud-autopilot")
+READ_ALLOWED_FILES = frozenset({
+    "README.md", "package.json", "package-lock.json", "index.html",
+    "vite.config.ts", "vite.config.js", "tsconfig.json", "tsconfig.node.json",
+    "playwright.config.ts", ".gitignore",
+    ".github/workflows/ci.yml",
+    ".github/workflows/native-ide.yml",
+    ".github/workflows/security.yml",
+    ".github/workflows/pages.yml",
+    ".github/workflows/desktop-build.yml",
+    ".github/workflows/release-drafter.yml",
+    ".github/workflows/cloud-autopilot.yml",
+    ".github/workflows/autopilot-pr-merge.yml",
+})
+WRITE_ALLOWED_FILES = frozenset({".github/workflows/cloud-autopilot.yml"})
 PROTECTED_WRITE_PATHS = {"tests/test_cloud_autopilot_agent.py"}
 EXCLUDED = {
     ".git", ".github", ".env", ".venv", "venv", "node_modules", "dist",
@@ -284,19 +301,24 @@ def safe_path(raw: str, *, writing: bool = False) -> pathlib.Path:
         raise ValueError("Absolute paths and traversal are blocked")
     relative = rel.as_posix()
     if (any(p.lower() in EXCLUDED or p.lower().startswith(".env") for p in rel.parts)
-            and relative not in ALLOWED_FILES):
+            and relative not in READ_ALLOWED_FILES and relative not in WRITE_ALLOWED_FILES):
         raise ValueError("Protected path")
-    allowed_root = any(
+    allowed_read_root = any(
         relative == root_name or relative.startswith(root_name + "/")
-        for root_name in ALLOWED_ROOTS
+        for root_name in READ_ALLOWED_ROOTS
     )
-    if not allowed_root and relative not in ALLOWED_FILES:
-        raise ValueError("Path is outside the agent's explicitly allowed engineering roots")
-    if writing and (
-        relative in PROTECTED_WRITE_PATHS
-        or (rel.parts[0] == "tests" and rel.name.startswith("test_cloud_autopilot_"))
-    ):
-        raise ValueError("Cloud Autopilot safety tests are immutable to the model")
+    if not allowed_read_root and relative not in READ_ALLOWED_FILES:
+        raise ValueError("Path is outside the agent's explicitly allowed audit scope")
+    if writing:
+        allowed_write_root = any(
+            relative == root_name or relative.startswith(root_name + "/")
+            for root_name in WRITE_ALLOWED_ROOTS
+        )
+        if not allowed_write_root and relative not in WRITE_ALLOWED_FILES:
+            raise ValueError("Path is outside the agent's explicitly allowed write scope")
+        if (relative in PROTECTED_WRITE_PATHS
+                or (rel.parts[0] == "tests" and rel.name.startswith("test_cloud_autopilot_"))):
+            raise ValueError("Cloud Autopilot safety tests are immutable to the model")
     path = ROOT.joinpath(*rel.parts)
     current = ROOT
     for part in rel.parts:
@@ -346,7 +368,7 @@ def list_files(_args: dict) -> dict:
     found = []
     total = 0
     visited_entries = 0
-    for root_name in ALLOWED_ROOTS:
+    for root_name in READ_ALLOWED_ROOTS:
         base = ROOT / root_name
         if base.is_symlink() or not base.is_dir():
             continue
@@ -381,7 +403,7 @@ def list_files(_args: dict) -> dict:
                 continue
             found.append(rel.as_posix())
             total += size
-    for relative in sorted(ALLOWED_FILES):
+    for relative in sorted(READ_ALLOWED_FILES):
         path = ROOT / relative
         if path.is_file() and not path.is_symlink():
             try:
