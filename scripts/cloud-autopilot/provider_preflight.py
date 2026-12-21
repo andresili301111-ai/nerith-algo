@@ -126,7 +126,25 @@ def verify_account(
     if status == 403:
         return False, "workers_ai_model_metadata_read_permission_missing"
     if status == 404:
-        return False, "configured_workers_ai_model_not_available_for_account"
+        # Cloudflare exposes both a detail route and an account model-list route.
+        # Some accounts/API deployments return 404 for the detail route while
+        # still exposing the model in the account catalog. Confirm via the
+        # documented list endpoint before excluding an otherwise valid account.
+        query = urllib.parse.urlencode({"search": name})
+        list_status, list_payload = request(
+            f"/accounts/{account.account_id}/ai/models?{query}", account.token
+        )
+        listed = list_payload.get("result")
+        if (list_status == 200 and list_payload.get("success") is True
+                and isinstance(listed, list)
+                and any(isinstance(item, dict) and item.get("model_id") == model_id
+                        for item in listed)):
+            return True, "verified_via_account_model_catalog"
+        if list_status == 403:
+            return False, "workers_ai_model_metadata_read_permission_missing"
+        if list_status == 200 and list_payload.get("success") is True and isinstance(listed, list):
+            return False, "configured_workers_ai_model_not_available_for_account"
+        return False, f"model_catalog_fallback_failed_http_{list_status or 'network'}"
     if status == 200:
         return False, "model_detail_returned_an_unexpected_response"
     return False, f"model_detail_check_failed_http_{status or 'network'}"
