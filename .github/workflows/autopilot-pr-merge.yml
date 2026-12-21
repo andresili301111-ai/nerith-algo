@@ -123,9 +123,12 @@ jobs:
             exit 1
           fi
 
-          CHANGES_REQUESTED="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER/reviews" --paginate --slurp --jq '[.[][] | select(.state == "CHANGES_REQUESTED")] | length')"
-          if [ "$CHANGES_REQUESTED" -gt 0 ]; then
-            echo "::error::A changes-requested review blocks automatic merge."
+          OWNER="${REPOSITORY%%/*}"
+          NAME="${REPOSITORY#*/}"
+          REVIEW_DATA="$(gh api graphql -f query='query($owner:String!, $name:String!, $number:Int!) { repository(owner:$owner, name:$name) { pullRequest(number:$number) { reviewDecision reviewThreads(first:100) { nodes { isResolved } pageInfo { hasNextPage } } } } }' -F owner="$OWNER" -F name="$NAME" -F number="$PR_NUMBER")"
+          REVIEW_DECISION="$(printf '%s' "$REVIEW_DATA" | jq -r '.data.repository.pullRequest.reviewDecision // "UNKNOWN"')"
+          if [ "$REVIEW_DECISION" = "CHANGES_REQUESTED" ]; then
+            echo "::error::The latest effective review decision requests changes; automatic merge is blocked."
             exit 1
           fi
           PENDING_REVIEWERS="$(printf '%s' "$PR" | jq '(.requested_reviewers // [] | length) + (.requested_teams // [] | length)')"
@@ -134,9 +137,6 @@ jobs:
             exit 1
           fi
 
-          OWNER="${REPOSITORY%%/*}"
-          NAME="${REPOSITORY#*/}"
-          REVIEW_DATA="$(gh api graphql -f query='query($owner:String!, $name:String!, $number:Int!) { repository(owner:$owner, name:$name) { pullRequest(number:$number) { reviewThreads(first:100) { nodes { isResolved } pageInfo { hasNextPage } } } } }' -F owner="$OWNER" -F name="$NAME" -F number="$PR_NUMBER")"
           UNRESOLVED="$(printf '%s' "$REVIEW_DATA" | jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved == false)] | length')"
           MORE_THREADS="$(printf '%s' "$REVIEW_DATA" | jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage')"
           if [ "$UNRESOLVED" -gt 0 ] || [ "$MORE_THREADS" = "true" ]; then
