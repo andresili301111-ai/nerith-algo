@@ -84,7 +84,12 @@ jobs:
       - name: Upload website
         uses: actions/upload-pages-artifact@v4
         with:
+          # A job rerun keeps artifacts from the previous attempt. Give every
+          # attempt a unique name so deploy-pages never sees ambiguous matches.
+          name: github-pages-${{ github.run_attempt }}
           path: docs
       - name: Deploy website
         id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
