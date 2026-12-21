@@ -1309,3 +1309,39 @@ class DurableAutopilotStateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CloudAutopilotRepeatedCheckGuardTests(unittest.TestCase):
+    def test_identical_successful_check_is_detected_until_another_action(self) -> None:
+        history = [
+            {"tool": "run_check", "input": {"name": "bundle"}, "success": True},
+            {"tool": "run_check", "input": {"name": "bundle"}, "success": True},
+        ]
+        self.assertEqual(
+            agent.repeated_successful_check_count(history, "run_check", {"name": "bundle"}), 2
+        )
+        history.append({"tool": "write_file", "input": {"path": "src/a.ts"}, "success": True})
+        self.assertEqual(
+            agent.repeated_successful_check_count(history, "run_check", {"name": "bundle"}), 0
+        )
+
+    def test_different_check_does_not_count_as_a_repeat(self) -> None:
+        history = [{"tool": "run_check", "input": {"name": "build"}, "success": True}]
+        self.assertEqual(
+            agent.repeated_successful_check_count(history, "run_check", {"name": "bundle"}), 0
+        )
+
+    def test_failed_validation_is_not_recorded_as_successful_tool_action(self) -> None:
+        self.assertTrue(agent.tool_result_failed(
+            "run_check", {"check": "bundle", "success": False, "output": "missing dist"}
+        ))
+        self.assertTrue(agent.tool_result_failed(
+            "run_checks", {"passed": ["build"], "failed": ["bundle"]}
+        ))
+        self.assertFalse(agent.tool_result_failed(
+            "run_check", {"check": "bundle", "success": True, "output": "ok"}
+        ))
+
+    def test_ordinary_tool_error_remains_a_failure(self) -> None:
+        self.assertTrue(agent.tool_result_failed("read_file", {"error": "not found"}))
+        self.assertFalse(agent.tool_result_failed("write_file", {"path": "src/a.ts"}))
