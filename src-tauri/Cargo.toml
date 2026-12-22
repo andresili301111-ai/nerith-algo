@@ -24,8 +24,8 @@ base64 = "0.22"
 
 # Keep the CCXT REST and Pro crates pinned to the same Rust-port release.
 # Only explicitly reviewed venue features are compiled into the desktop app.
-ccxt = { version = "=4.5.96", default-features = false, features = ["binance", "bybit", "okx", "kraken"] }
-ccxt-pro = { version = "=4.5.96", default-features = false, features = ["binance", "bybit", "okx", "kraken"] }
+ccxt = { version = "=4.5.98", default-features = false, features = ["binance", "bybit", "okx", "kraken"] }
+ccxt-pro = { version = "=4.5.98", default-features = false, features = ["binance", "bybit", "okx", "kraken"] }
 keyring = { version = "=3.6.3", features = ["apple-native", "windows-native"] }
 tokio = { version = "1", features = ["full"] }
 

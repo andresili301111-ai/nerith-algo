@@ -54,7 +54,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-NERITH depends on the published CCXT Rust crates at version 4.5.96. No CCXT exchange source files are copied into NERITH. The crates' transitive dependencies retain their respective licenses and must be included in the generated distribution license inventory.
+NERITH depends on the published CCXT Rust crates at version 4.5.98. No CCXT exchange source files are copied into NERITH. The crates' transitive dependencies retain their respective licenses and must be included in the generated distribution license inventory.
 
 ## keyring-rs — MIT License
 

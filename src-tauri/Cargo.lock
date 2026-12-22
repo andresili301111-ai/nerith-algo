@@ -446,9 +446,9 @@ dependencies = [
 
 [[package]]
 name = "ccxt"
-version = "4.5.96"
+version = "4.5.98"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "36537869400de2b122a6aeec716e22676c6174e9d9ac143e257009f08cd7528b"
+checksum = "e061ee4d5620ffdbef1424ce0a16aa9edc388988eee9a172ba7e129dd1098075"
 dependencies = [
  "ccxt-base",
 ]
@@ -496,9 +496,9 @@ dependencies = [
 
 [[package]]
 name = "ccxt-pro"
-version = "4.5.96"
+version = "4.5.98"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fedb6fca9fd915d6b1962789f4885f30548e3385e013c1710570d9373bc367da"
+checksum = "4f846127113981645bf82a4844fd853d3b320cc179a905d84364cfff4c7215f0"
 dependencies = [
  "ccxt-base",
  "futures",

@@ -1,7 +1,7 @@
 # NERITH Integrations architecture
 
 **Status:** first desktop-native CCXT integration layer  
-**Implementation baseline:** CCXT Rust crates `ccxt` / `ccxt-pro` 4.5.96  
+**Implementation baseline:** CCXT Rust crates `ccxt` / `ccxt-pro` 4.5.98  
 **Last reviewed:** 2026-12-22
 
 ## Scope and implementation status

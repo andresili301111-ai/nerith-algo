@@ -405,7 +405,7 @@ export default function IntegrationsPage() {
           <h1>Integrations</h1>
           <p>One provider layer for exchanges, market feeds and future extensions.</p>
         </div>
-        <div className="nq-int-engine"><span className="nq-int-dot" /> CCXT RUNTIME <b>4.5.96</b></div>
+        <div className="nq-int-engine"><span className="nq-int-dot" /> CCXT RUNTIME <b>4.5.98</b></div>
       </div>
 
       {!desktopAvailable && (

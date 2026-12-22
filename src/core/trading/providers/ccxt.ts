@@ -48,7 +48,7 @@ function createCcxtProvider(exchange: (typeof EXCHANGES)[number]): ProviderAdapt
   const manifest: ProviderManifest = {
     id: `ccxt-${exchange.id}`,
     name: `${exchange.name} · CCXT`,
-    version: "4.5.96",
+    version: "4.5.98",
     apiVersion: "1",
     description: `Native CCXT provider for ${exchange.name}; read-only market and account methods.`,
     capabilities: ["markets", "ticker", "ohlcv", "orderBook", "trades", "accountRead", "websocket"],
