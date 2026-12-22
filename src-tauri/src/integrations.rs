@@ -1958,4 +1958,17 @@ mod tests {
         assert!(validate_market_category("kraken", Some("swap")).is_err());
         assert!(validate_market_category("unknown", Some("spot")).is_err());
     }
+    #[test]
+    fn supported_ohlcv_timeframes_have_fixed_millisecond_intervals() {
+        assert_eq!(timeframe_ms("1m"), Some(60_000));
+        assert_eq!(timeframe_ms("5m"), Some(300_000));
+        assert_eq!(timeframe_ms("15m"), Some(900_000));
+        assert_eq!(timeframe_ms("30m"), Some(1_800_000));
+        assert_eq!(timeframe_ms("1h"), Some(3_600_000));
+        assert_eq!(timeframe_ms("4h"), Some(14_400_000));
+        assert_eq!(timeframe_ms("1d"), Some(86_400_000));
+        assert_eq!(timeframe_ms("1w"), None);
+        assert_eq!(timeframe_ms("7m"), None);
+    }
+
 }
