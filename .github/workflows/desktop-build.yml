@@ -43,6 +43,12 @@ jobs:
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_installers }}
     runs-on: macos-15-intel
     timeout-minutes: 90
+    concurrency:
+      group: macos-universal-${{ github.ref }}
+      cancel-in-progress: true
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: 1
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -50,16 +56,57 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          shared-key: macos-universal-tauri-v2
       - name: Install JavaScript dependencies
         run: npm ci --no-audit --no-fund
       - name: Generate native application icons
         run: npm run desktop:icons
+      - name: Inspect macOS build environment
+        run: |
+          echo "Runner: $(uname -a)"
+          echo "Xcode: $(xcodebuild -version | tr '\\n' ' ')"
+          echo "Rust: $(rustc --version)"
+          echo "Cargo: $(cargo --version)"
+          echo "Disk:"
+          df -h .
+          echo "Installed Rust targets:"
+          rustup target list --installed
       - name: Build universal macOS installer
-        run: npm run tauri -- build --target universal-apple-darwin --bundles dmg --ci
+        run: npm run tauri -- build --target universal-apple-darwin --bundles dmg --ci --verbose
+      - name: Verify universal DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+          dmg="$(find src-tauri/target/universal-apple-darwin/release/bundle/dmg -maxdepth 1 -type f -name '*.dmg' -print -quit)"
+          test -n "$dmg"
+          hdiutil verify "$dmg"
+          mount_point="$(mktemp -d)"
+          cleanup() {
+            hdiutil detach "$mount_point" -quiet || true
+            rmdir "$mount_point" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mount_point"
+          app_path="$(find "$mount_point" -maxdepth 3 -type d -name '*.app' -print -quit)"
+          test -n "$app_path"
+          executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app_path/Contents/Info.plist")"
+          binary="$app_path/Contents/MacOS/$executable"
+          test -f "$binary"
+          architectures="$(lipo -archs "$binary")"
+          echo "DMG: $dmg"
+          echo "Application binary architectures: $architectures"
+          [[ " $architectures " == *" arm64 "* ]]
+          [[ " $architectures " == *" x86_64 "* ]]
       - name: Upload macOS installer artifact
         uses: actions/upload-artifact@v7
         with:
