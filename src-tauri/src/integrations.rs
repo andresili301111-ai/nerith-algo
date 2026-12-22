@@ -50,7 +50,7 @@ fn exchange_catalog() -> Vec<ExchangeDescriptor> {
         "orderBook".to_string(),
         "trades".to_string(),
         "accountRead".to_string(),
-        "readOnly".to_string(),
+        "websocket".to_string(),
     ];
     vec![
         ExchangeDescriptor {
