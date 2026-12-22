@@ -18,7 +18,7 @@ Reference projects and documentation reviewed during setup:
 
 Third-party dependencies retain their respective licenses. This file is an acknowledgement, not a substitute for preserving license and copyright notices when third-party source code is incorporated in the future.
 
-No live exchange integration, real account balance, order execution, or trading result is implemented in this foundation. Dashboard figures are clearly marked as sample data.
+The desktop application now includes CCXT-backed public market data and gated account-read endpoints for the four compiled exchanges documented in `docs/INTEGRATIONS-ARCHITECTURE.md`. No real-money order execution, transfers or withdrawals are implemented. Dashboard figures remain clearly marked as sample data.
 - Superalgos: https://github.com/Superalgos/Superalgos — Apache-2.0. Reviewed trading-engine, trading-bot and strategy-workspace architecture. Its runtime is tightly coupled to a large Node.js/Electron/Vue system; no source files have been copied into NERITH at this stage.
 - Jesse: https://github.com/jesse-ai/jesse — MIT. Reviewed its backtest analytics and risk-metric methodology. NERITH's `analytics.ts` implementation is newly authored TypeScript; no Jesse source code is copied.
 - FreqUI: https://github.com/freqtrade/frequi — GPL-3.0. Reviewed backtest result breakdowns and KPI coverage only. No source code or components are incorporated because NERITH is intended to remain proprietary.
@@ -26,3 +26,6 @@ No live exchange integration, real account balance, order execution, or trading 
 - Freqtrade Desktop: repository URL previously reviewed could not be resolved as a public repository during the current audit; excluded from code reuse until its identity, source and license can be verified.
 
 - Trading Terminal: https://github.com/IliaMerkurev/trading-terminal — MIT. Adapted the public Bybit V5 historical-candle pagination, closed-candle filtering and response-validation approach from `terminal/data.py` and `terminal/live_data.py` into NERITH's independent TypeScript read-only provider. No NautilusTrader runtime, Python service, live socket, paper-execution engine or order-submission code was copied. Original copyright and MIT terms are preserved in [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
+
+- CCXT Rust (`ccxt` and `ccxt-pro` crates): https://github.com/ccxt/ccxt — MIT. Integrated as a dependency for Binance, Bybit, OKX and Kraken REST/public WebSocket market-data and account-read methods. The Rust port is documented by its maintainers as work in progress; see `docs/INTEGRATIONS-ARCHITECTURE.md` for the supported surface and limitations.
+- `keyring` crate: https://github.com/open-source-cooperative/keyring-rs — MIT OR Apache-2.0. Used with the MIT license option and the native macOS Keychain / Windows Credential Manager backends for API credential storage.

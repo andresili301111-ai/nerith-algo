@@ -1,7 +1,7 @@
 import type { Candle, MarketDataProvider, Timeframe } from "../types";
 import { normalizeMarketSymbol, timeframeMilliseconds, validateCandles } from "../market-data";
 
-export type BybitMarketCategory = "spot" | "linear";
+export type BybitMarketCategory = "spot" | "linear" | "inverse";
 
 type BybitPayload = {
   retCode?: unknown;
@@ -40,8 +40,8 @@ export class BybitPublicMarketData implements MarketDataProvider {
     private readonly baseUrl = BASE_URL,
     private readonly clock: () => number = Date.now,
   ) {
-    if (category !== "spot" && category !== "linear") {
-      throw new Error("Bybit market category must be spot or linear.");
+    if (category !== "spot" && category !== "linear" && category !== "inverse") {
+      throw new Error("Bybit market category must be spot, linear or inverse.");
     }
   }
 
@@ -60,7 +60,7 @@ export class BybitPublicMarketData implements MarketDataProvider {
     }
 
     const intervalMs = timeframeMilliseconds(timeframe);
-    const symbol = normalizedMarket.replace("/", "");
+    const symbol = normalizedMarket.split(":")[0].replace("/", "");
     const now = this.clock();
     const requestedEnd = since + limit * intervalMs - 1;
     if (!Number.isSafeInteger(requestedEnd)) {

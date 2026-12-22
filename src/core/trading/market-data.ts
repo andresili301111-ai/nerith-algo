@@ -13,8 +13,13 @@ export function validateCandles(candles:Candle[]):Candle[]{
  });
 }
 export function normalizeMarketSymbol(symbol:string):string{
- const normalized=symbol.trim().toUpperCase().replace(/[\s_-]/g,"/");
- if(!/^[A-Z0-9]{2,20}\/[A-Z0-9]{2,20}$/.test(normalized))throw new Error("Market symbol must use BASE/QUOTE format.");
+ const raw=symbol.trim().toUpperCase();
+ const separator=raw.indexOf(":");
+ const pairPart=separator>=0?raw.slice(0,separator):raw;
+ const settlePart=separator>=0?raw.slice(separator+1):undefined;
+ const pair=pairPart.replace(/[\s_-]+/g,"/");
+ const normalized=settlePart===undefined?pair:pair+":"+settlePart.replace(/[\s_]+/g,"");
+ if(!/^[A-Z0-9]{2,20}\/[A-Z0-9]{2,20}(?::[A-Z0-9][A-Z0-9-]{0,31})?$/.test(normalized))throw new Error("Market symbol must use BASE/QUOTE or BASE/QUOTE:SETTLE format.");
  return normalized;
 }
 export function resampleCandles(candles:Candle[],target:Timeframe):Candle[]{

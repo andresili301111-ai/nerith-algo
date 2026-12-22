@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { BybitPublicMarketData, type BybitMarketCategory } from "../../core/trading/providers/bybit";
+import { CcxtMarketDataProvider, type CcxtExchangeId } from "../../core/trading/providers/ccxt";
 import { loadCandles, timeframeMilliseconds } from "../../core/trading/market-data";
 import type { Candle, Timeframe } from "../../core/trading/types";
 
@@ -12,7 +12,8 @@ function money(value: number): string {
 
 export default function MarketsPage() {
   const [symbol, setSymbol] = useState("BTC/USDT");
-  const [category, setCategory] = useState<BybitMarketCategory>("spot");
+  const [exchangeId, setExchangeId] = useState<CcxtExchangeId>("bybit");
+  const [category, setCategory] = useState("spot");
   const [timeframe, setTimeframe] = useState<Timeframe>("1h");
   const [limit, setLimit] = useState("200");
   const [candles, setCandles] = useState<Candle[]>([]);
@@ -35,10 +36,15 @@ export default function MarketsPage() {
     : null;
 
   const load = async () => {
-    const normalized = symbol.trim().toUpperCase().replace(/[-_\s]/g, "/");
+    const raw = symbol.trim().toUpperCase();
+    const separator = raw.indexOf(":");
+    const pairPart = separator >= 0 ? raw.slice(0, separator) : raw;
+    const settlePart = separator >= 0 ? raw.slice(separator + 1) : undefined;
+    const pair = pairPart.replace(/[-_\s]+/g, "/");
+    const normalized = settlePart === undefined ? pair : pair + ":" + settlePart.replace(/[\s_]+/g, "");
     const count = Number(limit);
-    if (!/^[A-Z0-9]{2,20}\/[A-Z0-9]{2,20}$/.test(normalized)) {
-      setError("Enter a symbol in BASE/QUOTE format, for example BTC/USDT.");
+    if (!/^[A-Z0-9]{2,20}\/[A-Z0-9]{2,20}(?::[A-Z0-9][A-Z0-9-]{0,31})?$/.test(normalized)) {
+      setError("Enter a symbol in BASE/QUOTE or BASE/QUOTE:SETTLE format, for example BTC/USDT, BTC/USDT:USDT or BTC/USDT:USDT-260626.");
       return;
     }
     if (!Number.isInteger(count) || count < 50 || count > 5000) {
@@ -53,9 +59,9 @@ export default function MarketsPage() {
       const now = Date.now();
       const latestClosedStart = Math.floor(now / interval) * interval - interval;
       const since = latestClosedStart - (count - 1) * interval;
-      const provider = new BybitPublicMarketData(category);
+      const provider = new CcxtMarketDataProvider(exchangeId, category);
       const result = await loadCandles(provider, normalized, timeframe, since, count);
-      if (!result.length) throw new Error("Bybit returned no closed candles for this market and period.");
+      if (!result.length) throw new Error(`${exchangeId.toUpperCase()} returned no closed candles for this market and period.`);
       setCandles(result);
       setLoadedSymbol(normalized);
       setLoadedFrame(timeframe);
@@ -95,9 +101,9 @@ export default function MarketsPage() {
         <div>
           <div className="eyebrow">NERITH WORKSPACE / PUBLIC DATA</div>
           <h1>Markets</h1>
-          <p className="page-description">Read-only historical market data from Bybit. No API key, account access or order permissions.</p>
+          <p className="page-description">Unified read-only market data through CCXT. No order placement or account write access.</p>
         </div>
-        <div className="backtest-mode">PUBLIC DATA · NO ORDERS</div>
+        <div className="backtest-mode">CCXT MARKET API · READ ONLY</div>
       </div>
 
       <section className="panel markets-controls">
@@ -106,10 +112,24 @@ export default function MarketsPage() {
           <label>Symbol
             <input aria-label="Market symbol" value={symbol} onChange={(event) => setSymbol(event.target.value.toUpperCase())} placeholder="BTC/USDT" />
           </label>
+          <label>Exchange
+            <select aria-label="Exchange" value={exchangeId} onChange={(event) => { setExchangeId(event.target.value as CcxtExchangeId); setCategory("spot"); setCandles([]); setLoadedSymbol(""); }}>
+              <option value="bybit">Bybit</option>
+              <option value="binance">Binance</option>
+              <option value="okx">OKX</option>
+              <option value="kraken">Kraken</option>
+            </select>
+          </label>
           <label>Market
-            <select aria-label="Market category" value={category} onChange={(event) => { setCategory(event.target.value as BybitMarketCategory); setCandles([]); setLoadedSymbol(""); }}>
+            <select aria-label="Market category" value={category} onChange={(event) => { setCategory(event.target.value); setCandles([]); setLoadedSymbol(""); }}>
               <option value="spot">Spot</option>
-              <option value="linear">USDT perpetual</option>
+              {exchangeId === "bybit"
+                ? <><option value="linear">USDT perpetual</option><option value="inverse">Inverse perpetual</option></>
+                : exchangeId === "binance"
+                  ? <><option value="margin">Margin</option><option value="swap">Perpetual swap</option><option value="future">Dated futures</option></>
+                  : exchangeId === "okx"
+                    ? <><option value="swap">Perpetual swap</option><option value="future">Dated futures</option></>
+                    : null}
             </select>
           </label>
           <label>Timeframe
@@ -139,9 +159,9 @@ export default function MarketsPage() {
       {!candles.length ? (
         <section className="panel backtest-empty markets-empty">
           <div className="module-empty-icon"><span className="status-dot" /></div>
-          <div className="eyebrow">HISTORICAL DATA WORKSPACE</div>
+          <div className="eyebrow">UNIFIED MARKET DATA WORKSPACE</div>
           <h2>Load public candles</h2>
-          <p>Choose a market and timeframe to retrieve up to 5,000 closed candles. Data is used for research only.</p>
+          <p>Choose an exchange, market and timeframe to retrieve up to 5,000 candles. Data is used for research only.</p>
         </section>
       ) : (
         <>
@@ -154,7 +174,7 @@ export default function MarketsPage() {
           <section className="panel backtest-chart markets-chart">
             <div className="panel-header">
               <div><div className="panel-kicker">CLOSED CANDLES</div><h2>{loadedSymbol} · {loadedFrame}</h2></div>
-              <span className="muted-text">Bybit public API</span>
+              <span className="muted-text">CCXT unified API</span>
             </div>
             <div className="backtest-chart-area">
               <ResponsiveContainer width="100%" height="100%">

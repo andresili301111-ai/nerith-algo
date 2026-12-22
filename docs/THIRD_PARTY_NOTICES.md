@@ -27,3 +27,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+CCXT Rust (`ccxt` and `ccxt-pro`) is included as a dependency under MIT; the complete notice is in the repository-root `THIRD_PARTY_NOTICES.md`. keyring-rs is used under its MIT license option for native credential storage; its notice is also included in the repository-root file.

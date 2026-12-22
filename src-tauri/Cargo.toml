@@ -21,6 +21,10 @@ serde_json = "1"
 walkdir = "2.5"
 portable-pty = "0.8"
 base64 = "0.22"
+ccxt = { version = "=4.5.96", default-features = false, features = ["binance", "bybit", "okx", "kraken"] }
+ccxt-pro = { version = "=4.5.96", default-features = false, features = ["binance", "bybit", "okx", "kraken"] }
+keyring = { version = "=3.6.3", features = ["apple-native", "windows-native"] }
+tokio = { version = "1", features = ["full"] }
 
 [dev-dependencies]
 tempfile = "3"

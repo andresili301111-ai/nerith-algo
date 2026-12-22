@@ -9,7 +9,7 @@ test.beforeEach(async ({ page }) => {
 test("spatial workspace boots with the core, local-only controls and all navigation sections", async ({ page }) => {
   await expect(page.getByText("NERITH // QUANT WORKSPACE")).toBeVisible();
   await expect(page.getByText("LOCAL RESEARCH ENVIRONMENT")).toBeVisible();
-  await expect(page.getByText("NO LIVE EXCHANGE CONNECTION")).toBeVisible();
+  await expect(page.getByText("READ-ONLY EXCHANGE DATA")).toBeVisible();
   await expect(page.locator(".nq-sidebar")).toBeVisible();
   for (const section of ["Overview", "Strategies", "Builder", "Code Editor", "Bots", "Markets", "Backtesting", "Integrations", "Settings"]) {
     await expect(page.locator(".nq-sidebar").getByRole("button", { name: new RegExp(section) })).toBeVisible();
@@ -92,7 +92,7 @@ test("Code Editor exposes a read-only Source Control panel in browser preview", 
 });
 
 
-test("Markets loads read-only Bybit history without exchange credentials", async ({ page }) => {
+test("Markets loads read-only CCXT Bybit history without exchange credentials", async ({ page }) => {
   const interval = 60 * 60 * 1000;
   let intercepted = false;
   await page.route(/https:\/\/api\.bybit\.com\/v5\/market\/kline.*/, async (route) => {
@@ -119,8 +119,60 @@ test("Markets loads read-only Bybit history without exchange credentials", async
   await page.locator(".nq-sidebar").getByRole("button", { name: "Markets", exact: true }).click();
   await page.getByRole("button", { name: "Load market history" }).click();
   await expect(page.getByRole("heading", { name: "BTC/USDT · 1h" })).toBeVisible();
-  await expect(page.getByText("PUBLIC DATA · NO ORDERS")).toBeVisible();
+  await expect(page.getByText("CCXT MARKET API · READ ONLY")).toBeVisible();
   await expect(page.getByRole("button", { name: "Export CSV" })).toBeEnabled();
-  await expect(page.getByText("Bybit public API")).toBeVisible();
+  await expect(page.getByText("CCXT unified API")).toBeVisible();
   expect(intercepted).toBe(true);
+});
+
+
+test("Integrations exposes the compiled exchange registry and keeps browser preview credential-free", async ({ page }) => {
+  await page.locator(".nq-sidebar").getByRole("button", { name: "Integrations", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Integrations", exact: true })).toBeVisible();
+  await expect(page.getByText("Desktop runtime required")).toBeVisible();
+  await expect(page.locator(".nq-int-provider").filter({ hasText: "Bybit" })).toBeVisible();
+  await expect(page.locator(".nq-int-provider").filter({ hasText: "Binance" })).toBeVisible();
+  await expect(page.locator(".nq-int-provider").filter({ hasText: "OKX" })).toBeVisible();
+  await expect(page.locator(".nq-int-provider").filter({ hasText: "Kraken" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /SAVE CONNECTION/ })).toBeDisabled();
+  await expect(page.locator('input[placeholder="Paste API key"]')).toBeDisabled();
+  await expect(page.locator('input[placeholder="Paste API secret"]')).toBeDisabled();
+  await expect(page.getByText("NO ORDER ENDPOINTS")).toBeVisible();
+
+  await page.locator(".nq-int-side").getByRole("button", { name: "Market data" }).click();
+  await expect(page.getByRole("heading", { name: "Market data", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Ticker/ })).toBeDisabled();
+  await expect(page.getByText("PUBLIC ENDPOINTS")).toBeVisible();
+});
+
+
+test("Integrations exposes the OHLCV stream option", async ({ page }) => {
+  await page.locator(".nq-sidebar").getByRole("button", { name: "Integrations", exact: true }).click();
+  await page.locator(".nq-int-side").getByRole("button", { name: "WebSocket streams" }).click();
+  await expect(page.getByRole("option", { name: "OHLCV · 1m" })).toBeAttached();
+});
+
+
+test("Markets shows only the market categories compiled for the selected exchange", async ({ page }) => {
+  await page.locator(".nq-sidebar").getByRole("button", { name: "Markets", exact: true }).click();
+  const exchange = page.getByLabel("Exchange");
+  const category = page.getByLabel("Market category");
+
+  await exchange.selectOption("binance");
+  await expect(category.locator("option")).toHaveText([
+    "Spot", "Margin", "Perpetual swap", "Dated futures",
+  ]);
+
+  await exchange.selectOption("okx");
+  await expect(category.locator("option")).toHaveText([
+    "Spot", "Perpetual swap", "Dated futures",
+  ]);
+
+  await exchange.selectOption("bybit");
+  await expect(category.locator("option")).toHaveText([
+    "Spot", "USDT perpetual", "Inverse perpetual",
+  ]);
+
+  await exchange.selectOption("kraken");
+  await expect(category.locator("option")).toHaveText(["Spot"]);
 });

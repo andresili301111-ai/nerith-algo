@@ -1,4 +1,5 @@
 mod git;
+mod integrations;
 mod teardown;
 mod terminal;
 mod workspace;
@@ -14,6 +15,7 @@ pub fn run() {
         .manage(WorkspaceState::default())
         .manage(WorkspaceTrustState::default())
         .manage(terminal::TerminalManager::default())
+        .manage(integrations::IntegrationsState::default())
         .invoke_handler(tauri::generate_handler![
             workspace::open_workspace,
             workspace::workspace_root_path,
@@ -32,7 +34,23 @@ pub fn run() {
             terminal::terminal_ack_output,
             terminal::terminal_resize,
             terminal::terminal_close,
-            git::git_status
+            git::git_status,
+            integrations::integrations_registry_list,
+            integrations::integrations_list_connections,
+            integrations::integrations_save_connection,
+            integrations::integrations_connect,
+            integrations::integrations_test_connection,
+            integrations::integrations_disconnect,
+            integrations::integrations_delete_connection,
+            integrations::integrations_fetch_ticker,
+            integrations::integrations_fetch_candles,
+            integrations::integrations_fetch_order_book,
+            integrations::integrations_fetch_trades,
+            integrations::integrations_fetch_markets,
+            integrations::integrations_fetch_balance,
+            integrations::integrations_fetch_my_trades,
+            integrations::integrations_start_stream,
+            integrations::integrations_stop_stream
         ])
         .build(tauri::generate_context!())
         .expect("error while building NERITH ALGO");
@@ -40,6 +58,7 @@ pub fn run() {
     app.run(|app, event| match event {
         tauri::RunEvent::ExitRequested { .. } => {
             app.state::<terminal::TerminalManager>().shutdown_all();
+            app.state::<integrations::IntegrationsState>().shutdown_all();
         }
         tauri::RunEvent::WindowEvent {
             label,
