@@ -1,0 +1,62 @@
+name: NERITH integration native preparation
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/nerith-integration-prep.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Format Rust and resolve Cargo lockfile
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Install Linux desktop build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential curl file libssl-dev libgtk-3-dev \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev patchelf
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install JavaScript dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Generate native application icons
+        run: npm run desktop:icons
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Format native Rust sources
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all
+      - name: Resolve Cargo dependencies and write lockfile
+        run: cargo check --manifest-path src-tauri/Cargo.toml
+      - name: Verify rustfmt output
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+      - name: Run native workspace tests with locked dependencies
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Run native type-check with locked dependencies
+        run: cargo check --locked --manifest-path src-tauri/Cargo.toml
+      - name: Upload formatted Rust sources and lockfile
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nerith-integration-native-prep
+          path: |
+            src-tauri/Cargo.lock
+            src-tauri/src/integrations.rs
+            src-tauri/src/lib.rs
+          if-no-files-found: warn
+          retention-days: 7
