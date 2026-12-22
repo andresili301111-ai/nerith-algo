@@ -27,7 +27,7 @@ on:
   workflow_dispatch:
     inputs:
       build_installers:
-        description: 'Build Windows and macOS installers (only when desktop app changes need verification)'
+        description: 'Build Windows and macOS installers'
         required: false
         type: boolean
         default: false
@@ -35,84 +35,103 @@ on:
 permissions:
   contents: read
 
-
+# Each platform is an independent job. A queued/failed macOS runner must not
+# prevent a completed Windows build from being published, and vice versa.
 jobs:
-  build-installer:
-    name: Build ${{ matrix.label }}
-    # PR/push path filters already scope this workflow to desktop-relevant changes.
-    # Manual dispatch stays opt-in so an accidental click cannot consume runner minutes.
+  build-macos:
+    name: Build macOS universal DMG
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_installers }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - label: macOS universal DMG
-            os: macos-15-intel
-            target: universal-apple-darwin
-            rust-targets: aarch64-apple-darwin, x86_64-apple-darwin
-            bundle: dmg
-            artifact: NERITH-ALGO-macOS-universal-dmg
-            path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
-          - label: Windows x64 installer
-            os: windows-latest
-            target: x86_64-pc-windows-msvc
-            rust-targets: x86_64-pc-windows-msvc
-            bundle: nsis
-            artifact: NERITH-ALGO-Windows-x64-setup
-            path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
-
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-
+    runs-on: macos-15-intel
+    timeout-minutes: 90
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
-
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.rust-targets }}
-
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
       - name: Install JavaScript dependencies
         run: npm ci --no-audit --no-fund
-
       - name: Generate native application icons
         run: npm run desktop:icons
-
-      - name: Build native installer
-        run: npm run tauri -- build --target ${{ matrix.target }} --bundles ${{ matrix.bundle }} --ci
-
-      - name: Upload installer artifact
+      - name: Build universal macOS installer
+        run: npm run tauri -- build --target universal-apple-darwin --bundles dmg --ci
+      - name: Upload macOS installer artifact
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.artifact }}
-          path: ${{ matrix.path }}
+          name: NERITH-ALGO-macOS-universal-dmg
+          path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
           if-no-files-found: error
           retention-days: 14
 
-  publish-release:
-    name: Publish installers to GitHub Release
+  build-windows:
+    name: Build Windows x64 installer
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_installers }}
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Install JavaScript dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Generate native application icons
+        run: npm run desktop:icons
+      - name: Build Windows installer
+        run: npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis --ci
+      - name: Upload Windows installer artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: NERITH-ALGO-Windows-x64-setup
+          path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-macos:
+    name: Publish macOS installer
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build-installer
+    needs: build-macos
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Download platform installers
+      - name: Download macOS installer
         uses: actions/download-artifact@v7
         with:
+          name: NERITH-ALGO-macOS-universal-dmg
           path: release-assets
-          merge-multiple: true
-      - name: Publish release and attach installers
-        uses: softprops/action-gh-release@v2
+      - name: Publish macOS installer to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" release-assets/*.dmg --clobber
+
+  publish-windows:
+    name: Publish Windows installer
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Windows installer
+        uses: actions/download-artifact@v7
         with:
-          generate_release_notes: true
-          files: |
-            release-assets/*.dmg
-            release-assets/*.exe
-          fail_on_unmatched_files: true
+          name: NERITH-ALGO-Windows-x64-setup
+          path: release-assets
+      - name: Publish Windows installer to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" release-assets/*-setup.exe --clobber
