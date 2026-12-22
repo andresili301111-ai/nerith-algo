@@ -37,6 +37,7 @@ const checks = [
 
 const results = [];
 const startedAt = Date.now();
+const CHECK_TIMEOUT_MS = 8 * 60 * 1000;
 
 console.log("\nNERITH ALGO — DOCTOR");
 console.log("Running automated checks. This does not modify project files.\n");
@@ -50,9 +51,12 @@ for (const check of checks) {
     stdio: "inherit",
     shell: process.platform === "win32",
     env: { ...process.env, CI: process.env.CI ?? "" },
+    timeout: CHECK_TIMEOUT_MS,
+    killSignal: "SIGTERM",
   });
 
-  const passed = result.status === 0;
+  const timedOut = result.error?.code === "ETIMEDOUT";
+  const passed = result.status === 0 && !timedOut;
   results.push({ ...check, passed, status: result.status, signal: result.signal });
 
   if (passed) {
@@ -60,7 +64,8 @@ for (const check of checks) {
   } else {
     console.error("\nFAIL: " + check.name);
     console.error(check.hint);
-    if (result.error) console.error(result.error.message);
+    if (timedOut) console.error("Timed out after " + (CHECK_TIMEOUT_MS / 60000) + " minutes; child process was terminated so Doctor can finish with a clear failure.");
+    else if (result.error) console.error(result.error.message);
   }
 }
 
