@@ -7,7 +7,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("visual strategy builder adds and persists nodes", async ({ page }) => {
-  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Builder", exact: true }).click();
+  await page.locator(".nq-sidebar").getByRole("button", { name: "Builder", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Strategy Builder" })).toBeVisible();
   await expect(page.locator(".react-flow__node-condition .react-flow__handle")).toHaveCount(3);
   await expect(page.locator(".builder-condition-inputs").getByText("Fast SMA")).toBeVisible();
@@ -33,21 +33,21 @@ test("builder upgrades a previously saved single-input crossover flow", async ({
     ]
   })));
   await page.reload();
-  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Builder", exact: true }).click();
+  await page.locator(".nq-sidebar").getByRole("button", { name: "Builder", exact: true }).click();
   await expect(page.locator(".react-flow__node-condition .react-flow__handle")).toHaveCount(3);
   await expect(page.locator(".builder-condition-inputs").getByText("Fast SMA")).toBeVisible();
   await expect(page.locator(".builder-condition-inputs").getByText("Slow SMA")).toBeVisible();
 });
 
 test("builder will not save a crossover condition with missing inputs", async ({ page }) => {
-  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Builder", exact: true }).click();
+  await page.locator(".nq-sidebar").getByRole("button", { name: "Builder", exact: true }).click();
   await page.getByRole("button", { name: "Condition", exact: true }).click();
   await page.getByRole("button", { name: "Save flow" }).click();
   await expect(page.getByRole("alert")).toContainText("Connect both inputs");
 });
 
 test("CSV candles can be imported and simulated locally", async ({ page }) => {
-  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Backtesting", exact: true }).click();
+  await page.locator(".nq-sidebar").getByRole("button", { name: "Backtesting", exact: true }).click();
   const closes = [10,10,10,10,10,11,12,13,14,15,14,13,12,11,10,9,8,7,6,5];
   const lines = ["time,open,high,low,close,volume", ...closes.map((close, i) => {
     const time = new Date(Date.UTC(2024, 0, 1, i)).toISOString();
@@ -80,7 +80,7 @@ test("CSV candles can be imported and simulated locally", async ({ page }) => {
 });
 
 test("strategy templates expose type-specific valid parameters", async ({ page }) => {
-  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Strategies", exact: true }).click();
+  await page.locator(".nq-sidebar").getByRole("button", { name: "Strategies", exact: true }).click();
   await page.getByRole("button", { name: "New strategy" }).click();
   await page.getByRole("button", { name: /Bollinger Mean Reversion/ }).click();
   await expect(page.getByText("Band period")).toBeVisible();
@@ -93,7 +93,7 @@ test("strategy templates expose type-specific valid parameters", async ({ page }
 });
 
 test("moving-average strategy cannot be marked Ready with reversed periods", async ({ page }) => {
-  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("button", { name: "Strategies", exact: true }).click();
+  await page.locator(".nq-sidebar").getByRole("button", { name: "Strategies", exact: true }).click();
   await page.getByRole("button", { name: "New strategy" }).click();
   await page.getByRole("button", { name: /Blank strategy/ }).click();
   await page.getByLabel("Fast SMA period").fill("50");
