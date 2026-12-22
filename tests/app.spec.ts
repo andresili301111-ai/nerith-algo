@@ -11,7 +11,7 @@ test("spatial workspace boots with the core, local-only controls and all navigat
   await expect(page.getByText("LOCAL RESEARCH ENVIRONMENT")).toBeVisible();
   await expect(page.getByText("NO LIVE EXCHANGE CONNECTION")).toBeVisible();
   await expect(page.locator(".nq-sidebar")).toBeVisible();
-  for (const section of ["Overview", "Strategies", "Builder", "Bots", "Markets", "Backtesting", "Integrations", "Settings"]) {
+  for (const section of ["Overview", "Strategies", "Builder", "Code Editor", "Bots", "Markets", "Backtesting", "Integrations", "Settings"]) {
     await expect(page.locator(".nq-sidebar").getByRole("button", { name: new RegExp(section) })).toBeVisible();
   }
   await expect(page.getByRole("button", { name: /RUN VISUAL TEST/ })).toBeVisible();
@@ -35,9 +35,8 @@ test("user can create and persist a strategy locally from Strategies", async ({ 
   await expect(page.getByRole("heading", { name: "Playwright test strategy" })).toBeVisible();
 });
 
-test("Code Editor is nested under Strategies and can create a local source file", async ({ page }) => {
-  await page.locator(".nq-sidebar").getByRole("button", { name: "Strategies", exact: true }).click();
-  await page.getByRole("button", { name: "Code editor", exact: true }).click();
+test("Code Editor is a first-class workspace section and can create a local source file", async ({ page }) => {
+  await page.locator(".nq-sidebar").getByRole("button", { name: "Code Editor", exact: true }).click();
   await expect(page.getByRole("heading", { name: /Code Editor/ })).toBeVisible();
   await expect(page.getByText("LOCAL DRAFT · NOT EXECUTED")).toBeVisible();
   await expect(page.getByRole("tab", { name: "momentum_strategy.py", exact: true })).toBeVisible();
@@ -53,15 +52,13 @@ test("Code Editor migrates previously saved local source files", async ({ page }
       { id: "legacy-file-1", name: "saved_strategy.py", content: "# saved strategy from the previous editor" }
     ]));
   });
-  await page.locator(".nq-sidebar").getByRole("button", { name: "Strategies", exact: true }).click();
-  await page.getByRole("button", { name: "Code editor", exact: true }).click();
+  await page.locator(".nq-sidebar").getByRole("button", { name: "Code Editor", exact: true }).click();
   await expect(page.getByRole("tab", { name: "saved_strategy.py", exact: true })).toBeVisible();
 });
 
 
 test("Code Editor toggles the bottom panel with Ctrl+Backquote", async ({ page }) => {
-  await page.locator(".nq-sidebar").getByRole("button", { name: "Strategies", exact: true }).click();
-  await page.getByRole("button", { name: "Code editor", exact: true }).click();
+  await page.locator(".nq-sidebar").getByRole("button", { name: "Code Editor", exact: true }).click();
   const panel = page.locator(".ide-bottom-panel");
   await expect(panel).not.toHaveClass(/is-hidden/);
   await page.keyboard.press("Control+Backquote");
@@ -71,15 +68,13 @@ test("Code Editor toggles the bottom panel with Ctrl+Backquote", async ({ page }
 });
 
 test("browser preview never pretends to provide a native terminal", async ({ page }) => {
-  await page.locator(".nq-sidebar").getByRole("button", { name: "Strategies", exact: true }).click();
-  await page.getByRole("button", { name: "Code editor", exact: true }).click();
+  await page.locator(".nq-sidebar").getByRole("button", { name: "Code Editor", exact: true }).click();
   await page.getByRole("button", { name: "TERMINAL", exact: true }).click();
   await expect(page.getByText("Native terminal is available in the installed desktop application, not in the browser preview.")).toBeVisible();
 });
 
 test("Code Editor reports TypeScript diagnostics in the Problems panel", async ({ page }) => {
-  await page.locator(".nq-sidebar").getByRole("button", { name: "Strategies", exact: true }).click();
-  await page.getByRole("button", { name: "Code editor", exact: true }).click();
+  await page.locator(".nq-sidebar").getByRole("button", { name: "Code Editor", exact: true }).click();
   await page.locator('input[type="file"]').setInputFiles({
     name: "diagnostic-check.ts",
     mimeType: "text/plain",
@@ -90,8 +85,7 @@ test("Code Editor reports TypeScript diagnostics in the Problems panel", async (
 });
 
 test("Code Editor exposes a read-only Source Control panel in browser preview", async ({ page }) => {
-  await page.locator(".nq-sidebar").getByRole("button", { name: "Strategies", exact: true }).click();
-  await page.getByRole("button", { name: "Code editor", exact: true }).click();
+  await page.locator(".nq-sidebar").getByRole("button", { name: "Code Editor", exact: true }).click();
   await page.getByTitle("Source control").click();
   await expect(page.getByRole("button", { name: "SOURCE CONTROL", exact: true })).toHaveClass(/active/);
   await expect(page.getByText("Git status is available in the native desktop workspace.")).toBeVisible();

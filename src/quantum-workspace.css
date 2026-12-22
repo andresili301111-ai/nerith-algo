@@ -17,3 +17,103 @@
 .nq-boot b{font-size:10px;letter-spacing:.2em;color:#ff6ba8}.nq-boot small{font-size:8px;color:#777;letter-spacing:.08em}
 .nq-boot span{height:1px;width:180px;background:#28202c;position:relative;overflow:hidden}.nq-boot span:after{content:"";position:absolute;inset:0;background:#ff2a85;transform-origin:left;animation:nq-boot-progress 1s ease forwards}
 @keyframes nq-boot-progress{from{transform:scaleX(0)}to{transform:scaleX(1)}}@keyframes nq-boot-pulse{to{transform:scale(1.08);box-shadow:0 0 32px #ff2a8566}}@keyframes nq-boot-out{to{opacity:0;visibility:hidden;pointer-events:none}}
+
+
+/* Unified spatial skin for the preserved product modules */
+.nq-app :focus-visible{outline:1px solid var(--nq-cyan);outline-offset:2px}
+.nq-existing{min-width:0;color:#e8e4ed}
+.nq-existing .page-heading{align-items:flex-start;gap:18px;margin:4px 0 22px}
+.nq-existing .eyebrow,.nq-existing .panel-kicker,.nq-existing .metric-top{color:#a18db8;letter-spacing:.13em}
+.nq-existing h1{color:#f3edf7;font-size:27px;font-weight:500;letter-spacing:-.045em;margin:8px 0 5px}
+.nq-existing h2{color:#eee7f2}
+.nq-existing .page-description{color:#91899a;line-height:1.6}
+.nq-existing .panel{background:#0b0b10;border:1px solid #292735;border-radius:3px;box-shadow:none}
+.nq-existing .primary-button{background:#ff2a85;color:#09070a;border:1px solid #ff2a85;border-radius:2px;font:700 10px 'Space Mono',monospace;letter-spacing:.035em;text-transform:uppercase;transition:background .16s,border-color .16s,transform .16s}
+.nq-existing .primary-button:hover{background:#ff5a9e;border-color:#ff5a9e}
+.nq-existing .primary-button:active,.nq-existing .secondary-button:active{transform:translateY(1px)}
+.nq-existing .secondary-button{background:#111018;color:#d9d2e2;border:1px solid #393446;border-radius:2px;font:10px 'Space Mono',monospace;text-transform:uppercase}
+.nq-existing .secondary-button:hover{border-color:#a882ff;color:#fff;background:#191321}
+.nq-existing input,.nq-existing select,.nq-existing textarea{background:#09090e!important;border:1px solid #34313e!important;border-radius:2px!important;color:#e8e2ed!important}
+.nq-existing input:focus,.nq-existing select:focus,.nq-existing textarea:focus{border-color:#00bccc!important;box-shadow:0 0 0 2px #00f0ff16;outline:0}
+.nq-existing input::placeholder,.nq-existing textarea::placeholder{color:#625d6b}
+.nq-existing .table-search{background:#09090e;border-color:#34313e;border-radius:2px}
+.nq-existing .table-search input{background:transparent!important;border:0!important;box-shadow:none!important}
+.nq-existing .strategy-stat,.nq-existing .strategy-library,.nq-existing .editor-panel,.nq-existing .backtest-config,.nq-existing .backtest-chart,.nq-existing .backtest-trades,.nq-existing .markets-controls{background:#0b0b10}
+.nq-existing .strategy-stat>span,.nq-existing .template-label{color:#8e829b}
+.nq-existing .strategy-stat strong,.nq-existing .backtest-metrics strong{color:#f2edf5}
+.nq-existing .strategy-cards{border-color:#292735}
+.nq-existing .strategy-card{border-color:#252330}
+.nq-existing .strategy-card:hover{background:#100d16}
+.nq-existing .strategy-card-icon,.nq-existing .template-symbol,.nq-existing .strategy-empty-icon{background:#14111b;border-color:#393044;color:#c1a8ff;border-radius:2px}
+.nq-existing .strategy-status{border-radius:2px;letter-spacing:.04em}
+.nq-existing .strategy-status.ready{color:#00ff9d;border-color:#1d5742;background:#0b1c17}
+.nq-existing .strategy-status.draft{color:#ffc46b;border-color:#51402b;background:#1d160d}
+.nq-existing .strategy-card-actions button:hover{background:#211725;color:#ff70aa}
+.nq-existing .strategy-modal{background:#0c0b11;border:1px solid #40354c;border-radius:3px}
+.nq-existing .strategy-modal-head h2{color:#f3edf7}
+.nq-existing .template-option{border-color:#292735}
+.nq-existing .template-option:hover{background:#14101a}
+.nq-existing .template-option:hover strong,.nq-existing .template-option:hover>svg{color:#ff70aa}
+.nq-existing .editor-field>span{color:#b4a9bd}
+.nq-existing .editor-field input,.nq-existing .editor-field select,.nq-existing .editor-field textarea{border-radius:2px}
+.nq-existing .editor-warning{background:#1b150d;border-color:#59452a;color:#e1bd80;border-radius:2px}
+.nq-existing .editor-state,.nq-existing .strategy-footnote,.nq-existing .builder-footnote{border-color:#292735;color:#81798a}
+.nq-existing .builder-toolbar{background:#0b0b10;border:1px solid #292735;border-radius:3px}
+.nq-existing .builder-toolbar button{background:#111018;border:1px solid #383244;border-radius:2px;color:#c9c0d2}
+.nq-existing .builder-toolbar button:hover{border-color:#ff2a85;color:#fff}
+.nq-existing .builder-canvas{background:#08080d;border:1px solid #292735;border-radius:3px}
+.nq-existing .builder-canvas .react-flow{background:#08080d}
+.nq-existing .builder-canvas .react-flow__node{background:#111018;color:#eee8f2;border:1px solid #393446;border-radius:2px;box-shadow:0 8px 24px #0007}
+.nq-existing .builder-canvas .react-flow__node.selected{border-color:#ff2a85;box-shadow:0 0 0 1px #ff2a8540,0 8px 24px #0008}
+.nq-existing .builder-canvas .react-flow__edge-path{stroke:#8d7ba3;stroke-width:1.5}
+.nq-existing .builder-canvas .react-flow__edge.selected .react-flow__edge-path{stroke:#00f0ff}
+.nq-existing .builder-canvas .react-flow__controls button{background:#111018;fill:#d7cce3;border-color:#383244}
+.nq-existing .builder-canvas .react-flow__minimap{background:#100e16;border:1px solid #383244}
+.nq-existing .builder-condition-node{background:#111018;border:1px solid #a882ff;border-radius:2px;color:#f0eaf5}
+.nq-existing .builder-condition-kicker{color:#c1a8ff}
+.nq-existing .builder-condition-inputs span{border-color:#393446;border-radius:2px;background:#0a0910}
+.nq-existing .builder-condition-node .react-flow__handle{background:#00f0ff;border-color:#08080d}
+.nq-existing .backtest-mode{color:#00f0ff;border-color:#31515a;border-radius:2px;letter-spacing:.06em}
+.nq-existing .backtest-config h2,.nq-existing .backtest-chart h2{color:#eee8f2}
+.nq-existing .backtest-metrics .panel{background:#0b0b10;border-radius:2px}
+.nq-existing .backtest-metrics span{color:#95899e}
+.nq-existing .backtest-metrics small{color:#82798b}
+.nq-existing .backtest-chart-area{border-top:1px solid #292735;padding-top:8px}
+.nq-existing .markets-empty,.nq-existing .backtest-empty{background:#0b0b10;border:1px dashed #393446;border-radius:3px}
+.nq-existing .module-empty-icon{background:#14111b;border-color:#393044;color:#c1a8ff;border-radius:2px}
+.nq-existing .backtest-error{color:#ff7893}
+.nq-existing .negative-text{color:#ff7893!important}
+.nq-existing .positive-text{color:#00ff9d!important}
+.nq-existing .toast{background:#111018;border:1px solid #494052;border-radius:2px;color:#eee8f2}
+.nq-existing .code-workbench,.nq-existing .ide-workbench{border:1px solid #292735;border-radius:2px;background:#09090e}
+.nq-existing .code-explorer,.nq-existing .ide-sidebar,.nq-existing .ide-activity-bar{background:#0b0a10;border-color:#292735}
+.nq-existing .code-tabs,.nq-existing .ide-tabbar{background:#0b0a10;border-color:#292735}
+.nq-existing .code-tabs>button[role=tab].active,.nq-existing .ide-tab.active{background:#17111c;border-top-color:#ff2a85}
+.nq-existing .code-statusbar{background:#111018;border-color:#292735}
+.nq-existing .code-file-item.active,.nq-existing .ide-tree-row.active{background:#211626;color:#fff}
+.nq-existing .code-file-item:hover,.nq-existing .ide-tree-row:hover{background:#17121d}
+.nq-existing .ide-activity-bar button.active{border-left-color:#ff2a85;color:#ff70aa}
+.nq-existing .ide-tab{border-color:#292735}
+.nq-existing .ide-notice,.nq-existing .code-editor-notice{background:#0c0b11;border-color:#292735;color:#a49aaa}
+.nq-existing .ide-runtime-dot.native,.nq-existing .code-notice-dot{background:#00ff9d;box-shadow:0 0 8px #00ff9d55}
+.nq-existing .code-editor-error{color:#ff7893}
+.nq-existing .nq-editor-loading{min-height:320px;display:grid;place-items:center;border:1px solid #292735;color:#a882ff;font:10px 'Space Mono',monospace;letter-spacing:.12em}
+.nq-placeholder{min-height:calc(100vh - 100px);padding:clamp(28px,5vw,68px) clamp(8px,2vw,24px);max-width:1100px;margin:0 auto}
+.nq-placeholder-hero{display:flex;align-items:flex-start;gap:18px;padding:24px 0 27px;border-bottom:1px solid #292735}
+.nq-placeholder-symbol{width:48px;height:48px;display:grid;place-items:center;flex:none;border:1px solid #49344b;background:#160e19;color:#ff70aa}
+.nq-placeholder-copy{flex:1;min-width:0}
+.nq-placeholder-copy h2{margin:8px 0 7px;font-size:30px;font-weight:500;letter-spacing:-.05em;color:#f3edf7}
+.nq-placeholder-copy p{max-width:620px;margin:0;color:#9a91a1;font-size:12px;line-height:1.7}
+.nq-placeholder-state{margin-left:auto;padding:7px 9px;border:1px solid #51402b;background:#1b150d;color:#ffc46b;font:9px 'Space Mono',monospace;letter-spacing:.06em;white-space:nowrap}
+.nq-placeholder-detail{max-width:680px;margin-top:22px;padding:16px 18px;border:1px solid #292735;background:#0b0b10}
+.nq-placeholder-detail>span{color:#a882ff;font:9px 'Space Mono',monospace;letter-spacing:.13em}
+.nq-placeholder-detail p{margin:8px 0 0;color:#92899a;font-size:11px;line-height:1.7}
+.nq-placeholder-foot{display:flex;align-items:center;gap:8px;margin-top:20px;color:#777184;font:8px 'Space Mono',monospace;letter-spacing:.08em}
+.nq-placeholder-foot i{width:6px;height:6px;border-radius:50%;background:#00ff9d;box-shadow:0 0 8px #00ff9d66}
+.nq-placeholder-foot span{color:#403849}
+.nq-app ::-webkit-scrollbar{width:8px;height:8px}
+.nq-app ::-webkit-scrollbar-track{background:#09090e}
+.nq-app ::-webkit-scrollbar-thumb{background:#302a39;border:2px solid #09090e}
+.nq-app ::-webkit-scrollbar-thumb:hover{background:#574764}
+@media(max-width:700px){.nq-existing .strategy-stats{grid-template-columns:repeat(3,minmax(0,1fr))}.nq-placeholder-hero{flex-wrap:wrap}.nq-placeholder-state{margin-left:66px}.nq-existing .page-heading{flex-direction:column;align-items:flex-start}.nq-existing .backtest-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:520px){.nq-existing .strategy-stats{gap:6px}.nq-existing .strategy-stat{padding:10px}.nq-existing .strategy-stat strong{font-size:19px}.nq-existing .strategy-stat small{font-size:8px}.nq-placeholder-copy h2{font-size:25px}.nq-placeholder-hero{gap:12px}.nq-placeholder-state{margin-left:60px}.nq-existing .strategy-library{padding:13px 10px 0}.nq-existing .strategy-card{align-items:flex-start}.nq-existing .strategy-card-actions button{width:25px}.nq-existing .backtest-fields{grid-template-columns:1fr}}
