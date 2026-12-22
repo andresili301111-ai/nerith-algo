@@ -22,8 +22,8 @@ walkdir = "2.5"
 portable-pty = "0.8"
 base64 = "0.22"
 
-# Keep the CCXT REST and Pro crates pinned to the same Rust-port release.
-# Only explicitly reviewed venue features are compiled into the desktop app.
+# Keep ccxt and ccxt-pro pinned to the exact same 4.5.98 Rust-port release.
+# Only the four reviewed venue features are compiled into the desktop app.
 ccxt = { version = "=4.5.98", default-features = false, features = ["binance", "bybit", "okx", "kraken"] }
 ccxt-pro = { version = "=4.5.98", default-features = false, features = ["binance", "bybit", "okx", "kraken"] }
 keyring = { version = "=3.6.3", features = ["apple-native", "windows-native"] }
