@@ -6,21 +6,18 @@ test.beforeEach(async ({ page }) => {
   await page.reload();
 });
 
-test("restored dashboard explains the local demo and exposes all workspace sections", async ({ page }) => {
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
-  await expect(page.getByText("LOCAL WORKSPACE", { exact: true })).toBeVisible();
-  await expect(page.getByText("Designed for clarity. Built for control.", { exact: true })).toHaveCount(0);
-  await expect(page.getByText(/Exchange accounts, live balances and order execution are not connected/)).toBeVisible();
-
-  const navigation = page.getByRole("navigation", { name: "Main navigation" });
-  await expect(navigation.getByRole("button")).toHaveCount(8);
+test("spatial workspace boots with the core, local-only controls and all navigation sections", async ({ page }) => {
+  await expect(page.getByText("NERITH // QUANT WORKSPACE")).toBeVisible();
+  await expect(page.getByText("LOCAL RESEARCH ENVIRONMENT")).toBeVisible();
+  await expect(page.getByText("NO LIVE EXCHANGE CONNECTION")).toBeVisible();
+  await expect(page.locator(".nq-sidebar")).toBeVisible();
   for (const section of ["Overview", "Strategies", "Builder", "Bots", "Markets", "Backtesting", "Integrations", "Settings"]) {
-    await expect(navigation.getByRole("button", { name: section, exact: true })).toBeVisible();
+    await expect(page.locator(".nq-sidebar").getByRole("button", { name: new RegExp(section) })).toBeVisible();
   }
-  await expect(page.getByText("Stored locally", { exact: true })).toBeVisible();
-  await expect(page.getByText("CSV import", { exact: true })).toBeVisible();
-  await expect(page.getByText("Not connected", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: /Strategy library/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /RUN VISUAL TEST/ })).toBeVisible();
+  await expect(page.getByText("VISUAL SIMULATION ONLY")).toBeVisible();
+  await expect(page.getByText("DEMO TICKER · NOT EXCHANGE DATA")).toBeVisible();
+  await expect(page.getByText("LIVE EXECUTION OFFLINE")).toBeVisible();
 });
 
 test("user can create and persist a strategy locally from Strategies", async ({ page }) => {
