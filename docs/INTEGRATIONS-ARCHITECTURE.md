@@ -110,3 +110,8 @@ See [INTEGRATIONS-SDK.md](./INTEGRATIONS-SDK.md) for the API contract.
 The read-only API and the future execution API must remain separate. Before any real order path is implemented, NERITH needs an explicit execution capability and per-connection authorization model; exchange-specific permission and market precision checks; a risk gate shared with the Trading Core; sandbox/testnet verification and idempotent client order IDs; user confirmation and an auditable action log; and legal and terms-of-service review for each supported jurisdiction and provider.
 
 Until those controls are implemented and separately approved, the app must keep order placement, cancellation, transfers and withdrawals unavailable.
+
+
+## Rust dependency pinning
+
+The native adapters use `ccxt`, `ccxt-pro`, `ccxt-base` and `ccxt-common` as one release-aligned set. Keep the direct `ccxt` and `ccxt-pro` dependencies pinned to the same exact version and commit the regenerated `src-tauri/Cargo.lock` with that change. Mixing generated CCXT releases can produce incompatible exchange and runtime types at compile time. The current build is pinned to 4.5.98 across all four crates.
