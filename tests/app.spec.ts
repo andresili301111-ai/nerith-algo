@@ -22,7 +22,7 @@ test("spatial workspace boots with the core, local-only controls and all navigat
 
 test("user can create and persist a strategy locally from Strategies", async ({ page }) => {
   await page.locator(".nq-sidebar").getByRole("button", { name: "Strategies", exact: true }).click();
-  await expect(page.locator(".nq-page-heading").getByRole("heading", { name: "Strategies", exact: true })).toBeVisible();
+  await expect(page.locator(".page-heading").getByRole("heading", { name: "Strategies", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "New strategy" }).click();
   await page.getByRole("button", { name: /Blank strategy/ }).click();
   await page.getByPlaceholder("e.g. BTC trend following").fill("Playwright test strategy");
