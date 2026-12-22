@@ -1,5 +1,5 @@
 use ccxt::{
-    types::{Market, Markets, OHLCV, OrderBook, Ticker, Trade, Balances},
+    types::{Balances, Market, Markets, OrderBook, Ticker, Trade, OHLCV},
     Config, ExchangeBase, ExchangeRuntime, Params, TypedExchange,
 };
 use keyring::Entry;
@@ -58,7 +58,12 @@ fn exchange_catalog() -> Vec<ExchangeDescriptor> {
             name: "Binance".into(),
             vendor: "CCXT".into(),
             license: "MIT".into(),
-            market_types: vec!["spot".into(), "margin".into(), "swap".into(), "future".into()],
+            market_types: vec![
+                "spot".into(),
+                "margin".into(),
+                "swap".into(),
+                "future".into(),
+            ],
             capabilities: common.clone(),
             rest_available: true,
             websocket_available: true,
@@ -201,7 +206,9 @@ impl IntegrationsState {
             .map_err(|_| "Integration runtime state is unavailable.".to_string())?
             .get(id)
             .cloned()
-            .ok_or_else(|| "Connect this integration before requesting account or market data.".to_string())
+            .ok_or_else(|| {
+                "Connect this integration before requesting account or market data.".to_string()
+            })
     }
 
     fn insert_connection(&self, connection: Arc<RuntimeConnection>) -> Result<(), String> {
@@ -358,10 +365,18 @@ impl ExchangeInstance {
             Params::none()
         };
         match self {
-            Self::Binance(exchange) => fetch_candles_with(exchange, symbol, timeframe, since, limit, params).await,
-            Self::Bybit(exchange) => fetch_candles_with(exchange, symbol, timeframe, since, limit, params).await,
-            Self::Okx(exchange) => fetch_candles_with(exchange, symbol, timeframe, since, limit, params).await,
-            Self::Kraken(exchange) => fetch_candles_with(exchange, symbol, timeframe, since, limit, params).await,
+            Self::Binance(exchange) => {
+                fetch_candles_with(exchange, symbol, timeframe, since, limit, params).await
+            }
+            Self::Bybit(exchange) => {
+                fetch_candles_with(exchange, symbol, timeframe, since, limit, params).await
+            }
+            Self::Okx(exchange) => {
+                fetch_candles_with(exchange, symbol, timeframe, since, limit, params).await
+            }
+            Self::Kraken(exchange) => {
+                fetch_candles_with(exchange, symbol, timeframe, since, limit, params).await
+            }
         }
     }
 
@@ -401,7 +416,11 @@ impl ExchangeInstance {
         }
     }
 
-    async fn fetch_my_trades(&mut self, symbol: Option<&str>, limit: usize) -> Result<Value, String> {
+    async fn fetch_my_trades(
+        &mut self,
+        symbol: Option<&str>,
+        limit: usize,
+    ) -> Result<Value, String> {
         match self {
             Self::Binance(exchange) => fetch_my_trades_with(exchange, symbol, limit).await,
             Self::Bybit(exchange) => fetch_my_trades_with(exchange, symbol, limit).await,
@@ -460,8 +479,8 @@ async fn fetch_candles_with<E: TypedExchange>(
     limit: usize,
     params: Params,
 ) -> Result<Value, String> {
-    let interval = timeframe_ms(timeframe)
-        .ok_or_else(|| "Unsupported OHLCV timeframe.".to_string())?;
+    let interval =
+        timeframe_ms(timeframe).ok_or_else(|| "Unsupported OHLCV timeframe.".to_string())?;
     let now = now_ms() as i64;
     let page_budget = (limit + 999) / 1_000 + 1;
     let mut cursor = since;
@@ -652,23 +671,26 @@ fn trades_value(trades: &[Trade]) -> Value {
 }
 
 fn candles_value(candles: &[[f64; 6]]) -> Value {
-    Value::Array(candles.iter().filter_map(|candle| {
-        if candle.iter().all(|value| value.is_finite()) && candle[0] > 0.0 {
-            Some(json!({
-                "time": candle[0] as i64,
-                "open": candle[1],
-                "high": candle[2],
-                "low": candle[3],
-                "close": candle[4],
-                "volume": candle[5],
-            }))
-        } else {
-            None
-        }
-    }).collect())
+    Value::Array(
+        candles
+            .iter()
+            .filter_map(|candle| {
+                if candle.iter().all(|value| value.is_finite()) && candle[0] > 0.0 {
+                    Some(json!({
+                        "time": candle[0] as i64,
+                        "open": candle[1],
+                        "high": candle[2],
+                        "low": candle[3],
+                        "close": candle[4],
+                        "volume": candle[5],
+                    }))
+                } else {
+                    None
+                }
+            })
+            .collect(),
+    )
 }
-
-
 
 fn balances_value(balances: &Balances) -> Value {
     json!({
@@ -708,20 +730,52 @@ fn market_value(market: &Market) -> Value {
 }
 
 fn ccxt_error(error: &ccxt::ExchangeError) -> String {
-    let (code, message, retryable, retry_after_ms) = if error.is("PermissionDenied") || error.is("AccountSuspended") {
+    let (code, message, retryable, retry_after_ms) = if error.is("PermissionDenied")
+        || error.is("AccountSuspended")
+    {
         ("permission", "The exchange denied this account-read operation. Review API key scope and account restrictions.", false, None)
     } else if error.is("AuthenticationError") {
-        ("authentication", "The exchange rejected the API credentials or account-read permission.", false, None)
+        (
+            "authentication",
+            "The exchange rejected the API credentials or account-read permission.",
+            false,
+            None,
+        )
     } else if error.is("RateLimitExceeded") || error.is("DDoSProtection") {
-        ("rate_limit", "The exchange rate limit was reached. Wait before retrying.", true, Some(1_500))
+        (
+            "rate_limit",
+            "The exchange rate limit was reached. Wait before retrying.",
+            true,
+            Some(1_500),
+        )
     } else if error.is("NetworkError") || error.is("ExchangeNotAvailable") {
-        ("network", "The exchange is unreachable or the request timed out.", true, Some(750))
+        (
+            "network",
+            "The exchange is unreachable or the request timed out.",
+            true,
+            Some(750),
+        )
     } else if error.is("BadSymbol") || error.is("BadRequest") || error.is("ArgumentsRequired") {
-        ("invalid_request", "The exchange rejected the market symbol or request parameters.", false, None)
+        (
+            "invalid_request",
+            "The exchange rejected the market symbol or request parameters.",
+            false,
+            None,
+        )
     } else if error.is("NotSupported") {
-        ("unsupported", "This read operation is not supported by this exchange adapter.", false, None)
+        (
+            "unsupported",
+            "This read operation is not supported by this exchange adapter.",
+            false,
+            None,
+        )
     } else {
-        ("exchange", "The exchange request failed. Check the connection and provider status.", false, None)
+        (
+            "exchange",
+            "The exchange request failed. Check the connection and provider status.",
+            false,
+            None,
+        )
     };
     serde_json::to_string(&ApiError {
         code: code.into(),
@@ -760,9 +814,10 @@ fn validate_symbol(symbol: &str) -> Result<(), String> {
     let valid_settle = |part: &str| {
         !part.is_empty()
             && part.len() <= 32
-            && part.bytes().enumerate().all(|(index, byte)| {
-                byte.is_ascii_alphanumeric() || (index > 0 && byte == b'-')
-            })
+            && part
+                .bytes()
+                .enumerate()
+                .all(|(index, byte)| byte.is_ascii_alphanumeric() || (index > 0 && byte == b'-'))
     };
     if parts.len() != 2
         || !parts.iter().all(|part| valid_pair_part(part))
@@ -787,7 +842,9 @@ fn validate_market_category(exchange_id: &str, category: Option<&str>) -> Result
     if supported {
         Ok(())
     } else {
-        Err(format!("Market category \"{category}\" is not supported by {exchange_id}."))
+        Err(format!(
+            "Market category \"{category}\" is not supported by {exchange_id}."
+        ))
     }
 }
 
@@ -811,8 +868,9 @@ fn metadata_path(app: &AppHandle) -> Result<PathBuf, String> {
         .app_config_dir()
         .map_err(|_| "NERITH could not access its application configuration folder.".to_string())?;
     root.push("integrations");
-    fs::create_dir_all(&root)
-        .map_err(|_| "NERITH could not create its integrations configuration folder.".to_string())?;
+    fs::create_dir_all(&root).map_err(|_| {
+        "NERITH could not create its integrations configuration folder.".to_string()
+    })?;
     root.push(METADATA_FILE);
     Ok(root)
 }
@@ -822,8 +880,8 @@ fn load_metadata(app: &AppHandle) -> Result<Vec<ConnectionMetadata>, String> {
     if !path.exists() {
         return Ok(Vec::new());
     }
-    let bytes = fs::read(path)
-        .map_err(|_| "NERITH could not read integration metadata.".to_string())?;
+    let bytes =
+        fs::read(path).map_err(|_| "NERITH could not read integration metadata.".to_string())?;
     serde_json::from_slice(&bytes)
         .map_err(|_| "Integration metadata is damaged or has an unsupported format.".to_string())
 }
@@ -831,11 +889,7 @@ fn load_metadata(app: &AppHandle) -> Result<Vec<ConnectionMetadata>, String> {
 fn save_metadata(app: &AppHandle, entries: &[ConnectionMetadata]) -> Result<(), String> {
     let path = metadata_path(app)?;
     let suffix = STREAM_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let temp = path.with_file_name(format!(
-        "connections.{}.{}.tmp",
-        std::process::id(),
-        suffix
-    ));
+    let temp = path.with_file_name(format!("connections.{}.{}.tmp", std::process::id(), suffix));
     let bytes = serde_json::to_vec_pretty(entries)
         .map_err(|_| "Integration metadata could not be encoded.".to_string())?;
     fs::write(&temp, bytes)
@@ -846,19 +900,20 @@ fn save_metadata(app: &AppHandle, entries: &[ConnectionMetadata]) -> Result<(), 
     // can restore the old state before callers roll back any Keychain change.
     #[cfg(windows)]
     let backup = if path.exists() {
-        let backup_path = path.with_file_name(format!(
-            "connections.{}.{}.bak",
-            std::process::id(),
-            suffix
-        ));
+        let backup_path =
+            path.with_file_name(format!("connections.{}.{}.bak", std::process::id(), suffix));
         if let Err(error) = fs::copy(&path, &backup_path) {
             let _ = fs::remove_file(&temp);
-            return Err(format!("The previous integration metadata could not be backed up: {error}"));
+            return Err(format!(
+                "The previous integration metadata could not be backed up: {error}"
+            ));
         }
         if let Err(error) = fs::remove_file(&path) {
             let _ = fs::remove_file(&backup_path);
             let _ = fs::remove_file(&temp);
-            return Err(format!("The previous integration metadata could not be replaced: {error}"));
+            return Err(format!(
+                "The previous integration metadata could not be replaced: {error}"
+            ));
         }
         Some(backup_path)
     } else {
@@ -901,9 +956,9 @@ fn write_credentials(connection_id: &str, credentials: &StoredCredentials) -> Re
         .map_err(|_| "The operating-system credential store is unavailable.".to_string())?;
     let raw = serde_json::to_string(credentials)
         .map_err(|_| "Credentials could not be encoded for secure storage.".to_string())?;
-    entry
-        .set_password(&raw)
-        .map_err(|_| "The operating system could not save the API credentials securely.".to_string())
+    entry.set_password(&raw).map_err(|_| {
+        "The operating system could not save the API credentials securely.".to_string()
+    })
 }
 
 fn delete_credentials(connection_id: &str) -> Result<(), String> {
@@ -915,7 +970,10 @@ fn delete_credentials(connection_id: &str) -> Result<(), String> {
     }
 }
 
-fn connection_status(connection: &RuntimeConnection, account_message: Option<String>) -> ConnectionStatus {
+fn connection_status(
+    connection: &RuntimeConnection,
+    account_message: Option<String>,
+) -> ConnectionStatus {
     let account_read_available = connection.account_read_available.load(Ordering::Relaxed);
     ConnectionStatus {
         id: connection.metadata.id.clone(),
@@ -977,14 +1035,18 @@ pub fn integrations_save_connection(
             || input.secret.trim().is_empty()
             || input.api_key.len() > 512
             || input.secret.len() > 512
-            || input.passphrase.as_ref().is_some_and(|value| value.len() > 256)
+            || input
+                .passphrase
+                .as_ref()
+                .is_some_and(|value| value.len() > 256)
         {
             return Err("API key and secret are both required and must be within the supported size limits.".into());
         }
         Some(StoredCredentials {
             api_key: input.api_key.trim().to_owned(),
             secret: input.secret.trim().to_owned(),
-            passphrase: input.passphrase
+            passphrase: input
+                .passphrase
                 .filter(|value| !value.trim().is_empty())
                 .map(|value| value.trim().to_owned()),
         })
@@ -992,7 +1054,9 @@ pub fn integrations_save_connection(
         None
     };
 
-    if existing.as_ref().is_some_and(|entry| entry.exchange_id != exchange_id)
+    if existing
+        .as_ref()
+        .is_some_and(|entry| entry.exchange_id != exchange_id)
         && new_credentials.is_none()
         && !clear_credentials
     {
@@ -1032,7 +1096,10 @@ pub fn integrations_save_connection(
         exchange_id,
         label: label.to_string(),
         has_credentials,
-        created_at: existing.as_ref().map(|entry| entry.created_at).unwrap_or(now),
+        created_at: existing
+            .as_ref()
+            .map(|entry| entry.created_at)
+            .unwrap_or(now),
         updated_at: now,
     };
     entries.retain(|entry| entry.id != id);
@@ -1068,7 +1135,9 @@ pub async fn integrations_connect(
         .into_iter()
         .find(|entry| entry.id == id)
         .ok_or_else(|| "This integration is not saved in NERITH.".to_string())?;
-    state.wait_for_exchange_rate_limit(&metadata.exchange_id).await;
+    state
+        .wait_for_exchange_rate_limit(&metadata.exchange_id)
+        .await;
     let credentials = if metadata.has_credentials {
         Some(read_credentials(&metadata.id)?.ok_or_else(|| {
             "This connection is marked as having API credentials, but none exist in the operating-system credential store. Re-add the API key.".to_string()
@@ -1088,7 +1157,8 @@ pub async fn integrations_connect(
             }
         }
     } else {
-        account_message = Some("No API credentials are stored. Only public market data is available.".into());
+        account_message =
+            Some("No API credentials are stored. Only public market data is available.".into());
     }
 
     let connection = Arc::new(RuntimeConnection {
@@ -1119,18 +1189,24 @@ pub async fn integrations_test_connection(
             Some("Public market data is reachable. No account credentials were provided.".into()),
         ));
     }
-    state.wait_for_exchange_rate_limit(&connection.metadata.exchange_id).await;
+    state
+        .wait_for_exchange_rate_limit(&connection.metadata.exchange_id)
+        .await;
     let result = connection.exchange.lock().await.fetch_balance().await;
     match result {
         Ok(_) => {
-            connection.account_read_available.store(true, Ordering::Relaxed);
+            connection
+                .account_read_available
+                .store(true, Ordering::Relaxed);
             Ok(connection_status(
                 &connection,
                 Some("Public market data and account read access were verified. NERITH did not test or use trading permissions.".into()),
             ))
         }
         Err(_) => {
-            connection.account_read_available.store(false, Ordering::Relaxed);
+            connection
+                .account_read_available
+                .store(false, Ordering::Relaxed);
             Ok(connection_status(
                 &connection,
                 Some("Public market data is reachable, but account read access was rejected. Verify the key, passphrase and read-only account permissions.".into()),
@@ -1244,7 +1320,14 @@ pub async fn integrations_fetch_ticker(
     validate_symbol(&symbol)?;
     validate_market_category(&exchange_id, market_category.as_deref())?;
     state.wait_for_exchange_rate_limit(&exchange_id).await;
-    let connection = resolve_connection(&app, &state, &exchange_id, connection_id.as_deref(), market_category.as_deref()).await?;
+    let connection = resolve_connection(
+        &app,
+        &state,
+        &exchange_id,
+        connection_id.as_deref(),
+        market_category.as_deref(),
+    )
+    .await?;
     connection.exchange.lock().await.fetch_ticker(&symbol).await
 }
 
@@ -1278,14 +1361,8 @@ pub async fn integrations_fetch_candles(
         }
     }
 
-    let connection = resolve_connection(
-        &app,
-        &state,
-        &exchange_id,
-        None,
-        market_category.as_deref(),
-    )
-    .await?;
+    let connection =
+        resolve_connection(&app, &state, &exchange_id, None, market_category.as_deref()).await?;
     connection
         .exchange
         .lock()
@@ -1314,8 +1391,20 @@ pub async fn integrations_fetch_order_book(
     validate_market_category(&exchange_id, market_category.as_deref())?;
     validate_limit(depth, 1, 1_000)?;
     state.wait_for_exchange_rate_limit(&exchange_id).await;
-    let connection = resolve_connection(&app, &state, &exchange_id, connection_id.as_deref(), market_category.as_deref()).await?;
-    connection.exchange.lock().await.fetch_order_book(&symbol, depth).await
+    let connection = resolve_connection(
+        &app,
+        &state,
+        &exchange_id,
+        connection_id.as_deref(),
+        market_category.as_deref(),
+    )
+    .await?;
+    connection
+        .exchange
+        .lock()
+        .await
+        .fetch_order_book(&symbol, depth)
+        .await
 }
 
 #[tauri::command]
@@ -1332,8 +1421,20 @@ pub async fn integrations_fetch_trades(
     validate_market_category(&exchange_id, market_category.as_deref())?;
     validate_limit(limit, 1, 500)?;
     state.wait_for_exchange_rate_limit(&exchange_id).await;
-    let connection = resolve_connection(&app, &state, &exchange_id, connection_id.as_deref(), market_category.as_deref()).await?;
-    connection.exchange.lock().await.fetch_trades(&symbol, limit).await
+    let connection = resolve_connection(
+        &app,
+        &state,
+        &exchange_id,
+        connection_id.as_deref(),
+        market_category.as_deref(),
+    )
+    .await?;
+    connection
+        .exchange
+        .lock()
+        .await
+        .fetch_trades(&symbol, limit)
+        .await
 }
 
 #[tauri::command]
@@ -1346,7 +1447,14 @@ pub async fn integrations_fetch_markets(
 ) -> Result<Value, String> {
     validate_market_category(&exchange_id, market_category.as_deref())?;
     state.wait_for_exchange_rate_limit(&exchange_id).await;
-    let connection = resolve_connection(&app, &state, &exchange_id, connection_id.as_deref(), market_category.as_deref()).await?;
+    let connection = resolve_connection(
+        &app,
+        &state,
+        &exchange_id,
+        connection_id.as_deref(),
+        market_category.as_deref(),
+    )
+    .await?;
     connection.exchange.lock().await.fetch_markets().await
 }
 
@@ -1362,7 +1470,9 @@ pub async fn integrations_fetch_balance(
     if !connection.account_read_available.load(Ordering::Relaxed) {
         return Err("Account read permission is not verified. Run Test connection first.".into());
     }
-    state.wait_for_exchange_rate_limit(&connection.metadata.exchange_id).await;
+    state
+        .wait_for_exchange_rate_limit(&connection.metadata.exchange_id)
+        .await;
     connection.exchange.lock().await.fetch_balance().await
 }
 
@@ -1383,8 +1493,15 @@ pub async fn integrations_fetch_my_trades(
     {
         return Err("Verify account read access before requesting private trade history.".into());
     }
-    state.wait_for_exchange_rate_limit(&connection.metadata.exchange_id).await;
-    connection.exchange.lock().await.fetch_my_trades(symbol.as_deref(), limit).await
+    state
+        .wait_for_exchange_rate_limit(&connection.metadata.exchange_id)
+        .await;
+    connection
+        .exchange
+        .lock()
+        .await
+        .fetch_my_trades(symbol.as_deref(), limit)
+        .await
 }
 
 enum ProExchangeInner {
@@ -1420,7 +1537,10 @@ impl ProExchange {
 
     fn market_params(&self) -> Params {
         if self.exchange_id == "bybit" {
-            Params::new().with_str("category", self.market_category.as_deref().unwrap_or("spot"))
+            Params::new().with_str(
+                "category",
+                self.market_category.as_deref().unwrap_or("spot"),
+            )
         } else {
             Params::none()
         }
@@ -1428,32 +1548,112 @@ impl ProExchange {
 
     async fn load_markets(&mut self) -> Result<(), String> {
         match &mut self.inner {
-            ProExchangeInner::Binance(exchange) => exchange.load_markets(false, ()).await.map(|_| ()).map_err(|error| ccxt_error(&error)),
-            ProExchangeInner::Bybit(exchange) => exchange.load_markets(false, ()).await.map(|_| ()).map_err(|error| ccxt_error(&error)),
-            ProExchangeInner::Okx(exchange) => exchange.load_markets(false, ()).await.map(|_| ()).map_err(|error| ccxt_error(&error)),
-            ProExchangeInner::Kraken(exchange) => exchange.load_markets(false, ()).await.map(|_| ()).map_err(|error| ccxt_error(&error)),
+            ProExchangeInner::Binance(exchange) => exchange
+                .load_markets(false, ())
+                .await
+                .map(|_| ())
+                .map_err(|error| ccxt_error(&error)),
+            ProExchangeInner::Bybit(exchange) => exchange
+                .load_markets(false, ())
+                .await
+                .map(|_| ())
+                .map_err(|error| ccxt_error(&error)),
+            ProExchangeInner::Okx(exchange) => exchange
+                .load_markets(false, ())
+                .await
+                .map(|_| ())
+                .map_err(|error| ccxt_error(&error)),
+            ProExchangeInner::Kraken(exchange) => exchange
+                .load_markets(false, ())
+                .await
+                .map(|_| ())
+                .map_err(|error| ccxt_error(&error)),
         }
     }
 
     async fn watch_once(&mut self, stream_type: &str, symbol: &str) -> Result<Value, String> {
         let params = self.market_params();
         match (&mut self.inner, stream_type) {
-            (ProExchangeInner::Binance(exchange), "ticker") => exchange.watch_ticker(symbol, params.clone()).await.map(|value| ticker_value(&value)).map_err(|error| ccxt_error(&error)),
-            (ProExchangeInner::Bybit(exchange), "ticker") => exchange.watch_ticker(symbol, params.clone()).await.map(|value| ticker_value(&value)).map_err(|error| ccxt_error(&error)),
-            (ProExchangeInner::Okx(exchange), "ticker") => exchange.watch_ticker(symbol, params.clone()).await.map(|value| ticker_value(&value)).map_err(|error| ccxt_error(&error)),
-            (ProExchangeInner::Kraken(exchange), "ticker") => exchange.watch_ticker(symbol, params.clone()).await.map(|value| ticker_value(&value)).map_err(|error| ccxt_error(&error)),
-            (ProExchangeInner::Binance(exchange), "orderBook") => exchange.watch_order_book(symbol, Some(20), params.clone()).await.map(|value| order_book_value(&value)).map_err(|error| ccxt_error(&error)),
-            (ProExchangeInner::Bybit(exchange), "orderBook") => exchange.watch_order_book(symbol, Some(20), params.clone()).await.map(|value| order_book_value(&value)).map_err(|error| ccxt_error(&error)),
-            (ProExchangeInner::Okx(exchange), "orderBook") => exchange.watch_order_book(symbol, Some(20), params.clone()).await.map(|value| order_book_value(&value)).map_err(|error| ccxt_error(&error)),
-            (ProExchangeInner::Kraken(exchange), "orderBook") => exchange.watch_order_book(symbol, Some(20), params.clone()).await.map(|value| order_book_value(&value)).map_err(|error| ccxt_error(&error)),
-            (ProExchangeInner::Binance(exchange), "trades") => exchange.watch_trades(symbol, None, Some(50), params.clone()).await.map(|value| trades_value(&value)).map_err(|error| ccxt_error(&error)),
-            (ProExchangeInner::Bybit(exchange), "trades") => exchange.watch_trades(symbol, None, Some(50), params.clone()).await.map(|value| trades_value(&value)).map_err(|error| ccxt_error(&error)),
-            (ProExchangeInner::Okx(exchange), "trades") => exchange.watch_trades(symbol, None, Some(50), params.clone()).await.map(|value| trades_value(&value)).map_err(|error| ccxt_error(&error)),
-            (ProExchangeInner::Kraken(exchange), "trades") => exchange.watch_trades(symbol, None, Some(50), params.clone()).await.map(|value| trades_value(&value)).map_err(|error| ccxt_error(&error)),
-            (ProExchangeInner::Binance(exchange), "ohlcv") => exchange.watch_ohlcv(symbol, Some("1m"), None, Some(100), params.clone()).await.map(|value| candles_value(&value)).map_err(|error| ccxt_error(&error)),
-            (ProExchangeInner::Bybit(exchange), "ohlcv") => exchange.watch_ohlcv(symbol, Some("1m"), None, Some(100), params.clone()).await.map(|value| candles_value(&value)).map_err(|error| ccxt_error(&error)),
-            (ProExchangeInner::Okx(exchange), "ohlcv") => exchange.watch_ohlcv(symbol, Some("1m"), None, Some(100), params.clone()).await.map(|value| candles_value(&value)).map_err(|error| ccxt_error(&error)),
-            (ProExchangeInner::Kraken(exchange), "ohlcv") => exchange.watch_ohlcv(symbol, Some("1m"), None, Some(100), params.clone()).await.map(|value| candles_value(&value)).map_err(|error| ccxt_error(&error)),
+            (ProExchangeInner::Binance(exchange), "ticker") => exchange
+                .watch_ticker(symbol, params.clone())
+                .await
+                .map(|value| ticker_value(&value))
+                .map_err(|error| ccxt_error(&error)),
+            (ProExchangeInner::Bybit(exchange), "ticker") => exchange
+                .watch_ticker(symbol, params.clone())
+                .await
+                .map(|value| ticker_value(&value))
+                .map_err(|error| ccxt_error(&error)),
+            (ProExchangeInner::Okx(exchange), "ticker") => exchange
+                .watch_ticker(symbol, params.clone())
+                .await
+                .map(|value| ticker_value(&value))
+                .map_err(|error| ccxt_error(&error)),
+            (ProExchangeInner::Kraken(exchange), "ticker") => exchange
+                .watch_ticker(symbol, params.clone())
+                .await
+                .map(|value| ticker_value(&value))
+                .map_err(|error| ccxt_error(&error)),
+            (ProExchangeInner::Binance(exchange), "orderBook") => exchange
+                .watch_order_book(symbol, Some(20), params.clone())
+                .await
+                .map(|value| order_book_value(&value))
+                .map_err(|error| ccxt_error(&error)),
+            (ProExchangeInner::Bybit(exchange), "orderBook") => exchange
+                .watch_order_book(symbol, Some(20), params.clone())
+                .await
+                .map(|value| order_book_value(&value))
+                .map_err(|error| ccxt_error(&error)),
+            (ProExchangeInner::Okx(exchange), "orderBook") => exchange
+                .watch_order_book(symbol, Some(20), params.clone())
+                .await
+                .map(|value| order_book_value(&value))
+                .map_err(|error| ccxt_error(&error)),
+            (ProExchangeInner::Kraken(exchange), "orderBook") => exchange
+                .watch_order_book(symbol, Some(20), params.clone())
+                .await
+                .map(|value| order_book_value(&value))
+                .map_err(|error| ccxt_error(&error)),
+            (ProExchangeInner::Binance(exchange), "trades") => exchange
+                .watch_trades(symbol, None, Some(50), params.clone())
+                .await
+                .map(|value| trades_value(&value))
+                .map_err(|error| ccxt_error(&error)),
+            (ProExchangeInner::Bybit(exchange), "trades") => exchange
+                .watch_trades(symbol, None, Some(50), params.clone())
+                .await
+                .map(|value| trades_value(&value))
+                .map_err(|error| ccxt_error(&error)),
+            (ProExchangeInner::Okx(exchange), "trades") => exchange
+                .watch_trades(symbol, None, Some(50), params.clone())
+                .await
+                .map(|value| trades_value(&value))
+                .map_err(|error| ccxt_error(&error)),
+            (ProExchangeInner::Kraken(exchange), "trades") => exchange
+                .watch_trades(symbol, None, Some(50), params.clone())
+                .await
+                .map(|value| trades_value(&value))
+                .map_err(|error| ccxt_error(&error)),
+            (ProExchangeInner::Binance(exchange), "ohlcv") => exchange
+                .watch_ohlcv(symbol, Some("1m"), None, Some(100), params.clone())
+                .await
+                .map(|value| candles_value(&value))
+                .map_err(|error| ccxt_error(&error)),
+            (ProExchangeInner::Bybit(exchange), "ohlcv") => exchange
+                .watch_ohlcv(symbol, Some("1m"), None, Some(100), params.clone())
+                .await
+                .map(|value| candles_value(&value))
+                .map_err(|error| ccxt_error(&error)),
+            (ProExchangeInner::Okx(exchange), "ohlcv") => exchange
+                .watch_ohlcv(symbol, Some("1m"), None, Some(100), params.clone())
+                .await
+                .map(|value| candles_value(&value))
+                .map_err(|error| ccxt_error(&error)),
+            (ProExchangeInner::Kraken(exchange), "ohlcv") => exchange
+                .watch_ohlcv(symbol, Some("1m"), None, Some(100), params.clone())
+                .await
+                .map(|value| candles_value(&value))
+                .map_err(|error| ccxt_error(&error)),
             _ => Err("Unsupported WebSocket stream type.".into()),
         }
     }
@@ -1461,22 +1661,58 @@ impl ProExchange {
     async fn unsubscribe(&mut self, stream_type: &str, symbol: &str) {
         let params = self.market_params();
         match (&mut self.inner, stream_type) {
-            (ProExchangeInner::Binance(exchange), "ticker") => { let _ = exchange.un_watch_ticker(symbol, params.clone()).await; }
-            (ProExchangeInner::Bybit(exchange), "ticker") => { let _ = exchange.un_watch_ticker(symbol, params.clone()).await; }
-            (ProExchangeInner::Okx(exchange), "ticker") => { let _ = exchange.un_watch_ticker(symbol, params.clone()).await; }
+            (ProExchangeInner::Binance(exchange), "ticker") => {
+                let _ = exchange.un_watch_ticker(symbol, params.clone()).await;
+            }
+            (ProExchangeInner::Bybit(exchange), "ticker") => {
+                let _ = exchange.un_watch_ticker(symbol, params.clone()).await;
+            }
+            (ProExchangeInner::Okx(exchange), "ticker") => {
+                let _ = exchange.un_watch_ticker(symbol, params.clone()).await;
+            }
             // Kraken 4.5.96 does not expose un_watch_ticker; dropping the stream task releases its client.
-            (ProExchangeInner::Binance(exchange), "orderBook") => { let _ = exchange.un_watch_order_book(symbol, params.clone()).await; }
-            (ProExchangeInner::Bybit(exchange), "orderBook") => { let _ = exchange.un_watch_order_book(symbol, params.clone()).await; }
-            (ProExchangeInner::Okx(exchange), "orderBook") => { let _ = exchange.un_watch_order_book(symbol, params.clone()).await; }
+            (ProExchangeInner::Binance(exchange), "orderBook") => {
+                let _ = exchange.un_watch_order_book(symbol, params.clone()).await;
+            }
+            (ProExchangeInner::Bybit(exchange), "orderBook") => {
+                let _ = exchange.un_watch_order_book(symbol, params.clone()).await;
+            }
+            (ProExchangeInner::Okx(exchange), "orderBook") => {
+                let _ = exchange.un_watch_order_book(symbol, params.clone()).await;
+            }
             // Kraken 4.5.96 does not expose un_watch_order_book.
-            (ProExchangeInner::Binance(exchange), "trades") => { let _ = exchange.un_watch_trades(symbol, params.clone()).await; }
-            (ProExchangeInner::Bybit(exchange), "trades") => { let _ = exchange.un_watch_trades(symbol, params.clone()).await; }
-            (ProExchangeInner::Okx(exchange), "trades") => { let _ = exchange.un_watch_trades(symbol, params.clone()).await; }
-            (ProExchangeInner::Kraken(exchange), "trades") => { let _ = exchange.un_watch_trades(symbol, params.clone()).await; }
-            (ProExchangeInner::Binance(exchange), "ohlcv") => { let _ = exchange.un_watch_ohlcv(symbol, Some("1m"), params.clone()).await; }
-            (ProExchangeInner::Bybit(exchange), "ohlcv") => { let _ = exchange.un_watch_ohlcv(symbol, Some("1m"), params.clone()).await; }
-            (ProExchangeInner::Okx(exchange), "ohlcv") => { let _ = exchange.un_watch_ohlcv(symbol, Some("1m"), params.clone()).await; }
-            (ProExchangeInner::Kraken(exchange), "ohlcv") => { let _ = exchange.un_watch_ohlcv(symbol, Some("1m"), params.clone()).await; }
+            (ProExchangeInner::Binance(exchange), "trades") => {
+                let _ = exchange.un_watch_trades(symbol, params.clone()).await;
+            }
+            (ProExchangeInner::Bybit(exchange), "trades") => {
+                let _ = exchange.un_watch_trades(symbol, params.clone()).await;
+            }
+            (ProExchangeInner::Okx(exchange), "trades") => {
+                let _ = exchange.un_watch_trades(symbol, params.clone()).await;
+            }
+            (ProExchangeInner::Kraken(exchange), "trades") => {
+                let _ = exchange.un_watch_trades(symbol, params.clone()).await;
+            }
+            (ProExchangeInner::Binance(exchange), "ohlcv") => {
+                let _ = exchange
+                    .un_watch_ohlcv(symbol, Some("1m"), params.clone())
+                    .await;
+            }
+            (ProExchangeInner::Bybit(exchange), "ohlcv") => {
+                let _ = exchange
+                    .un_watch_ohlcv(symbol, Some("1m"), params.clone())
+                    .await;
+            }
+            (ProExchangeInner::Okx(exchange), "ohlcv") => {
+                let _ = exchange
+                    .un_watch_ohlcv(symbol, Some("1m"), params.clone())
+                    .await;
+            }
+            (ProExchangeInner::Kraken(exchange), "ohlcv") => {
+                let _ = exchange
+                    .un_watch_ohlcv(symbol, Some("1m"), params.clone())
+                    .await;
+            }
             _ => {}
         }
     }
@@ -1519,7 +1755,10 @@ pub async fn integrations_start_stream(
     let connection = state.get_connection(&connection_id)?;
     let exchange_id = connection.metadata.exchange_id.clone();
     validate_market_category(&exchange_id, market_category.as_deref())?;
-    if !matches!(stream_type.as_str(), "ticker" | "orderBook" | "trades" | "ohlcv") {
+    if !matches!(
+        stream_type.as_str(),
+        "ticker" | "orderBook" | "trades" | "ohlcv"
+    ) {
         return Err("Choose ticker, orderBook, trades or ohlcv for the market stream.".into());
     }
     state.wait_for_exchange_rate_limit(&exchange_id).await;
@@ -1534,7 +1773,9 @@ pub async fn integrations_start_stream(
             .lock()
             .map_err(|_| "WebSocket stream state is unavailable.".to_string())?;
         if streams.len() >= MAX_STREAMS {
-            return Err(format!("The WebSocket stream limit of {MAX_STREAMS} has been reached."));
+            return Err(format!(
+                "The WebSocket stream limit of {MAX_STREAMS} has been reached."
+            ));
         }
     }
 
@@ -1545,7 +1786,9 @@ pub async fn integrations_start_stream(
             .lock()
             .map_err(|_| "WebSocket stream state is unavailable.".to_string())?;
         if streams.len() >= MAX_STREAMS {
-            return Err(format!("The WebSocket stream limit of {MAX_STREAMS} has been reached."));
+            return Err(format!(
+                "The WebSocket stream limit of {MAX_STREAMS} has been reached."
+            ));
         }
         streams.insert(
             stream_id.clone(),
@@ -1672,7 +1915,10 @@ mod tests {
 
     #[test]
     fn registry_contains_only_compiled_exchange_features() {
-        let ids: Vec<String> = exchange_catalog().into_iter().map(|exchange| exchange.id).collect();
+        let ids: Vec<String> = exchange_catalog()
+            .into_iter()
+            .map(|exchange| exchange.id)
+            .collect();
         assert_eq!(ids, vec!["binance", "bybit", "okx", "kraken"]);
         assert!(is_supported_exchange("bybit"));
         assert!(!is_supported_exchange("unknown"));

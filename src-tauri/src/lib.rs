@@ -58,7 +58,8 @@ pub fn run() {
     app.run(|app, event| match event {
         tauri::RunEvent::ExitRequested { .. } => {
             app.state::<terminal::TerminalManager>().shutdown_all();
-            app.state::<integrations::IntegrationsState>().shutdown_all();
+            app.state::<integrations::IntegrationsState>()
+                .shutdown_all();
         }
         tauri::RunEvent::WindowEvent {
             label,
