@@ -47,7 +47,7 @@ jobs:
       matrix:
         include:
           - label: macOS universal DMG
-            os: macos-latest
+            os: macos-15-intel
             target: universal-apple-darwin
             rust-targets: aarch64-apple-darwin, x86_64-apple-darwin
             bundle: dmg
