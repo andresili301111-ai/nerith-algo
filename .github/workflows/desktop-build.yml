@@ -84,11 +84,17 @@ jobs:
             exit 0
           fi
 
-          # Platform installers are intentionally opt-in. Pull requests and ordinary
-          # pushes must not consume macOS/Windows runner time. Release tags and
-          # explicit workflow_dispatch(build_installers=true) remain supported.
+          # This workflow is already path-filtered to desktop/app source changes.
+          # Therefore every matching PR or push must validate both native targets.
+          # Manual runs remain explicitly opt-in to avoid accidental builds.
+          if [[ "$EVENT_NAME" == "pull_request" || "$EVENT_NAME" == "push" ]]; then
+            echo "build_required=true" >> "$GITHUB_OUTPUT"
+            echo "Desktop application changes detected by workflow path filters; building macOS and Windows installers."
+            exit 0
+          fi
+
           echo "build_required=false" >> "$GITHUB_OUTPUT"
-          echo "Skipping macOS/Windows installers: no explicit build request."
+          echo "No supported build trigger matched; skipping platform installers."
           exit 0
 
   build-installer:
