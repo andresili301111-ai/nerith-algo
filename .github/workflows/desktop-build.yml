@@ -35,73 +35,13 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: desktop-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
-  detect-desktop-changes:
-    name: Detect desktop build requirements
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      build_required: ${{ steps.detect.outputs.build_required }}
-    steps:
-      - name: Checkout history for change detection
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Detect whether native installers need rebuilding
-        id: detect
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          REF_NAME: ${{ github.ref }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PUSH_BEFORE_SHA: ${{ github.event.before }}
-          PUSH_HEAD_SHA: ${{ github.sha }}
-          MANUAL_BUILD_INSTALLERS: ${{ inputs.build_installers }}
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          # Release tags always build. Manual runs are opt-in to avoid accidental platform builds.
-          if [[ "$REF_NAME" == refs/tags/v* ]]; then
-            echo "build_required=true" >> "$GITHUB_OUTPUT"
-            echo "Desktop builds required: release tag."
-            exit 0
-          fi
-
-          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            if [[ "$MANUAL_BUILD_INSTALLERS" == "true" ]]; then
-              echo "build_required=true" >> "$GITHUB_OUTPUT"
-              echo "Desktop builds explicitly requested by manual dispatch."
-            else
-              echo "build_required=false" >> "$GITHUB_OUTPUT"
-              echo "Manual dispatch without build_installers=true: skipping platform builds."
-            fi
-            exit 0
-          fi
-
-          # This workflow is already path-filtered to desktop/app source changes.
-          # Therefore every matching PR or push must validate both native targets.
-          # Manual runs remain explicitly opt-in to avoid accidental builds.
-          if [[ "$EVENT_NAME" == "pull_request" || "$EVENT_NAME" == "push" ]]; then
-            echo "build_required=true" >> "$GITHUB_OUTPUT"
-            echo "Desktop application changes detected by workflow path filters; building macOS and Windows installers."
-            exit 0
-          fi
-
-          echo "build_required=false" >> "$GITHUB_OUTPUT"
-          echo "No supported build trigger matched; skipping platform installers."
-          exit 0
-
   build-installer:
     name: Build ${{ matrix.label }}
-    needs: detect-desktop-changes
-    # If detection itself fails, build anyway rather than risk a false green.
-    if: ${{ always() && (needs.detect-desktop-changes.outputs.build_required == 'true' || needs.detect-desktop-changes.result != 'success') }}
+    # PR/push path filters already scope this workflow to desktop-relevant changes.
+    # Manual dispatch stays opt-in so an accidental click cannot consume runner minutes.
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_installers }}
     strategy:
       fail-fast: false
       matrix:
