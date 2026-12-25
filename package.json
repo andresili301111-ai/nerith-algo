@@ -22,7 +22,7 @@
     "react-dom": "^19.0.0",
     "recharts": "^3.11.3",
     "zustand": "^5.0.0",
-    "@xyflow/react": "^12.8.4",
+    "@xyflow/react": "^13.1.0",
     "papaparse": "^5.5.3",
     "monaco-editor": "^0.52.2",
     "@xterm/addon-fit": "^0.10.0",
